@@ -171,8 +171,10 @@ class AuthenticationApi < Grape::API
     end
     post '/auth/saml_logout' do
       begin
-        response = OneLogin::RubySaml::Logoutresponse.new(params[:SAMLResponse], allowed_clock_drift: 1.second,
-                                                                                 settings: AuthenticationHelpers.saml_settings)
+        response = OneLogin::RubySaml::Logoutresponse.new(
+          params[:SAMLResponse],
+          AuthenticationHelpers.saml_settings
+        )
 
         unless response.is_valid?
           logger.error "Invalid SAML logout response: #{response.errors.join(', ')}"
