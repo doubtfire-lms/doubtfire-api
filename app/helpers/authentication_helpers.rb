@@ -124,6 +124,14 @@ module AuthenticationHelpers
   end
 
   #
+  # Get the current user for routes that do not require authentication - nil unless the auth token is valid
+  #
+  def authenticated_user
+    user_param, auth_param = get_user_and_token_from(:header)
+    current_user if user_auth_token_type(user_param, auth_param, :general) == :valid
+  end
+
+  #
   # Add the required auth_token to each of the routes for the provided
   # Grape::API.
   #
