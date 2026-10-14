@@ -315,7 +315,7 @@ module FileHelper
   end
 
   def compress_image_to_dest(source, dest, delete_frames = false)
-    exec = "convert -quiet \
+    exec = "convert -quiet -define jpeg:size=2048x2048 \
             #{source.to_s.shellescape} \
             #{delete_frames ? '-delete 1--1' : ''} -strip -density 72 -quality 85% -resize 2048x2048\\> -resize 48x48\\< \
             #{dest.to_s.shellescape} >>/dev/null 2>>/dev/null"

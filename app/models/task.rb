@@ -1144,6 +1144,8 @@ class Task < ApplicationRecord
     File.exist? zip_file_path_for_done_task
   end
 
+  class ImageProcessingError < StandardError; end
+
   #
   # Compress the done files for a student - includes cover page and work uploaded
   #
@@ -1161,7 +1163,10 @@ class Task < ApplicationRecord
       image_files.each do |img|
         # Ensure all images in submissions are jpg
         dest_file = "#{task_dir}#{File.basename(img, ".*")}.jpg"
-        raise 'Failed to compress an image. Ensure all images are valid.' unless FileHelper.compress_image_to_dest("#{task_dir}#{img}", dest_file, true)
+        unless FileHelper.compress_image_to_dest("#{task_dir}#{img}", dest_file, true)
+          upload_name = upload_requirements&.dig(img.to_i, 'name') || 'image'
+          raise ImageProcessingError, "The image for '#{upload_name}' could not be processed. Export it as a smaller JPEG or PNG and resubmit the task."
+        end
 
         # Cleanup unless the output was the same as the input
         FileUtils.rm("#{task_dir}#{img}") unless dest_file == "#{task_dir}#{img}"
@@ -1477,9 +1482,17 @@ class Task < ApplicationRecord
   def convert_submission_to_pdf(source_folder: FileHelper.student_work_dir(:new), log_to_stdout: true)
     logger.info "Converting task #{self.id} to pdf"
 
-    unless move_files_to_in_process(source_folder)
-      logger.error("Failed to move files for #{log_details} to in process")
-      return false
+    begin
+      unless move_files_to_in_process(source_folder)
+        logger.error("Failed to move files for #{log_details} to in process")
+        return false
+      end
+    rescue ImageProcessingError => e
+      clear_in_process
+      tutor = project.tutor_for(task_definition)
+      trigger_transition trigger: 'fix', by_user: tutor
+      add_text_comment(tutor, "**Automated Comment**: #{e.message}")
+      raise
     end
 
     begin
