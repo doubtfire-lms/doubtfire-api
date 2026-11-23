@@ -93,7 +93,8 @@ class Unit < ApplicationRecord
       :download_jplag_report,
       :get_marking_sessions,
       :get_staff_notes,
-      :get_tutor_times
+      :get_tutor_times,
+      :get_tutor_times_summary
     ]
 
     # What can auditors do with units?
