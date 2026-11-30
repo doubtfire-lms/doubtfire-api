@@ -2136,7 +2136,100 @@ class Unit < ApplicationRecord
     tutorial_streams.map { |ts| ts.abbreviation }
   end
 
+  AUTOMATED_STATUS_WINDOW = 30.seconds
+  OVERSEER_MAX_QUEUE_WAIT = 24.hours
+  LATE_SUBMISSION_WINDOW = 5.seconds
+  STAFF_CORRECTION_WINDOW = 1.minute
+
+  # Heuristic: staff status comments near an automated comment, matching an overseer run's result, or set by a late submission count as automated.
+  def status_comment_counts_by_source
+    task_scope = tasks.select('tasks.id')
+    student_ids = projects.pluck(:user_id).to_set
+
+    markers = TaskComment
+              .where(task_id: task_scope)
+              .where("task_comments.comment LIKE '**Automated comment%' OR task_comments.content_type = ?", DiscussTimeoutComment.expired)
+              .pluck(:task_id, :created_at)
+              .group_by(&:first)
+
+    student_comments, staff_comments = TaskStatusComment
+                                       .where(task_id: task_scope)
+                                       .where.not(task_status_id: nil)
+                                       .order(:created_at)
+                                       .pluck(:id, :task_id, :user_id, :task_status_id, :created_at)
+                                       .partition { |_, _, user_id| student_ids.include?(user_id) }
+    staff_comments = staff_comments.group_by { |row| row[1] }
+
+    ready_id = TaskStatus.ready_for_feedback.id
+    late_status_ids = [TaskStatus.time_exceeded.id, TaskStatus.assess_in_portfolio.id]
+    submission_times = (student_comments + staff_comments.values.flatten(1))
+                       .select { |_, _, _, status_id| status_id == ready_id }
+                       .group_by { |row| row[1] }
+                       .transform_values { |rows| rows.map(&:last) }
+
+    # Each overseer run claims the first matching staff status comment before the next run on that task.
+    overseer_comment_ids = Set.new
+    OverseerAssessment
+      .where(task_id: task_scope)
+      .where.not(result_task_status: nil)
+      .order(:created_at)
+      .pluck(:task_id, :result_task_status, :created_at)
+      .group_by(&:first)
+      .each do |task_id, runs|
+        runs.each_with_index do |(_, result, started_at), index|
+          ends_at = [runs[index + 1]&.last, started_at + OVERSEER_MAX_QUEUE_WAIT].compact.min
+          match = staff_comments.fetch(task_id, []).find do |id, _, _, status_id, created_at|
+            overseer_comment_ids.exclude?(id) && TaskStatus.id_to_key(status_id).to_s == result && created_at >= started_at && created_at < ends_at
+          end
+          overseer_comment_ids << match.first if match
+        end
+      end
+
+    counts = Hash.new { |hash, key| hash[key] = Hash.new(0) }
+
+    (student_comments + staff_comments.values.flatten(1)).group_by { |row| row[1] }.each do |task_id, rows|
+      events = rows.sort_by { |id, _, _, _, created_at| [created_at, id] }.map do |id, _, user_id, status_id, created_at|
+        student = student_ids.include?(user_id)
+        automated = !student && (
+          overseer_comment_ids.include?(id) ||
+          markers.fetch(task_id, []).any? { |_, time| (time - created_at).abs <= AUTOMATED_STATUS_WINDOW } ||
+          (late_status_ids.include?(status_id) &&
+            submission_times.fetch(task_id, []).any? { |time| created_at.between?(time, time + LATE_SUBMISSION_WINDOW) })
+        )
+        { status_id: status_id, created_at: created_at, automated: automated, staff_manual: !student && !automated }
+      end
+
+      count_status_events(counts[task_id], events, markers.fetch(task_id, []).map(&:last), ready_id)
+    end
+
+    counts
+  end
+
+  def count_status_events(task_counts, events, marker_times, ready_id)
+    # Staff correcting themselves: of quick successive manual staff changes, only the last counts.
+    events = events.reject.with_index do |event, index|
+      following = events[index + 1]
+      event[:staff_manual] && following&.dig(:staff_manual) && following[:created_at] - event[:created_at] <= STAFF_CORRECTION_WINDOW
+    end
+
+    events.each_with_index do |event, index|
+      task_counts["#{TaskStatus.id_to_key(event[:status_id])}_#{event[:automated] ? 'automated' : 'manual'}"] += 1
+      next unless event[:status_id] == ready_id
+
+      following = events[index + 1]
+      # Failed overseer tests without a status change still leave an automated comment before the next status.
+      bounced = following&.dig(:automated) ||
+                marker_times.any? { |time| time >= event[:created_at] && (following.nil? || time <= following[:created_at]) }
+      task_counts[bounced ? 'ready_for_feedback_auto_bounced' : 'ready_for_feedback_reached_tutor'] += 1
+    end
+  end
+
   def times_tasks_have_been_assessed
+    status_keys = (2..15).map { |id| TaskStatus.id_to_key(id).to_s }
+    source_columns = status_keys.flat_map { |key| ["#{key}_manual", "#{key}_automated"] } +
+                     %w[ready_for_feedback_auto_bounced ready_for_feedback_reached_tutor]
+    source_counts = status_comment_counts_by_source
+
     CSV.generate() do |csv|
       # Add headers
       csv << [
@@ -2154,7 +2247,8 @@ class Unit < ApplicationRecord
         'discuss',
         'demonstrate',
         'ready_for_feedback',
-        'discussed_in_class'
+        'discussed_in_class',
+        *source_columns
       ]
 
       tasks
@@ -2199,7 +2293,8 @@ class Unit < ApplicationRecord
           row["discuss_count"],
           row["demonstrate_count"],
           row["ready_for_feedback_count"],
-          row["discussed_in_class_count"]
+          row["discussed_in_class_count"],
+          *source_columns.map { |column| source_counts.dig(row["task_id"], column) || 0 }
         ]
       end
     end
