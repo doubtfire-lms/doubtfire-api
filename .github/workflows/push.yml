@@ -188,12 +188,12 @@ jobs:
           run: bundle exec rake db:populate
       - name: Select test files for shard
         run: |
-          mkdir -p tmp
+          # tmp/ is root-owned by earlier docker volume mounts
           find test -name '*_test.rb' | sort \
             | awk -v shard=${{ matrix.shard }} -v total=${{ strategy.job-total }} 'NR % total == shard' \
-            > tmp/shard-files.txt
-          echo "Shard ${{ matrix.shard }} runs $(wc -l < tmp/shard-files.txt) files:"
-          cat tmp/shard-files.txt
+            > .shard-files.txt
+          echo "Shard ${{ matrix.shard }} runs $(wc -l < .shard-files.txt) files:"
+          cat .shard-files.txt
       - name: Run unit tests
         uses: maus007/docker-run-action-fork@207a4e2a8ebf7e4b985656ba990b1e53715dce2a
         with:
@@ -226,7 +226,7 @@ jobs:
             -e GOTENBERG_FALLBACK_VOLUME_CONTAINER
             -e LTI_SHARED_API_SECRET
             -e LTI_ENABLED
-          run: TERM=xterm bundle exec rails test $(cat tmp/shard-files.txt)
+          run: TERM=xterm bundle exec rails test $(cat .shard-files.txt)
       - name: Stop TexLive service
         run: docker rm -f ${{ env.LATEX_CONTAINER_NAME }}
       - name: Stop JPlag service
