@@ -1,4 +1,5 @@
 require 'test_helper'
+require 'tmpdir'
 
 class TaskDefinitionsTest < ActiveSupport::TestCase
   include Rack::Test::Methods
@@ -154,21 +155,23 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
     source_pdf = Rails.root.join('test_files/submissions/00_question.pdf')
     entry_name = "#{task_definition.abbreviation}-sample.pdf"
 
-    Tempfile.create(['task-pdfs', '.zip']) do |archive|
-      Zip::File.open(archive.path, create: true) do |zip|
-        zip.add(entry_name, source_pdf.to_s)
+    Dir.mktmpdir('task-pdfs') do |task_dir|
+      FileHelper.stub(:task_file_dir_for_unit, "#{task_dir}/") do
+        Tempfile.create(['task-pdfs', '.zip']) do |archive|
+          Zip::File.open(archive.path, create: true) do |zip|
+            zip.add(entry_name, source_pdf.to_s)
+          end
+
+          add_auth_header_for(user: unit.main_convenor_user)
+          post "/api/units/#{unit.id}/task_definitions/task_pdfs",
+               file: Rack::Test::UploadedFile.new(archive.path, 'application/zip')
+
+          assert_equal 201, last_response.status, last_response.body
+          assert_equal [{ 'row' => entry_name, 'message' => "Added as task #{task_definition.abbreviation}" }], last_response_body['success']
+          assert_equal File.binread(source_pdf), File.binread(task_definition.task_sheet(false))
+        end
       end
-
-      add_auth_header_for(user: unit.main_convenor_user)
-      post "/api/units/#{unit.id}/task_definitions/task_pdfs",
-           file: Rack::Test::UploadedFile.new(archive.path, 'application/zip')
-
-      assert_equal 201, last_response.status, last_response.body
-      assert_equal [{ 'row' => entry_name, 'message' => "Added as task #{task_definition.abbreviation}" }], last_response_body['success']
-      assert_equal File.binread(source_pdf), File.binread(task_definition.task_sheet(false))
     end
-  ensure
-    FileUtils.rm_f(task_definition.task_sheet(false)) if task_definition
   end
 
   def test_post_task_resources
