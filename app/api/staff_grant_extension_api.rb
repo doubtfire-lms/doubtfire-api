@@ -65,6 +65,10 @@ class StaffGrantExtensionApi < Grape::API
   end
   post '/units/:unit_id/staff-grant-extension' do
     unit = Unit.find(params[:unit_id])
+    unless authorise? current_user, unit, :grant_extensions
+      error!({ error: 'Not authorised to grant extensions for this unit' }, 403)
+    end
+
     task_definition = unit.task_definitions.find(params[:task_definition_id])
 
     results = {
