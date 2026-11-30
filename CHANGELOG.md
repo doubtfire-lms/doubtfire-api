@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-25](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-24...v11.1.0-25) (2026-11-30)
+
+
+### Features
+
+* report student work storage usage in admin statistics ([#800](https://github.com/b0ink/doubtfire-deploy/issues/800)) ([506a535](https://github.com/b0ink/doubtfire-deploy/commit/506a53509b97f54f293a512fbf9392c1881d4b9a))
+
+
+### Bug Fixes
+
+* restore submission history files with rubyzip 3 on rollback ([4e4d4b6](https://github.com/b0ink/doubtfire-deploy/commit/4e4d4b631e87868caf267e48313a67171e9b01d1))
+* use rubyzip 3 api to import task files ([#802](https://github.com/b0ink/doubtfire-deploy/issues/802)) ([9a41fd4](https://github.com/b0ink/doubtfire-deploy/commit/9a41fd4fb4537121b10af09b714b449761dd4392))
+
 ## [11.1.0-24](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-23...v11.1.0-24) (2026-11-26)
 
 
