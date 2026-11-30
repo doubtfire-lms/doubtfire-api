@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-26](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-25...v11.1.0-26) (2026-11-30)
+
+
+### Features
+
+* add audit logs for bulk unenrolment and CSV export ([#692](https://github.com/b0ink/doubtfire-deploy/issues/692)) ([fbb15ef](https://github.com/b0ink/doubtfire-deploy/commit/fbb15ef3c36963a3063c38972f5631764ac63700))
+* split task assessment counts csv status columns into manual and automated ([aa0fd9e](https://github.com/b0ink/doubtfire-deploy/commit/aa0fd9e603ce5447d64fd8b1c8b49d63a9ce8eeb))
+
+
+### Bug Fixes
+
+* stop queueing student work usage on statistics refresh ([cf2d2cc](https://github.com/b0ink/doubtfire-deploy/commit/cf2d2ccf2aed15f25165375d061f11757c3e7c90))
+
 ## [11.1.0-25](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-24...v11.1.0-25) (2026-11-30)
 
 
