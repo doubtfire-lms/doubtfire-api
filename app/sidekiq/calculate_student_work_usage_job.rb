@@ -11,7 +11,7 @@ class CalculateStudentWorkUsageJob
 
   sidekiq_options queue: 'parallel',
                   lock: :until_executed,
-                  on_conflict: :reject,
+                  on_conflict: :log,
                   retry: false
 
   def self.cached

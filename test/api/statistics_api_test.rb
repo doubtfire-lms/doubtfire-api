@@ -55,7 +55,11 @@ class StatisticsApiTest < ActiveSupport::TestCase
     add_auth_header_for(user: FactoryBot.create(:user, :admin))
     Doubtfire::Application.config.stub(:disk_space_endpoint_enabled, true) do
       Sys::Filesystem.stub(:stat, filesystem_stat) do
-        get '/api/admin/statistics'
+        CalculateStudentWorkUsageJob.stub(:cached, nil) do
+          assert_no_difference -> { CalculateStudentWorkUsageJob.jobs.size } do
+            get '/api/admin/statistics'
+          end
+        end
       end
     end
 

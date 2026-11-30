@@ -188,7 +188,6 @@ module Admin
         end
 
         student_work_usage = CalculateStudentWorkUsageJob.cached
-        CalculateStudentWorkUsageJob.perform_async if student_work_usage.nil?
       end
 
       sidekiq_stats = begin
