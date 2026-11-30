@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_11_03_052852) do
+ActiveRecord::Schema[8.0].define(version: 2026_11_30_032452) do
   create_table "activity_types", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "abbreviation", null: false
@@ -624,6 +624,38 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_03_052852) do
     t.datetime "updated_at", null: false
   end
 
+  create_table "room_layouts", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "room_id", null: false
+    t.bigint "unit_id", null: false
+    t.bigint "created_by_id", null: false
+    t.string "name", null: false
+    t.string "floor_plan_key", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_by_id"], name: "index_room_layouts_on_created_by_id"
+    t.index ["room_id"], name: "index_room_layouts_on_room_id"
+    t.index ["unit_id"], name: "index_room_layouts_on_unit_id"
+  end
+
+  create_table "room_tables", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "room_layout_id", null: false
+    t.string "label", null: false
+    t.decimal "x", precision: 7, scale: 6, null: false
+    t.decimal "y", precision: 7, scale: 6, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["room_layout_id", "label"], name: "index_room_tables_on_room_layout_id_and_label", unique: true
+    t.check_constraint "`x` between 0 and 1 and `y` between 0 and 1", name: "room_tables_coordinates_in_bounds"
+  end
+
+  create_table "rooms", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "campus_id", null: false
+    t.string "room_code", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["campus_id", "room_code"], name: "index_rooms_on_campus_id_and_room_code", unique: true
+  end
+
   create_table "session_activities", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.bigint "marking_session_id", null: false
     t.string "action"
@@ -1180,6 +1212,11 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_03_052852) do
   add_foreign_key "feedback_chips", "learning_outcomes"
   add_foreign_key "learning_outcome_links", "learning_outcomes", column: "source_id"
   add_foreign_key "learning_outcome_links", "learning_outcomes", column: "target_id"
+  add_foreign_key "room_layouts", "rooms"
+  add_foreign_key "room_layouts", "units"
+  add_foreign_key "room_layouts", "users", column: "created_by_id"
+  add_foreign_key "room_tables", "room_layouts"
+  add_foreign_key "rooms", "campuses"
   add_foreign_key "user_oauth_states", "users"
   add_foreign_key "user_oauth_tokens", "users"
 end
