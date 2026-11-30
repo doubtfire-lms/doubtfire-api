@@ -18,7 +18,8 @@ class ExtensionService
     return { success: false, error: 'Extensions cannot be granted beyond task deadline', status: 403 } if duration <= 0
 
     # === Flexible dates rule ===
-    if !is_staff_grant && project.unit.allow_flexible_dates
+    # Applies to staff too: Task#grant_extension is a no-op on flexible-date units
+    if project.unit.allow_flexible_dates
       return {
         success: false,
         error: 'Extensions are disabled for this unit.',
