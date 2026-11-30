@@ -12,6 +12,10 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
   def test_staff_grant_extension_success
     unit = FactoryBot.create(:unit)
     project = unit.projects.first
+    student = FactoryBot.create(:user, role: Role.student)
+    student = FactoryBot.create(:user, role: Role.student) if student.id == project.id
+    project.update!(user: student)
+    assert_not_equal project.id, project.student.id
     staff = FactoryBot.create(:user, role: Role.tutor)
     unit.employ_staff(staff, Role.tutor)
 
@@ -34,7 +38,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
                             })
     td.save!
     data_to_post = {
-      student_ids: [project.student.id],
+      project_ids: [project.id],
       task_definition_id: td.id,
       weeks_requested: 1,
       comment: 'Staff granted extension'
@@ -48,6 +52,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     assert response["successful"].length == 1, 'Should have one successful extension'
     assert response["failed"].empty?, 'Should have no failed extensions'
     assert response["successful"][0]["student_id"] == project.student.id, 'Should match the student ID'
+    assert response["successful"][0]["project_id"] == project.id, 'Should match the project ID'
     assert response["successful"][0]["weeks_requested"] == 1, 'Should have requested 1 week'
     assert response["successful"][0]["extension_response"].present?, 'Should have extension response'
     assert response["successful"][0]["task_status"].present?, 'Should have task status'
@@ -63,7 +68,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     td = unit.task_definitions.first
 
     data_to_post = {
-      student_ids: [project.student.id],
+      project_ids: [project.id],
       task_definition_id: td.id,
       weeks_requested: 1,
       comment: 'Unauthorized attempt'
@@ -82,7 +87,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     td = unit.task_definitions.first
 
     data_to_post = {
-      student_ids: [project.student.id],
+      project_ids: [project.id],
       task_definition_id: td.id,
       weeks_requested: 0,
       comment: 'Invalid weeks'
@@ -101,7 +106,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     td = unit.task_definitions.first
 
     data_to_post = {
-      student_ids: [project.student.id],
+      project_ids: [project.id],
       task_definition_id: td.id,
       weeks_requested: -1,
       comment: 'Negative weeks'
@@ -118,7 +123,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     unit.employ_staff(staff, Role.tutor)
 
     data_to_post = {
-      student_ids: [1],
+      project_ids: [1],
       # Missing task_definition_id and weeks_requested
       comment: 'Missing params'
     }
@@ -138,7 +143,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
 
     # Test case 1: One valid student, one skipped student
     data_to_post = {
-      student_ids: [project.student.id, 999_999], # One valid, one invalid
+      project_ids: [project.id, 999_999], # One valid, one invalid
       task_definition_id: td.id,
       weeks_requested: 1,
       comment: 'Transaction test with skipped student'
@@ -152,8 +157,8 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     assert response["successful"].length == 1, 'Should have one successful extension'
     assert response["skipped"].length == 1, 'Should have one skipped student'
     assert response["failed"].empty?, 'Should have no failed extensions'
-    assert response["skipped"][0]["student_id"] == 999_999, 'Should have skipped the invalid student ID'
-    assert response["skipped"][0]["reason"] == 'Student not found in unit', 'Should have correct skip reason'
+    assert response["skipped"][0]["project_id"] == 999_999, 'Should have skipped the invalid project ID'
+    assert response["skipped"][0]["reason"] == 'Project not found in unit', 'Should have correct skip reason'
 
     # Verify only the valid student got an extension
     task = project.task_for_task_definition(td)
@@ -168,7 +173,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
 
     # First, grant extensions to both students
     data_to_post = {
-      student_ids: [project.student.id, project2.student.id],
+      project_ids: [project.id, project2.id],
       task_definition_id: td.id,
       weeks_requested: 1,
       comment: 'Initial extensions'
@@ -188,7 +193,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     td.update!(due_date: td.target_date + 1.week)
 
     data_to_post = {
-      student_ids: [project.student.id, project2.student.id],
+      project_ids: [project.id, project2.id],
       task_definition_id: td.id,
       weeks_requested: 1,
       comment: 'Transaction rollback test'
@@ -216,7 +221,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     td = unit.task_definitions.first
 
     data_to_post = {
-      student_ids: [project.student.id],
+      project_ids: [project.id],
       task_definition_id: td.id,
       weeks_requested: 1,
       comment: 'Invalid unit'
@@ -234,7 +239,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     unit.employ_staff(staff, Role.tutor)
 
     data_to_post = {
-      student_ids: [project.student.id],
+      project_ids: [project.id],
       task_definition_id: 999_999,
       weeks_requested: 1,
       comment: 'Invalid task'

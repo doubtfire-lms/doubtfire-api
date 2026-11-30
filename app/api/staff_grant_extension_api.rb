@@ -23,7 +23,7 @@ class StaffGrantExtensionApi < Grape::API
   end
 
   desc 'Grant extensions to multiple students',
-       detail: 'This endpoint allows staff to grant extensions to multiple students at once for a specific task. The operation is atomic - either all extensions are granted or none are. Students not found in the unit are automatically skipped without affecting the transaction.',
+       detail: 'This endpoint allows staff to grant extensions to multiple projects at once for a specific task. The operation is atomic - either all extensions are granted or none are. Projects not found in the unit are automatically skipped without affecting the transaction.',
        success: [
          { code: 201, message: 'Extensions granted successfully' }
        ],
@@ -52,13 +52,13 @@ class StaffGrantExtensionApi < Grape::API
          ],
          skipped: [
            {
-             student_id: 'Integer - ID of the student',
-             reason: 'String - Reason why the student was skipped'
+             project_id: 'Integer - ID of the project',
+             reason: 'String - Reason why the project was skipped'
            }
          ]
        }
   params do
-    requires :student_ids, type: Array[Integer], desc: 'List of student IDs to grant extensions to'
+    requires :project_ids, type: Array[Integer], desc: 'List of project IDs to grant extensions to'
     requires :task_definition_id, type: Integer, desc: 'Task definition ID'
     requires :weeks_requested, type: Integer, desc: 'Number of weeks to extend by (1-4)'
     requires :comment, type: String, desc: 'Reason for extension (max 300 characters)'
@@ -75,13 +75,12 @@ class StaffGrantExtensionApi < Grape::API
         skipped: []
       }
 
-      params[:student_ids].each do |student_id|
-        # Find project for this student in the unit
-        project = unit.projects.find_by(user_id: student_id)
+      params[:project_ids].each do |project_id|
+        project = unit.projects.find_by(id: project_id)
         if project.nil?
           results[:skipped] << {
-            student_id: student_id,
-            reason: 'Student not found in unit'
+            project_id: project_id,
+            reason: 'Project not found in unit'
           }
           next
         end
@@ -96,7 +95,7 @@ class StaffGrantExtensionApi < Grape::API
         if result[:success]
           extension_comment = result[:result]
           results[:successful] << {
-            student_id: student_id,
+            student_id: project.user_id,
             project_id: project.id,
             weeks_requested: extension_comment.extension_weeks,
             extension_response: extension_comment.extension_response,
@@ -104,7 +103,7 @@ class StaffGrantExtensionApi < Grape::API
           }
         else
           results[:failed] << {
-            student_id: student_id,
+            student_id: project.user_id,
             project_id: project.id,
             error: result[:error]
           }
