@@ -38,8 +38,13 @@ env:
   DF_INITIAL_ADMIN_PASSWORD: "password"
 
 jobs:
-  unit-tests:
+  unit-test-shards:
+    name: unit-tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     services:
       mariadb:
         image: mariadb
@@ -67,7 +72,7 @@ jobs:
           load: true
           tags: doubtfire-texlive-development:local
           cache-from: type=gha,scope=texlive
-          cache-to: type=gha,mode=max,scope=texlive
+          cache-to: ${{ matrix.shard == 0 && 'type=gha,mode=max,scope=texlive' || '' }}
       - name: Build Gotenberg image
         uses: docker/build-push-action@v5
         with:
@@ -77,7 +82,7 @@ jobs:
           load: true
           tags: doubtfire-gotenberg-development:local
           cache-from: type=gha,scope=gotenberg
-          cache-to: type=gha,mode=max,scope=gotenberg
+          cache-to: ${{ matrix.shard == 0 && 'type=gha,mode=max,scope=gotenberg' || '' }}
       - name: Build JPlag image
         uses: docker/build-push-action@v5
         with:
@@ -87,7 +92,7 @@ jobs:
           load: true
           tags: doubtfire-jplag-development:local
           cache-from: type=gha,scope=jplag
-          cache-to: type=gha,mode=max,scope=jplag
+          cache-to: ${{ matrix.shard == 0 && 'type=gha,mode=max,scope=jplag' || '' }}
       - name: Build base doubtfire-api development image
         uses: docker/build-push-action@v5
         with:
@@ -96,7 +101,7 @@ jobs:
           load: true
           tags: doubtfire-api-development:local
           cache-from: type=gha,scope=doubtfire-api
-          cache-to: type=gha,mode=max,scope=doubtfire-api
+          cache-to: ${{ matrix.shard == 0 && 'type=gha,mode=max,scope=doubtfire-api' || '' }}
       - name: Start TexLive service
         uses: maus007/docker-run-action-fork@207a4e2a8ebf7e4b985656ba990b1e53715dce2a
         with:
@@ -181,6 +186,14 @@ jobs:
             -e LTI_ENABLED
             -e DF_INITIAL_ADMIN_PASSWORD
           run: bundle exec rake db:populate
+      - name: Select test files for shard
+        run: |
+          mkdir -p tmp
+          find test -name '*_test.rb' | sort \
+            | awk -v shard=${{ matrix.shard }} -v total=${{ strategy.job-total }} 'NR % total == shard' \
+            > tmp/shard-files.txt
+          echo "Shard ${{ matrix.shard }} runs $(wc -l < tmp/shard-files.txt) files:"
+          cat tmp/shard-files.txt
       - name: Run unit tests
         uses: maus007/docker-run-action-fork@207a4e2a8ebf7e4b985656ba990b1e53715dce2a
         with:
@@ -213,7 +226,7 @@ jobs:
             -e GOTENBERG_FALLBACK_VOLUME_CONTAINER
             -e LTI_SHARED_API_SECRET
             -e LTI_ENABLED
-          run: TERM=xterm bundle exec rails test
+          run: TERM=xterm bundle exec rails test $(cat tmp/shard-files.txt)
       - name: Stop TexLive service
         run: docker rm -f ${{ env.LATEX_CONTAINER_NAME }}
       - name: Stop JPlag service
@@ -221,3 +234,12 @@ jobs:
       - name: Stop Gotenberg volume container
         if: always()
         run: docker rm -f ${{ env.GOTENBERG_FALLBACK_VOLUME_CONTAINER }}
+
+  # Stable check name for branch protection across shard count changes.
+  unit-tests:
+    needs: unit-test-shards
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check shard results
+        run: test "${{ needs.unit-test-shards.result }}" = "success"
