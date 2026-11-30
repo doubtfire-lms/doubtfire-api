@@ -2238,6 +2238,7 @@ class Unit < ApplicationRecord
         'Student Username',
         'Student Name',
         'Project ID',
+        'Enrolled',
         'Task Definition',
         'Task ID',
         'complete',
@@ -2265,6 +2266,7 @@ class Unit < ApplicationRecord
         "users.first_name AS first_name",
         "users.last_name AS last_name",
         "tasks.project_id AS project_id",
+        "IF(projects.enrolled, 'TRUE', 'FALSE') AS enrolled",
         "task_definitions.abbreviation AS task_abbr",
         "tasks.id AS task_id",
         "(SELECT COUNT(*) FROM task_engagements te WHERE te.task_id = tasks.id AND te.engagement = 'Complete') AS complete_count",
@@ -2276,7 +2278,7 @@ class Unit < ApplicationRecord
         "(SELECT COUNT(*) FROM task_engagements te WHERE te.task_id = tasks.id AND te.engagement = 'Ready for Feedback') AS ready_for_feedback_count",
         "(SELECT COUNT(*) FROM task_comments tc WHERE tc.task_id = tasks.id AND tc.content_type = 'discussed_in_class') AS discussed_in_class_count",
       )
-      .group("tasks.id, task_definitions.abbreviation, tutorials.id, users.id")
+      .group("tasks.id, task_definitions.abbreviation, tutorials.id, users.id, projects.enrolled")
       .each do |row|
         csv << [
           row["tutorial_abbreviation"],
@@ -2284,6 +2286,7 @@ class Unit < ApplicationRecord
           row["username"],
           "#{row['first_name']} #{row['last_name']}",
           row["project_id"],
+          row["enrolled"],
           row["task_abbr"],
           row["task_id"],
           row["complete_count"],
