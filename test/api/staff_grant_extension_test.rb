@@ -45,7 +45,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     }
 
     add_auth_header_for user: staff
-    post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
+    post_json "/api/units/#{unit.id}/task-extensions", data_to_post
     assert_equal 201, last_response.status
 
     assert_not_nil last_response_body['id'], 'Should return the queued job'
@@ -70,7 +70,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     }
 
     add_auth_header_for user: student
-    post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
+    post_json "/api/units/#{unit.id}/task-extensions", data_to_post
     assert_equal 403, last_response.status, 'Should not allow non-staff to grant extensions'
   end
 
@@ -89,7 +89,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     }
 
     add_auth_header_for user: staff
-    post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
+    post_json "/api/units/#{unit.id}/task-extensions", data_to_post
     assert_equal 403, last_response.status, 'Should not allow 0 weeks extension'
   end
 
@@ -108,7 +108,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     }
 
     add_auth_header_for user: staff
-    post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
+    post_json "/api/units/#{unit.id}/task-extensions", data_to_post
     assert_equal 403, last_response.status, 'Should not allow negative weeks extension'
   end
 
@@ -124,7 +124,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     }
 
     add_auth_header_for user: staff
-    post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
+    post_json "/api/units/#{unit.id}/task-extensions", data_to_post
     assert_equal 400, last_response.status, 'Should require all parameters'
   end
 
@@ -142,7 +142,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     }
 
     add_auth_header_for user: staff
-    post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
+    post_json "/api/units/#{unit.id}/task-extensions", data_to_post
     assert_equal 403, last_response.status
   end
 
@@ -159,7 +159,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     }
 
     add_auth_header_for user: staff
-    post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
+    post_json "/api/units/#{unit.id}/task-extensions", data_to_post
     assert_equal 403, last_response.status
   end
 
@@ -179,7 +179,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     withdrawn.task_for_task_definition(td).update!(extensions: 1)
 
     add_auth_header_for user: staff
-    get "/api/units/#{unit.id}/staff-grant-extension/#{td.id}"
+    get "/api/units/#{unit.id}/task-extensions/#{td.id}"
     assert_equal 200, last_response.status
 
     rows = last_response_body.index_by { |row| row['project_id'] }
@@ -196,7 +196,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     FactoryBot.create(:unit).employ_staff(staff, Role.tutor)
 
     add_auth_header_for user: staff
-    get "/api/units/#{unit.id}/staff-grant-extension/#{unit.task_definitions.first.id}"
+    get "/api/units/#{unit.id}/task-extensions/#{unit.task_definitions.first.id}"
     assert_equal 403, last_response.status
   end
 
@@ -215,7 +215,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     }
 
     add_auth_header_for user: staff
-    post_json "/api/units/999999/staff-grant-extension", data_to_post
+    post_json "/api/units/999999/task-extensions", data_to_post
     assert_equal 404, last_response.status, 'Should return 404 for invalid unit'
   end
 
@@ -233,7 +233,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     }
 
     add_auth_header_for user: staff
-    post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
+    post_json "/api/units/#{unit.id}/task-extensions", data_to_post
     assert_equal 404, last_response.status, 'Should return 404 for invalid task definition'
   end
 end

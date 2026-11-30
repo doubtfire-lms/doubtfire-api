@@ -28,7 +28,7 @@ class StaffGrantExtensionApi < Grape::API
   params do
     requires :task_definition_id, type: Integer, desc: 'Task definition ID'
   end
-  get '/units/:unit_id/staff-grant-extension/:task_definition_id' do
+  get '/units/:unit_id/task-extensions/:task_definition_id' do
     unit = Unit.find(params[:unit_id])
     unless authorise? current_user, unit, :grant_extensions
       error!({ error: 'Not authorised to view extensions for this unit' }, 403)
@@ -70,7 +70,7 @@ class StaffGrantExtensionApi < Grape::API
     requires :weeks_requested, type: Integer, desc: 'Number of weeks to extend by (1-4)'
     requires :comment, type: String, desc: 'Reason for extension (max 300 characters)'
   end
-  post '/units/:unit_id/staff-grant-extension' do
+  post '/units/:unit_id/task-extensions' do
     unit = Unit.find(params[:unit_id])
     unless authorise? current_user, unit, :grant_extensions
       error!({ error: 'Not authorised to grant extensions for this unit' }, 403)
