@@ -76,9 +76,21 @@ class CompetenciesApi < Grape::API
         version: course.version,
         kind: course.kind,
         framework_ids: course.skill_framework_ids,
-        unit_definition_ids: course.unit_definition_ids,
+        unit_groups: course.course_unit_groups.map do |group|
+          { id: group.id, name: group.name, min_units: group.min_units, position: group.position }
+        end,
+        units: course.course_unit_definitions.map do |row|
+          { unit_definition_id: row.unit_definition_id, course_unit_group_id: row.course_unit_group_id }
+        end,
         required_skills: course.course_skill_requirements.includes(skill_level: :skill).map { |row| requirement_data(row) }
       }
+    end
+
+    def find_unit_group!(course, group_id)
+      group = course.course_unit_groups.find_by(id: group_id)
+      error!({ error: 'That unit group does not belong to this course' }, 422) unless group
+
+      group
     end
 
     def unit_definition_data(definition)
@@ -227,7 +239,6 @@ class CompetenciesApi < Grape::API
       requires :kind, type: String
       optional :description, type: String
       optional :framework_ids, type: Array[Integer]
-      optional :unit_definition_ids, type: Array[Integer]
       optional :skill_level_ids, type: Array[Integer]
     end
   end
@@ -237,7 +248,6 @@ class CompetenciesApi < Grape::API
     course = Course.transaction do
       record = Course.create!(attributes.slice(:code, :name, :version, :kind, :description))
       record.skill_framework_ids = attributes[:framework_ids] || []
-      record.unit_definition_ids = attributes[:unit_definition_ids] || []
       replace_requirements!(record, :course_skill_requirements, attributes[:skill_level_ids] || [])
       record
     end
@@ -253,7 +263,6 @@ class CompetenciesApi < Grape::API
       optional :kind, type: String
       optional :description, type: String
       optional :framework_ids, type: Array[Integer]
-      optional :unit_definition_ids, type: Array[Integer]
       optional :skill_level_ids, type: Array[Integer]
     end
   end
@@ -264,11 +273,71 @@ class CompetenciesApi < Grape::API
     Course.transaction do
       course.update!(attributes.slice(:code, :name, :version, :kind, :description))
       course.skill_framework_ids = attributes[:framework_ids] if attributes.key?(:framework_ids)
-      course.unit_definition_ids = attributes[:unit_definition_ids] if attributes.key?(:unit_definition_ids)
       if attributes.key?(:skill_level_ids)
         replace_requirements!(course, :course_skill_requirements, attributes[:skill_level_ids])
       end
     end
+    course_data(course.reload)
+  end
+
+  desc 'Add an elective group to a course'
+  params do
+    requires :unit_group, type: Hash do
+      requires :name, type: String
+      optional :min_units, type: Integer
+    end
+  end
+  post '/courses/:id/unit_groups' do
+    require_competency_admin!
+    course = Course.find(params[:id])
+    attributes = params[:unit_group].slice(:name, :min_units)
+    position = (course.course_unit_groups.maximum(:position) || -1) + 1
+    save_catalog_record!(course.course_unit_groups.build(position: position), attributes)
+    course_data(course.reload)
+  end
+
+  desc 'Update an elective group'
+  params do
+    requires :unit_group, type: Hash do
+      optional :name, type: String
+      optional :min_units, type: Integer
+      optional :position, type: Integer
+    end
+  end
+  put '/courses/:id/unit_groups/:group_id' do
+    require_competency_admin!
+    course = Course.find(params[:id])
+    save_catalog_record!(find_unit_group!(course, params[:group_id]), params[:unit_group].slice(:name, :min_units, :position))
+    course_data(course.reload)
+  end
+
+  desc 'Delete an elective group; its units become core'
+  delete '/courses/:id/unit_groups/:group_id' do
+    require_competency_admin!
+    course = Course.find(params[:id])
+    find_unit_group!(course, params[:group_id]).destroy!
+    course_data(course.reload)
+  end
+
+  desc 'Add a unit definition to a course, or move it between core and a group'
+  params do
+    optional :course_unit_group_id, type: Integer
+  end
+  put '/courses/:id/unit_definitions/:unit_definition_id' do
+    require_competency_admin!
+    course = Course.find(params[:id])
+    definition = UnitDefinition.find(params[:unit_definition_id])
+    group = params[:course_unit_group_id] && find_unit_group!(course, params[:course_unit_group_id])
+    row = course.course_unit_definitions.find_or_initialize_by(unit_definition: definition)
+    save_catalog_record!(row, course_unit_group: group)
+    course_data(course.reload)
+  end
+
+  desc 'Remove a unit definition from a course'
+  delete '/courses/:id/unit_definitions/:unit_definition_id' do
+    require_competency_admin!
+    course = Course.find(params[:id])
+    course.course_unit_definitions.where(unit_definition_id: params[:unit_definition_id]).destroy_all
     course_data(course.reload)
   end
 
@@ -323,6 +392,29 @@ class CompetenciesApi < Grape::API
         replace_requirements!(definition, :unit_definition_skill_requirements, attributes[:skill_level_ids])
       end
     end
+    unit_definition_data(definition.reload)
+  end
+
+  desc 'Set the level a unit definition requires for one skill'
+  params do
+    requires :skill_level_id, type: Integer
+  end
+  put '/unit_definitions/:id/skills/:skill_id' do
+    require_competency_admin!
+    definition = UnitDefinition.find(params[:id])
+    level = SkillLevel.find_by(id: params[:skill_level_id], skill_id: params[:skill_id])
+    error!({ error: 'That level does not belong to the selected skill' }, 422) unless level
+
+    row = definition.unit_definition_skill_requirements.find_or_initialize_by(skill_id: level.skill_id)
+    save_catalog_record!(row, skill_level: level)
+    unit_definition_data(definition.reload)
+  end
+
+  desc 'Clear the level a unit definition requires for one skill'
+  delete '/unit_definitions/:id/skills/:skill_id' do
+    require_competency_admin!
+    definition = UnitDefinition.find(params[:id])
+    definition.unit_definition_skill_requirements.where(skill_id: params[:skill_id]).destroy_all
     unit_definition_data(definition.reload)
   end
 

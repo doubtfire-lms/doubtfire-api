@@ -55,9 +55,18 @@ class CreateCompetencyFrameworkFoundation < ActiveRecord::Migration[8.0]
       t.index [:code, :version], unique: true
     end
 
+    create_table :course_unit_groups do |t|
+      t.references :course, null: false
+      t.string :name, null: false
+      t.integer :min_units, null: false, default: 1
+      t.integer :position, null: false, default: 0
+      t.timestamps
+    end
+
     create_table :course_unit_definitions do |t|
       t.references :course, null: false
       t.references :unit_definition, null: false
+      t.references :course_unit_group
       t.timestamps
       t.index [:course_id, :unit_definition_id], unique: true, name: 'idx_course_unit_definitions_unique'
     end

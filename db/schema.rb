@@ -218,11 +218,23 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_17_004438) do
   create_table "course_unit_definitions", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.bigint "course_id", null: false
     t.bigint "unit_definition_id", null: false
+    t.bigint "course_unit_group_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["course_id", "unit_definition_id"], name: "idx_course_unit_definitions_unique", unique: true
     t.index ["course_id"], name: "index_course_unit_definitions_on_course_id"
+    t.index ["course_unit_group_id"], name: "index_course_unit_definitions_on_course_unit_group_id"
     t.index ["unit_definition_id"], name: "index_course_unit_definitions_on_unit_definition_id"
+  end
+
+  create_table "course_unit_groups", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "course_id", null: false
+    t.string "name", null: false
+    t.integer "min_units", default: 1, null: false
+    t.integer "position", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["course_id"], name: "index_course_unit_groups_on_course_id"
   end
 
   create_table "courses", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
