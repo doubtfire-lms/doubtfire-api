@@ -90,6 +90,7 @@ class ApiRoot < Grape::API
   mount TestAttemptsApi
   mount CampusesPublicApi
   mount CampusesAuthenticatedApi
+  mount RoomLayoutsApi
   mount TutorialsApi
   mount TutorialStreamsApi
   mount TutorialEnrolmentsApi

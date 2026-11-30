@@ -6,6 +6,7 @@ module AuthorisationHelpers
   OBSERVER_ONLY_PERMISSIONS = [
     :get,
     :get_unit_roles,
+    :view_room_layouts,
     :download_unit_csv,
     :get_teaching_periods,
     :get_scorm_token,
