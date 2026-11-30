@@ -16,22 +16,22 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     unit.employ_staff(staff, Role.tutor)
 
     td = TaskDefinition.new({
-      unit_id: unit.id,
-      tutorial_stream: unit.tutorial_streams.first,
-      name: 'Staff Grant Extension Test',
-      description: 'Test task for staff grant extension',
-      weighting: 4,
-      target_grade: 0,
-      start_date: Time.zone.now - 1.week,
-      target_date: Time.zone.now + 1.week,
-      due_date: Time.zone.now + 2.weeks,
-      abbreviation: 'STAFFGRANTTEST',
-      restrict_status_updates: false,
-      upload_requirements: [],
-      plagiarism_warn_pct: 0.8,
-      is_graded: false,
-      max_quality_pts: 0
-    })
+                              unit_id: unit.id,
+                              tutorial_stream: unit.tutorial_streams.first,
+                              name: 'Staff Grant Extension Test',
+                              description: 'Test task for staff grant extension',
+                              weighting: 4,
+                              target_grade: 0,
+                              start_date: Time.zone.now - 1.week,
+                              target_date: Time.zone.now + 1.week,
+                              due_date: Time.zone.now + 2.weeks,
+                              abbreviation: 'STAFFGRANTTEST',
+                              restrict_status_updates: false,
+                              upload_requirements: [],
+                              plagiarism_warn_pct: 0.8,
+                              is_graded: false,
+                              max_quality_pts: 0
+                            })
     td.save!
     data_to_post = {
       student_ids: [project.student.id],
@@ -137,7 +137,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
 
     # Test case 1: One valid student, one skipped student
     data_to_post = {
-      student_ids: [project.student.id, 999999], # One valid, one invalid
+      student_ids: [project.student.id, 999_999], # One valid, one invalid
       task_definition_id: td.id,
       weeks_requested: 1,
       comment: 'Transaction test with skipped student'
@@ -151,7 +151,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     assert response["successful"].length == 1, 'Should have one successful extension'
     assert response["skipped"].length == 1, 'Should have one skipped student'
     assert response["failed"].empty?, 'Should have no failed extensions'
-    assert response["skipped"][0]["student_id"] == 999999, 'Should have skipped the invalid student ID'
+    assert response["skipped"][0]["student_id"] == 999_999, 'Should have skipped the invalid student ID'
     assert response["skipped"][0]["reason"] == 'Student not found in unit', 'Should have correct skip reason'
 
     # Verify only the valid student got an extension
@@ -172,8 +172,8 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
       weeks_requested: 1,
       comment: 'Initial extensions'
     }
-puts unit.students.map(&:id)
-puts project2.student.id
+    puts unit.students.map(&:id)
+    puts project2.student.id
     add_auth_header_for user: staff
     post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
     assert_equal 201, last_response.status, 'Should succeed for both students'
@@ -237,7 +237,7 @@ puts project2.student.id
 
     data_to_post = {
       student_ids: [project.student.id],
-      task_definition_id: 999999,
+      task_definition_id: 999_999,
       weeks_requested: 1,
       comment: 'Invalid task'
     }
