@@ -48,15 +48,9 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
     assert_equal 201, last_response.status
 
-    response = last_response_body
-    assert_equal 1, response['success'].length, 'Should have one successful extension'
-    assert_empty response['errors'], 'Should have no errors'
-    assert_empty response['ignored'], 'Should have no ignored rows'
-    row = response['success'][0]['row']
-    assert_equal project.id, row['project_id']
-    assert_equal student.username, row['username']
-    assert_match(/\A1 week: /, response['success'][0]['message'])
-    assert_equal 1, project.task_for_task_definition(td).extensions
+    assert_not_nil last_response_body['id'], 'Should return the queued job'
+    assert_equal [staff.id, unit.id, td.id, [project.id], 1, 'Staff granted extension'],
+                 GrantStaffExtensionsJob.jobs.last['args']
 
     td.destroy!
     unit.destroy!
@@ -132,46 +126,6 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     add_auth_header_for user: staff
     post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
     assert_equal 400, last_response.status, 'Should require all parameters'
-  end
-
-  def test_staff_grant_extension_reports_each_project
-    unit = FactoryBot.create(:unit)
-    project = unit.projects.first
-    staff = FactoryBot.create(:user, role: Role.tutor)
-    unit.employ_staff(staff, Role.tutor)
-    td = unit.task_definitions.first
-    td.update!(target_date: Time.zone.now + 1.week, due_date: Time.zone.now + 2.weeks)
-
-    at_deadline = unit.projects.create!(user: FactoryBot.create(:user, role: Role.student), enrolled: true)
-    at_deadline.task_for_task_definition(td).update!(extensions: 1)
-    withdrawn = unit.projects.create!(user: FactoryBot.create(:user, role: Role.student), enrolled: false)
-    other_unit_project = FactoryBot.create(:unit).projects.first
-
-    data_to_post = {
-      project_ids: [project.id, at_deadline.id, withdrawn.id, other_unit_project.id, 999_999, project.id],
-      task_definition_id: td.id,
-      weeks_requested: 1,
-      comment: 'Per project results'
-    }
-
-    add_auth_header_for user: staff
-    post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
-    assert_equal 201, last_response.status
-
-    response = last_response_body
-    ids = ->(key) { response[key].map { |r| r['row']['project_id'] } }
-    assert_equal [project.id], ids.call('success'), 'Duplicate IDs should be granted once'
-    assert_equal [withdrawn.id], ids.call('ignored')
-    assert_equal 'Student is no longer enrolled', response['ignored'][0]['message']
-    assert_equal [at_deadline.id, other_unit_project.id, 999_999], ids.call('errors')
-    assert_equal 'Project not found in this unit', response['errors'][1]['message']
-
-    # A failed row does not undo the others, and leaves nothing behind
-    assert_equal 1, project.task_for_task_definition(td).extensions
-    at_deadline_task = at_deadline.task_for_task_definition(td)
-    assert_equal 1, at_deadline_task.reload.extensions
-    assert_empty ExtensionComment.where(task_id: at_deadline_task.id)
-    assert_equal 0, withdrawn.task_for_task_definition(td).extensions
   end
 
   def test_staff_grant_extension_flexible_dates

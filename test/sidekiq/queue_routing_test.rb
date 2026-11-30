@@ -28,6 +28,7 @@ class QueueRoutingTest < ActiveSupport::TestCase
     DownloadUnitTutorTimesSummaryJob
     ExecuteCommunicationSetJob
     ExecuteCommunicationSetScheduleJob
+    GrantStaffExtensionsJob
     ImportBatchFeedbackJob
     ImportGradesCsvJob
     ImportLmsExtensionsJob

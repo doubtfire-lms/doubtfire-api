@@ -7,6 +7,7 @@ class StaffGrantExtensionApi < Grape::API
   helpers AuthenticationHelpers
   helpers AuthorisationHelpers
   helpers DbHelpers
+  helpers SidekiqHelper
 
   before do
     authenticated?
@@ -23,20 +24,14 @@ class StaffGrantExtensionApi < Grape::API
   end
 
   desc 'Grant extensions to multiple students',
-       detail: 'Grants an extension to each requested project for a task. Each project is processed on its own, ' \
-               'and the result for every requested project ID is returned as a success, error, or ignored row.',
-       success: [
-         { code: 201, message: 'Requested projects processed' }
-       ],
+       detail: 'Starts a background job that grants an extension to each requested project for a task. ' \
+               'The finished job result lists every requested project ID as a success, error, or ignored row.',
+       success: Entities::SidekiqJobEntity,
        failure: [
          { code: 403, message: 'Not authorised, extensions disabled, or invalid weeks' },
-         { code: 404, message: 'Unit or task definition not found' }
-       ],
-       response: {
-         success: [{ row: 'Hash - project_id, username and name', message: 'String - New due date' }],
-         errors: [{ row: 'Hash - project_id, username and name', message: 'String - Why it failed' }],
-         ignored: [{ row: 'Hash - project_id, username and name', message: 'String - Why it was ignored' }]
-       }
+         { code: 404, message: 'Unit or task definition not found' },
+         { code: 409, message: 'Extensions are already being granted for this task' }
+       ]
   params do
     requires :project_ids, type: Array[Integer], desc: 'List of project IDs to grant extensions to'
     requires :task_definition_id, type: Integer, desc: 'Task definition ID'
@@ -54,52 +49,17 @@ class StaffGrantExtensionApi < Grape::API
     error!({ error: 'Extension weeks must be at least 1' }, 403) if params[:weeks_requested] < 1
     error!({ error: 'Extensions are disabled for this unit.' }, 403) if unit.allow_flexible_dates
 
-    result = { success: [], errors: [], ignored: [] }
-
-    params[:project_ids].uniq.each do |project_id|
-      project = unit.projects.find_by(id: project_id)
-      row = { project_id: project_id, username: project&.student&.username, name: project&.student&.name }
-
-      if project.nil?
-        result[:errors] << { row: row, message: 'Project not found in this unit' }
-        next
-      end
-
-      unless project.enrolled
-        result[:ignored] << { row: row, message: 'Student is no longer enrolled' }
-        next
-      end
-
-      grant = nil
-      # Own transaction so a failed grant leaves no partial extension comment
-      ActiveRecord::Base.transaction(requires_new: true) do
-        grant = ExtensionService.grant_extension(
-          project.id,
-          task_definition.id,
-          current_user,
-          params[:weeks_requested],
-          params[:comment],
-          is_staff_grant: true
-        )
-        raise ActiveRecord::Rollback unless grant[:success]
-      end
-
-      if grant[:success]
-        extension = grant[:result]
-        weeks = extension.extension_weeks
-        result[:success] << {
-          row: row,
-          message: "#{weeks} #{'week'.pluralize(weeks)}: #{extension.extension_response}"
-        }
-      else
-        result[:errors] << { row: row, message: grant[:error] }
-      end
-    end
-
     # TODO: After merging 11.1.x, create notifications for successful grants.
     # Reuse the retained extension_granted.html.erb template.
-    status 201
-    present result, with: Grape::Presenters::Presenter
+    job_id = GrantStaffExtensionsJob.perform_async(
+      current_user.id,
+      unit.id,
+      task_definition.id,
+      params[:project_ids],
+      params[:weeks_requested],
+      params[:comment]
+    )
+    present setup_job(job_id), with: Entities::SidekiqJobEntity
   rescue ActiveRecord::RecordNotFound
     error!({ error: 'Unit or task definition not found' }, 404)
   end
