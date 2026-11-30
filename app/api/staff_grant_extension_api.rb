@@ -23,39 +23,19 @@ class StaffGrantExtensionApi < Grape::API
   end
 
   desc 'Grant extensions to multiple students',
-       detail: 'This endpoint allows staff to grant extensions to multiple projects at once for a specific task. The operation is atomic - either all extensions are granted or none are. Projects not found in the unit are automatically skipped without affecting the transaction.',
+       detail: 'Grants an extension to each requested project for a task. Each project is processed on its own, ' \
+               'and the result for every requested project ID is returned as a success, error, or ignored row.',
        success: [
-         { code: 201, message: 'Extensions granted successfully' }
+         { code: 201, message: 'Requested projects processed' }
        ],
        failure: [
-         { code: 400, message: 'Some extensions failed to be granted' },
-         { code: 403, message: 'Not authorized to grant extensions for this unit' },
-         { code: 404, message: 'Unit or task definition not found' },
-         { code: 500, message: 'Internal server error' }
+         { code: 403, message: 'Not authorised, extensions disabled, or invalid weeks' },
+         { code: 404, message: 'Unit or task definition not found' }
        ],
        response: {
-         successful: [
-           {
-             student_id: 'Integer - ID of the student',
-             project_id: 'Integer - ID of the project',
-             weeks_requested: 'Integer - Number of weeks extension granted',
-             extension_response: 'String - Human readable message with new due date',
-             task_status: 'String - Updated status of the task'
-           }
-         ],
-         failed: [
-           {
-             student_id: 'Integer - ID of the student',
-             project_id: 'Integer - ID of the project',
-             error: 'String - Error message explaining why extension failed'
-           }
-         ],
-         skipped: [
-           {
-             project_id: 'Integer - ID of the project',
-             reason: 'String - Reason why the project was skipped'
-           }
-         ]
+         success: [{ row: 'Hash - project_id, username and name', message: 'String - New due date' }],
+         errors: [{ row: 'Hash - project_id, username and name', message: 'String - Why it failed' }],
+         ignored: [{ row: 'Hash - project_id, username and name', message: 'String - Why it was ignored' }]
        }
   params do
     requires :project_ids, type: Array[Integer], desc: 'List of project IDs to grant extensions to'
@@ -71,24 +51,29 @@ class StaffGrantExtensionApi < Grape::API
 
     task_definition = unit.task_definitions.find(params[:task_definition_id])
 
-    results = {
-      successful: [],
-      failed: [],
-      skipped: []
-    }
-    failure = nil
+    error!({ error: 'Extension weeks must be at least 1' }, 403) if params[:weeks_requested] < 1
+    error!({ error: 'Extensions are disabled for this unit.' }, 403) if unit.allow_flexible_dates
 
-    ActiveRecord::Base.transaction(requires_new: true) do
-      params[:project_ids].each do |project_id|
-        project = unit.projects.find_by(id: project_id)
-        if project.nil?
-          results[:skipped] << {
-            project_id: project_id,
-            reason: 'Project not found in unit'
-          }
-          next
-        end
-        result = ExtensionService.grant_extension(
+    result = { success: [], errors: [], ignored: [] }
+
+    params[:project_ids].uniq.each do |project_id|
+      project = unit.projects.find_by(id: project_id)
+      row = { project_id: project_id, username: project&.student&.username, name: project&.student&.name }
+
+      if project.nil?
+        result[:errors] << { row: row, message: 'Project not found in this unit' }
+        next
+      end
+
+      unless project.enrolled
+        result[:ignored] << { row: row, message: 'Student is no longer enrolled' }
+        next
+      end
+
+      grant = nil
+      # Own transaction so a failed grant leaves no partial extension comment
+      ActiveRecord::Base.transaction(requires_new: true) do
+        grant = ExtensionService.grant_extension(
           project.id,
           task_definition.id,
           current_user,
@@ -96,54 +81,26 @@ class StaffGrantExtensionApi < Grape::API
           params[:comment],
           is_staff_grant: true
         )
-        if result[:success]
-          extension_comment = result[:result]
-          results[:successful] << {
-            student_id: project.user_id,
-            project_id: project.id,
-            weeks_requested: extension_comment.extension_weeks,
-            extension_response: extension_comment.extension_response,
-            task_status: extension_comment.task.status
-          }
-        else
-          results[:failed] << {
-            student_id: project.user_id,
-            project_id: project.id,
-            error: result[:error]
-          }
-          if result[:status] == 403
-            failure = { error: result[:error], status: 403 }
-            raise ActiveRecord::Rollback
-          end
-        end
+        raise ActiveRecord::Rollback unless grant[:success]
       end
 
-      if results[:failed].any?
-        failure = { error: 'Some extensions failed to be granted', status: 400 }
-        raise ActiveRecord::Rollback
-      end
-    end
-
-    if failure
-      rolled_back = results[:successful].map do |grant|
-        {
-          student_id: grant[:student_id],
-          project_id: grant[:project_id],
-          error: 'Rolled back because another extension failed'
+      if grant[:success]
+        extension = grant[:result]
+        weeks = extension.extension_weeks
+        result[:success] << {
+          row: row,
+          message: "#{weeks} #{'week'.pluralize(weeks)}: #{extension.extension_response}"
         }
+      else
+        result[:errors] << { row: row, message: grant[:error] }
       end
-      results[:failed].concat(rolled_back)
-      results[:successful].clear
-      error!({ error: failure[:error], results: results }, failure[:status])
     end
 
-    # TODO: After merging 11.1.x, create notifications for successful grants
-    # after the transaction commits. Reuse the retained extension_granted.html.erb template.
+    # TODO: After merging 11.1.x, create notifications for successful grants.
+    # Reuse the retained extension_granted.html.erb template.
     status 201
-    present results, with: Grape::Presenters::Presenter
+    present result, with: Grape::Presenters::Presenter
   rescue ActiveRecord::RecordNotFound
     error!({ error: 'Unit or task definition not found' }, 404)
-  rescue StandardError
-    error!({ error: 'An unexpected error occurred' }, 500)
   end
 end

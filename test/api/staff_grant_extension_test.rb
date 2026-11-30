@@ -49,13 +49,14 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     assert_equal 201, last_response.status
 
     response = last_response_body
-    assert response["successful"].length == 1, 'Should have one successful extension'
-    assert response["failed"].empty?, 'Should have no failed extensions'
-    assert response["successful"][0]["student_id"] == project.student.id, 'Should match the student ID'
-    assert response["successful"][0]["project_id"] == project.id, 'Should match the project ID'
-    assert response["successful"][0]["weeks_requested"] == 1, 'Should have requested 1 week'
-    assert response["successful"][0]["extension_response"].present?, 'Should have extension response'
-    assert response["successful"][0]["task_status"].present?, 'Should have task status'
+    assert_equal 1, response['success'].length, 'Should have one successful extension'
+    assert_empty response['errors'], 'Should have no errors'
+    assert_empty response['ignored'], 'Should have no ignored rows'
+    row = response['success'][0]['row']
+    assert_equal project.id, row['project_id']
+    assert_equal student.username, row['username']
+    assert_match(/\A1 week: /, response['success'][0]['message'])
+    assert_equal 1, project.task_for_task_definition(td).extensions
 
     td.destroy!
     unit.destroy!
@@ -133,92 +134,79 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     assert_equal 400, last_response.status, 'Should require all parameters'
   end
 
-  def test_staff_grant_extension_transaction_rollback
+  def test_staff_grant_extension_reports_each_project
     unit = FactoryBot.create(:unit)
     project = unit.projects.first
     staff = FactoryBot.create(:user, role: Role.tutor)
     unit.employ_staff(staff, Role.tutor)
     td = unit.task_definitions.first
-    td.update!(target_date: Time.zone.now + 1.week, due_date: Time.zone.now + 5.weeks)
+    td.update!(target_date: Time.zone.now + 1.week, due_date: Time.zone.now + 2.weeks)
 
-    # Test case 1: One valid student, one skipped student
+    at_deadline = unit.projects.create!(user: FactoryBot.create(:user, role: Role.student), enrolled: true)
+    at_deadline.task_for_task_definition(td).update!(extensions: 1)
+    withdrawn = unit.projects.create!(user: FactoryBot.create(:user, role: Role.student), enrolled: false)
+    other_unit_project = FactoryBot.create(:unit).projects.first
+
     data_to_post = {
-      project_ids: [project.id, 999_999], # One valid, one invalid
+      project_ids: [project.id, at_deadline.id, withdrawn.id, other_unit_project.id, 999_999, project.id],
       task_definition_id: td.id,
       weeks_requested: 1,
-      comment: 'Transaction test with skipped student'
+      comment: 'Per project results'
     }
 
     add_auth_header_for user: staff
     post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
-    assert_equal 201, last_response.status, 'Should succeed for valid student'
+    assert_equal 201, last_response.status
 
     response = last_response_body
-    assert response["successful"].length == 1, 'Should have one successful extension'
-    assert response["skipped"].length == 1, 'Should have one skipped student'
-    assert response["failed"].empty?, 'Should have no failed extensions'
-    assert response["skipped"][0]["project_id"] == 999_999, 'Should have skipped the invalid project ID'
-    assert response["skipped"][0]["reason"] == 'Project not found in unit', 'Should have correct skip reason'
+    ids = ->(key) { response[key].map { |r| r['row']['project_id'] } }
+    assert_equal [project.id], ids.call('success'), 'Duplicate IDs should be granted once'
+    assert_equal [withdrawn.id], ids.call('ignored')
+    assert_equal 'Student is no longer enrolled', response['ignored'][0]['message']
+    assert_equal [at_deadline.id, other_unit_project.id, 999_999], ids.call('errors')
+    assert_equal 'Project not found in this unit', response['errors'][1]['message']
 
-    # Verify only the valid student got an extension
-    task = project.task_for_task_definition(td)
-    assert task.extensions == 1, 'Should have one extension for the valid student'
+    # A failed row does not undo the others, and leaves nothing behind
+    assert_equal 1, project.task_for_task_definition(td).extensions
+    at_deadline_task = at_deadline.task_for_task_definition(td)
+    assert_equal 1, at_deadline_task.reload.extensions
+    assert_empty ExtensionComment.where(task_id: at_deadline_task.id)
+    assert_equal 0, withdrawn.task_for_task_definition(td).extensions
+  end
 
-    # Test case 2: Test actual transaction rollback
-    # Create a second project to test with
-    project2 = unit.projects.create!(
-      user: FactoryBot.create(:user, role: Role.student),
-      enrolled: true
-    )
-
-    # First, grant extensions to both students
-    data_to_post = {
-      project_ids: [project.id, project2.id],
-      task_definition_id: td.id,
-      weeks_requested: 1,
-      comment: 'Initial extensions'
-    }
-    add_auth_header_for user: staff
-    post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
-    assert_equal 201, last_response.status, 'Should succeed for both students'
-
-    # Verify both students got extensions
-    task1 = project.task_for_task_definition(td)
-    task2 = project2.task_for_task_definition(td)
-    assert task1.extensions == 2, 'First student should have two extensions'
-    assert task2.extensions == 1, 'Second student should have one extension'
-
-    # Allow the first student another week, but put the second at their deadline.
-    project.update!(spec_con_days: 14)
-    td.update!(due_date: td.target_date + 1.week)
-    comments_before = ExtensionComment.where(task_id: [task1.id, task2.id]).count
+  def test_staff_grant_extension_flexible_dates
+    unit = FactoryBot.create(:unit)
+    unit.update!(allow_flexible_dates: true)
+    staff = FactoryBot.create(:user, role: Role.tutor)
+    unit.employ_staff(staff, Role.tutor)
 
     data_to_post = {
-      project_ids: [project.id, project2.id],
-      task_definition_id: td.id,
+      project_ids: [unit.projects.first.id],
+      task_definition_id: unit.task_definitions.first.id,
       weeks_requested: 1,
-      comment: 'Transaction rollback test'
+      comment: 'Flexible dates'
     }
 
     add_auth_header_for user: staff
     post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
-    assert_equal 403, last_response.status, 'Should fail when the second student reaches the deadline'
-    response = last_response_body
-    assert_empty response["results"]["successful"], 'Rolled back extensions must not be reported as granted'
-    assert_equal 2, response["results"]["failed"].length, 'Both students should be reported as failed'
-    assert_equal 'Rolled back because another extension failed',
-                 response["results"]["failed"].find { |result| result["project_id"] == project.id }["error"]
+    assert_equal 403, last_response.status
+  end
 
-    # Verify neither student got a new extension (transaction rolled back)
-    task1.reload
-    task2.reload
-    assert task1.extensions == 2, 'First student should still have two extensions'
-    assert task2.extensions == 1, 'Second student should still have one extension'
-    assert_equal comments_before, ExtensionComment.where(task_id: [task1.id, task2.id]).count,
-                 'Rolled back extension comments should not persist'
+  def test_staff_grant_extension_other_unit_staff
+    unit = FactoryBot.create(:unit)
+    staff = FactoryBot.create(:user, role: Role.tutor)
+    FactoryBot.create(:unit).employ_staff(staff, Role.tutor)
 
-    td.destroy!
-    unit.destroy!
+    data_to_post = {
+      project_ids: [],
+      task_definition_id: unit.task_definitions.first.id,
+      weeks_requested: 1,
+      comment: 'Wrong unit'
+    }
+
+    add_auth_header_for user: staff
+    post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
+    assert_equal 403, last_response.status
   end
 
   def test_staff_grant_extension_invalid_unit
