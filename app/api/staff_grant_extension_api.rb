@@ -67,14 +67,14 @@ class StaffGrantExtensionApi < Grape::API
     unit = Unit.find(params[:unit_id])
     task_definition = unit.task_definitions.find(params[:task_definition_id])
 
-    # Use transaction to ensure atomic operation
-    ActiveRecord::Base.transaction do
-      results = {
-        successful: [],
-        failed: [],
-        skipped: []
-      }
+    results = {
+      successful: [],
+      failed: [],
+      skipped: []
+    }
+    failure = nil
 
+    ActiveRecord::Base.transaction(requires_new: true) do
       params[:project_ids].each do |project_id|
         project = unit.projects.find_by(id: project_id)
         if project.nil?
@@ -107,21 +107,36 @@ class StaffGrantExtensionApi < Grape::API
             project_id: project.id,
             error: result[:error]
           }
-          # If it's a validation error (403), raise it immediately
-          error!({ error: result[:error] }, result[:status]) if result[:status] == 403
+          if result[:status] == 403
+            failure = { error: result[:error], status: 403 }
+            raise ActiveRecord::Rollback
+          end
         end
       end
 
-      # If any extensions failed (but not due to validation), rollback the entire transaction
       if results[:failed].any?
-        error!({ error: 'Some extensions failed to be granted', results: results }, 400)
+        failure = { error: 'Some extensions failed to be granted', status: 400 }
+        raise ActiveRecord::Rollback
       end
-
-      # TODO: After merging 11.1.x, create notifications for successful grants
-      # after the transaction commits. Reuse the retained extension_granted.html.erb template.
-      status 201
-      present results, with: Grape::Presenters::Presenter
     end
+
+    if failure
+      rolled_back = results[:successful].map do |grant|
+        {
+          student_id: grant[:student_id],
+          project_id: grant[:project_id],
+          error: 'Rolled back because another extension failed'
+        }
+      end
+      results[:failed].concat(rolled_back)
+      results[:successful].clear
+      error!({ error: failure[:error], results: results }, failure[:status])
+    end
+
+    # TODO: After merging 11.1.x, create notifications for successful grants
+    # after the transaction commits. Reuse the retained extension_granted.html.erb template.
+    status 201
+    present results, with: Grape::Presenters::Presenter
   rescue ActiveRecord::RecordNotFound
     error!({ error: 'Unit or task definition not found' }, 404)
   rescue StandardError

@@ -191,6 +191,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     # Allow the first student another week, but put the second at their deadline.
     project.update!(spec_con_days: 14)
     td.update!(due_date: td.target_date + 1.week)
+    comments_before = ExtensionComment.where(task_id: [task1.id, task2.id]).count
 
     data_to_post = {
       project_ids: [project.id, project2.id],
@@ -202,12 +203,19 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     add_auth_header_for user: staff
     post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
     assert_equal 403, last_response.status, 'Should fail when the second student reaches the deadline'
+    response = last_response_body
+    assert_empty response["results"]["successful"], 'Rolled back extensions must not be reported as granted'
+    assert_equal 2, response["results"]["failed"].length, 'Both students should be reported as failed'
+    assert_equal 'Rolled back because another extension failed',
+                 response["results"]["failed"].find { |result| result["project_id"] == project.id }["error"]
 
     # Verify neither student got a new extension (transaction rolled back)
     task1.reload
     task2.reload
     assert task1.extensions == 2, 'First student should still have two extensions'
     assert task2.extensions == 1, 'Second student should still have one extension'
+    assert_equal comments_before, ExtensionComment.where(task_id: [task1.id, task2.id]).count,
+                 'Rolled back extension comments should not persist'
 
     td.destroy!
     unit.destroy!
