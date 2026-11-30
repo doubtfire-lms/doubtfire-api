@@ -134,6 +134,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     staff = FactoryBot.create(:user, role: Role.tutor)
     unit.employ_staff(staff, Role.tutor)
     td = unit.task_definitions.first
+    td.update!(target_date: Time.zone.now + 1.week, due_date: Time.zone.now + 5.weeks)
 
     # Test case 1: One valid student, one skipped student
     data_to_post = {
@@ -172,8 +173,6 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
       weeks_requested: 1,
       comment: 'Initial extensions'
     }
-    puts unit.students.map(&:id)
-    puts project2.student.id
     add_auth_header_for user: staff
     post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
     assert_equal 201, last_response.status, 'Should succeed for both students'
@@ -184,10 +183,9 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
     assert task1.extensions == 2, 'First student should have two extensions'
     assert task2.extensions == 1, 'Second student should have one extension'
 
-    # Now try to grant extensions with a task that would cause a failure
-    # Use a task that's past its deadline to force a failure
-    td.due_date = Time.zone.now - 1.day
-    td.save!
+    # Allow the first student another week, but put the second at their deadline.
+    project.update!(spec_con_days: 14)
+    td.update!(due_date: td.target_date + 1.week)
 
     data_to_post = {
       student_ids: [project.student.id, project2.student.id],
@@ -198,7 +196,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
 
     add_auth_header_for user: staff
     post_json "/api/units/#{unit.id}/staff-grant-extension", data_to_post
-    assert_equal 403, last_response.status, 'Should fail with 403 when task is past deadline'
+    assert_equal 403, last_response.status, 'Should fail when the second student reaches the deadline'
 
     # Verify neither student got a new extension (transaction rolled back)
     task1.reload
