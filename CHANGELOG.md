@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-27](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-26...v11.1.0-27) (2026-11-30)
+
+
+### Features
+
+* add enrolled column to task assessment counts csv ([e2cd4fc](https://github.com/b0ink/doubtfire-deploy/commit/e2cd4fc3b3430fe3476a5be4a120f01be416f8ee))
+
 ## [11.1.0-26](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-25...v11.1.0-26) (2026-11-30)
 
 
