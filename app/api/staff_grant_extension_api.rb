@@ -79,6 +79,8 @@ class StaffGrantExtensionApi < Grape::API
     task_definition = unit.task_definitions.find(params[:task_definition_id])
 
     error!({ error: 'Extension weeks must be at least 1' }, 403) if params[:weeks_requested] < 1
+    error!({ error: 'Extension weeks must be at most 4' }, 403) if params[:weeks_requested] > 4
+    error!({ error: 'Extension reason must be at most 300 characters' }, 403) if params[:comment].length > 300
     error!({ error: 'Extensions are disabled for this unit.' }, 403) if unit.allow_flexible_dates
 
     # TODO: After merging 11.1.x, create notifications for successful grants.
