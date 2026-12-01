@@ -53,6 +53,7 @@ class TaskPresenceChannelTest < ActionCable::Channel::TestCase
     message = JSON.parse(broadcasts(@stream).last)
     assert_equal 'typing', message['type']
     assert_equal false, message['user']['staff']
+    assert_not message['user'].key?('email')
   end
 
   def test_unit_staff_viewing_is_announced
