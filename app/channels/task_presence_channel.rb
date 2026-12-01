@@ -3,6 +3,11 @@
 class TaskPresenceChannel < ApplicationCable::Channel
   include AuthorisationHelpers
 
+  # Token bucket per subscription: bursts of RATE_BURST, then RATE_PER_SECOND sustained.
+  # Clients send a heartbeat every 20s and typing every 3s, so this only bites on a flood.
+  RATE_BURST = 10
+  RATE_PER_SECOND = 1.0
+
   def self.stream_name(project_id, task_definition_id)
     "task_presence:#{project_id}:#{task_definition_id}"
   end
@@ -16,8 +21,9 @@ class TaskPresenceChannel < ApplicationCable::Channel
     stream_from self.class.stream_name(@project.id, @task_definition.id) if watcher?
   end
 
+  # Always sent, so a rate-limited user never lingers in others' lists
   def unsubscribed
-    announce('left')
+    announce('left', limited: false)
   end
 
   def viewing
@@ -34,7 +40,7 @@ class TaskPresenceChannel < ApplicationCable::Channel
 
   # A staff member who just arrived asks everyone else to announce themselves now
   def hello
-    return unless watcher?
+    return unless watcher? && within_rate_limit?
 
     stream_names.each { |stream| ActionCable.server.broadcast(stream, { type: 'hello' }) }
   end
@@ -57,11 +63,22 @@ class TaskPresenceChannel < ApplicationCable::Channel
     unit_staff? || unit_role == Role.student
   end
 
-  def announce(type)
+  def announce(type, limited: true)
     return unless @project && announcer?
+    return if limited && !within_rate_limit?
 
     message = { type: type, user: presence_user }
     stream_names.each { |stream| ActionCable.server.broadcast(stream, message) }
+  end
+
+  def within_rate_limit?
+    now = Time.current.to_f
+    @rate_tokens = [(@rate_tokens || RATE_BURST) + ((now - (@rate_checked_at || now)) * RATE_PER_SECOND), RATE_BURST].min
+    @rate_checked_at = now
+    return false if @rate_tokens < 1
+
+    @rate_tokens -= 1
+    true
   end
 
   def presence_user

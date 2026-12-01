@@ -82,6 +82,31 @@ class TaskPresenceChannelTest < ActionCable::Channel::TestCase
     assert_no_broadcasts(@stream) { perform :hello }
   end
 
+  def test_floods_are_capped_after_the_burst
+    stub_connection current_user: @project.student
+    subscribe project_id: @project.id, task_definition_id: @task_definition.id
+
+    freeze_time do
+      assert_broadcasts(@stream, TaskPresenceChannel::RATE_BURST) do
+        (TaskPresenceChannel::RATE_BURST + 5).times { perform :typing }
+      end
+
+      travel 3.seconds
+      assert_broadcasts(@stream, 3) { 10.times { perform :typing } }
+    end
+  end
+
+  def test_leaving_is_announced_even_when_rate_limited
+    stub_connection current_user: @project.student
+    subscribe project_id: @project.id, task_definition_id: @task_definition.id
+
+    freeze_time do
+      TaskPresenceChannel::RATE_BURST.times { perform :typing }
+
+      assert_broadcasts(@stream, 1) { unsubscribe }
+    end
+  end
+
   def test_leaving_is_announced
     stub_connection current_user: @tutor
     subscribe project_id: @project.id, task_definition_id: @task_definition.id
