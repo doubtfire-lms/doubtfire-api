@@ -49,6 +49,8 @@ class Notification < ApplicationRecord
   validates :kind, inclusion: { in: KINDS }
   validates :deduplication_key, presence: true, uniqueness: { scope: :recipient_id }
 
+  after_commit -> { NotificationChannel.broadcast_created(self) }, on: :create
+
   scope :unread, -> { where(read_at: nil) }
   scope :recently_read, -> { where(read_at: 30.days.ago..) }
   scope :email_pending, -> { unread.where(email_processed_at: nil) }
