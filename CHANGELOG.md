@@ -2,6 +2,59 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-27](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-26...v11.1.0-27) (2026-11-30)
+
+
+### Features
+
+* add enrolled column to task assessment counts csv ([e2cd4fc](https://github.com/b0ink/doubtfire-deploy/commit/e2cd4fc3b3430fe3476a5be4a120f01be416f8ee))
+
+## [11.1.0-26](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-25...v11.1.0-26) (2026-11-30)
+
+
+### Features
+
+* add audit logs for bulk unenrolment and CSV export ([#692](https://github.com/b0ink/doubtfire-deploy/issues/692)) ([fbb15ef](https://github.com/b0ink/doubtfire-deploy/commit/fbb15ef3c36963a3063c38972f5631764ac63700))
+* split task assessment counts csv status columns into manual and automated ([aa0fd9e](https://github.com/b0ink/doubtfire-deploy/commit/aa0fd9e603ce5447d64fd8b1c8b49d63a9ce8eeb))
+
+
+### Bug Fixes
+
+* stop queueing student work usage on statistics refresh ([cf2d2cc](https://github.com/b0ink/doubtfire-deploy/commit/cf2d2ccf2aed15f25165375d061f11757c3e7c90))
+
+## [11.1.0-25](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-24...v11.1.0-25) (2026-11-30)
+
+
+### Features
+
+* report student work storage usage in admin statistics ([#800](https://github.com/b0ink/doubtfire-deploy/issues/800)) ([506a535](https://github.com/b0ink/doubtfire-deploy/commit/506a53509b97f54f293a512fbf9392c1881d4b9a))
+
+
+### Bug Fixes
+
+* restore submission history files with rubyzip 3 on rollback ([4e4d4b6](https://github.com/b0ink/doubtfire-deploy/commit/4e4d4b631e87868caf267e48313a67171e9b01d1))
+* use rubyzip 3 api to import task files ([#802](https://github.com/b0ink/doubtfire-deploy/issues/802)) ([9a41fd4](https://github.com/b0ink/doubtfire-deploy/commit/9a41fd4fb4537121b10af09b714b449761dd4392))
+
+## [11.1.0-24](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-23...v11.1.0-24) (2026-11-26)
+
+
+### Features
+
+* convert jupyter notebooks to python code for jplag ([#799](https://github.com/b0ink/doubtfire-deploy/issues/799)) ([3a2c1ec](https://github.com/b0ink/doubtfire-deploy/commit/3a2c1ecc689735d42a8a6c8ea91c58c91201dcb8))
+
+## [11.1.0-23](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-22...v11.1.0-23) (2026-11-26)
+
+
+### Features
+
+* expose submission count stats ([#770](https://github.com/b0ink/doubtfire-deploy/issues/770)) ([1e8bd53](https://github.com/b0ink/doubtfire-deploy/commit/1e8bd53c2858f554dbd9c9cf487da7a48a3d81b7))
+
+
+### Bug Fixes
+
+* pin TeX Live snapshot to restore PDF generation ([8f1a947](https://github.com/b0ink/doubtfire-deploy/commit/8f1a9474b79b2e86faf86566209e6608c1d1b0ca))
+* rebuild snapshot stats when grade values change ([9f909da](https://github.com/b0ink/doubtfire-deploy/commit/9f909da0f4ab8fc4c233791230ff9a3c90913bc4))
+
 ## [11.1.0-22](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-21...v11.1.0-22) (2026-11-24)
 
 

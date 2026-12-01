@@ -1,4 +1,5 @@
 require 'test_helper'
+require 'tmpdir'
 
 class TaskDefinitionsTest < ActiveSupport::TestCase
   include Rack::Test::Methods
@@ -146,6 +147,31 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
     assert test_task_definition.task_sheet
 
     assert_equal File.size(data_to_post[:file]), File.size(TaskDefinition.first.task_sheet)
+  end
+
+  def test_post_task_pdfs_extracts_task_sheet_into_unit_directory
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1)
+    task_definition = unit.task_definitions.first
+    source_pdf = Rails.root.join('test_files/submissions/00_question.pdf')
+    entry_name = "#{task_definition.abbreviation}-sample.pdf"
+
+    Dir.mktmpdir('task-pdfs') do |task_dir|
+      FileHelper.stub(:task_file_dir_for_unit, "#{task_dir}/") do
+        Tempfile.create(['task-pdfs', '.zip']) do |archive|
+          Zip::File.open(archive.path, create: true) do |zip|
+            zip.add(entry_name, source_pdf.to_s)
+          end
+
+          add_auth_header_for(user: unit.main_convenor_user)
+          post "/api/units/#{unit.id}/task_definitions/task_pdfs",
+               file: Rack::Test::UploadedFile.new(archive.path, 'application/zip')
+
+          assert_equal 201, last_response.status, last_response.body
+          assert_equal [{ 'row' => entry_name, 'message' => "Added as task #{task_definition.abbreviation}" }], last_response_body['success']
+          assert_equal File.binread(source_pdf), File.binread(task_definition.task_sheet(false))
+        end
+      end
+    end
   end
 
   def test_post_task_resources
