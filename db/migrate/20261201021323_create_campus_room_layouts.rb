@@ -1,19 +1,19 @@
-class AddTutorialRooms < ActiveRecord::Migration[8.0]
+class CreateCampusRoomLayouts < ActiveRecord::Migration[8.0]
   def change
     create_table :rooms do |t|
       t.references :campus, null: false, foreign_key: true, index: false
+      t.string :building, null: false, limit: 100
+      t.string :level, null: false, limit: 50
       t.string :room_code, null: false
 
       t.timestamps
-      t.index [:campus_id, :room_code], unique: true
+      t.index [:campus_id, :building, :level, :room_code], unique: true
     end
 
     create_table :room_layouts do |t|
-      t.references :room, null: false, foreign_key: true
-      t.references :unit, null: false, foreign_key: true
+      t.references :room, null: false, foreign_key: true, index: { unique: true }
       t.references :created_by, null: false, foreign_key: { to_table: :users }
-      t.string :name, null: false
-      t.string :floor_plan_key, null: false
+      t.json :geometry, null: false
 
       t.timestamps
     end

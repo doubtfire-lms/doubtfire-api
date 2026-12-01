@@ -1,5 +1,5 @@
 module Entities
   class RoomEntity < Grape::Entity
-    expose :id, :campus_id, :room_code
+    expose :id, :campus_id, :building, :level, :room_code
   end
 end

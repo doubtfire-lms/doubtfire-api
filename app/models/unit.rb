@@ -23,7 +23,6 @@ class Unit < ApplicationRecord
   include MimeCheckHelpers
   include CsvHelper
 
-  has_many :room_layouts, dependent: :destroy
   has_one :lms_integration, dependent: :destroy
 
   #
@@ -92,8 +91,6 @@ class Unit < ApplicationRecord
 
     # What can admin do with units?
     admin_role_permissions = [
-      :view_room_layouts,
-      :manage_room_layouts,
       :get_unit,
       :get_students,
       :enrol_student,
