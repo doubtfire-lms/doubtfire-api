@@ -56,13 +56,13 @@ module AuthenticationHelpers
   #
   module_function
 
-  def cable_user_from_cookie(value)
+  def cable_token_from_cookie(value)
     token_id = Rails.application.message_verifier(CABLE_SESSION_PURPOSE)
                     .verified(value.to_s, purpose: CABLE_SESSION_PURPOSE)
     return if token_id.blank?
 
     token = AuthToken.general.includes(:user).find_by(id: token_id)
-    token.user if token&.auth_token_expiry&.future?
+    token if token&.auth_token_expiry&.future?
   end
 
   def set_cable_cookie_in_response(token = nil)

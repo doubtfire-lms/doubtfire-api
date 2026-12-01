@@ -10,6 +10,7 @@ module ApplicationCable
       connect
 
       assert_equal user, connection.current_user
+      assert_equal token.id, connection.auth_token_id
     end
 
     def test_rejects_missing_cookie_even_with_url_token
@@ -41,6 +42,20 @@ module ApplicationCable
       token.destroy!
 
       assert_reject_connection { connect }
+    end
+
+    def test_closes_connected_socket_after_token_expires
+      token = FactoryBot.create(:user).generate_authentication_token!
+      cookies[AuthenticationHelpers::CABLE_SESSION_COOKIE] = cable_cookie_for(token)
+      connect
+      token.update!(auth_token_expiry: 1.minute.ago)
+
+      close_options = nil
+      connection.stub(:close, ->(**options) { close_options = options }) do
+        connection.disconnect_if_token_invalid
+      end
+
+      assert_equal false, close_options[:reconnect]
     end
 
     private
