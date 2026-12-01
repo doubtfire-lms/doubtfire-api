@@ -83,24 +83,8 @@ class UnitRolesTest < ActiveSupport::TestCase
     new_staff = FactoryBot.create(:user, :tutor)
     existing_staff = FactoryBot.create(:user, :tutor)
     existing_role = unit.employ_staff(existing_staff, Role.tutor)
-    original_staff_count = unit.staff.count
 
-    add_auth_header_for(user: observer)
-
-    [new_staff, observer].each do |user|
-      post_json '/api/unit_roles', { unit_id: unit.id, user_id: user.id, role: 'Tutor' }
-      assert_equal 403, last_response.status, last_response_body
-      assert_nil unit.unit_role_for(user)
-      assert_equal original_staff_count, unit.staff.count
-    end
-
-    put_json "/api/unit_roles/#{existing_role.id}", { unit_role: { role_id: Role.convenor.id } }
-    assert_equal 403, last_response.status, last_response_body
-    assert_equal Role.tutor, existing_role.reload.role
-
-    delete_json "/api/unit_roles/#{existing_role.id}"
-    assert_equal 403, last_response.status, last_response_body
-    assert UnitRole.exists?(existing_role.id)
+    assert_cannot_manage_unit_staff(observer: observer, unit: unit, candidates: [new_staff, observer], existing_role: existing_role)
   end
 
   def test_observer_only_unit_convenor_cannot_manage_unit_staff
@@ -110,22 +94,8 @@ class UnitRolesTest < ActiveSupport::TestCase
     new_staff = FactoryBot.create(:user, :tutor)
     existing_staff = FactoryBot.create(:user, :tutor)
     existing_role = unit.employ_staff(existing_staff, Role.tutor)
-    original_staff_count = unit.staff.count
 
-    add_auth_header_for(user: observer)
-
-    post_json '/api/unit_roles', { unit_id: unit.id, user_id: new_staff.id, role: 'Tutor' }
-    assert_equal 403, last_response.status, last_response_body
-    assert_nil unit.unit_role_for(new_staff)
-    assert_equal original_staff_count, unit.staff.count
-
-    put_json "/api/unit_roles/#{existing_role.id}", { unit_role: { role_id: Role.convenor.id } }
-    assert_equal 403, last_response.status, last_response_body
-    assert_equal Role.tutor, existing_role.reload.role
-
-    delete_json "/api/unit_roles/#{existing_role.id}"
-    assert_equal 403, last_response.status, last_response_body
-    assert UnitRole.exists?(existing_role.id)
+    assert_cannot_manage_unit_staff(observer: observer, unit: unit, candidates: [new_staff], existing_role: existing_role)
   end
 
   def test_global_observer_with_observer_only_unit_role_cannot_manage_staff
@@ -135,22 +105,8 @@ class UnitRolesTest < ActiveSupport::TestCase
     observer_role.update!(observer_only: true)
     new_staff = FactoryBot.create(:user, :tutor)
     existing_role = unit.employ_staff(FactoryBot.create(:user, :tutor), Role.tutor)
-    original_staff_count = unit.staff.count
 
-    add_auth_header_for(user: observer)
-
-    post_json '/api/unit_roles', { unit_id: unit.id, user_id: new_staff.id, role: 'Tutor' }
-    assert_equal 403, last_response.status, last_response_body
-    assert_nil unit.unit_role_for(new_staff)
-    assert_equal original_staff_count, unit.staff.count
-
-    put_json "/api/unit_roles/#{existing_role.id}", { unit_role: { role_id: Role.convenor.id } }
-    assert_equal 403, last_response.status, last_response_body
-    assert_equal Role.tutor, existing_role.reload.role
-
-    delete_json "/api/unit_roles/#{existing_role.id}"
-    assert_equal 403, last_response.status, last_response_body
-    assert UnitRole.exists?(existing_role.id)
+    assert_cannot_manage_unit_staff(observer: observer, unit: unit, candidates: [new_staff], existing_role: existing_role)
 
     observer_role.update!(observer_only: false)
     post_json '/api/unit_roles', { unit_id: unit.id, user_id: new_staff.id, role: 'Tutor' }
@@ -493,5 +449,27 @@ class UnitRolesTest < ActiveSupport::TestCase
     assert_nil TutorFeedbackScore.find_by(unit_role: tutor_role, task_definition: task.task_definition)
 
     unit.destroy
+  end
+
+  private
+
+  def assert_cannot_manage_unit_staff(observer:, unit:, candidates:, existing_role:)
+    original_staff_count = unit.staff.count
+    add_auth_header_for(user: observer)
+
+    candidates.each do |user|
+      post_json '/api/unit_roles', { unit_id: unit.id, user_id: user.id, role: 'Tutor' }
+      assert_equal 403, last_response.status, last_response_body
+      assert_nil unit.unit_role_for(user)
+      assert_equal original_staff_count, unit.staff.count
+    end
+
+    put_json "/api/unit_roles/#{existing_role.id}", { unit_role: { role_id: Role.convenor.id } }
+    assert_equal 403, last_response.status, last_response_body
+    assert_equal Role.tutor, existing_role.reload.role
+
+    delete_json "/api/unit_roles/#{existing_role.id}"
+    assert_equal 403, last_response.status, last_response_body
+    assert UnitRole.exists?(existing_role.id)
   end
 end
