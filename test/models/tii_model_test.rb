@@ -505,4 +505,81 @@ class TiiModelTest < ActiveSupport::TestCase
     assert_requested delete_request, times: 2
     unit.destroy
   end
+
+  def test_tii_word_document_submission_sends_original_docx
+    skip "TurnItIn Integration Tests Skipped" unless TurnItIn.enabled?
+
+    setup_tii_features_enabled
+
+    project = FactoryBot.create(:project)
+    unit = project.unit
+    user = project.student
+    task_definition = unit.task_definitions.first
+
+    task_definition.upload_requirements = [
+      {
+        "key" => 'file0',
+        "name" => 'Essay',
+        "type" => 'document',
+        "tii_check" => true,
+        "tii_pct" => 35
+      }
+    ]
+
+    stub_request(:put, %r{https://#{ENV.fetch('TCA_HOST', nil)}/api/v1/groups.*})
+      .with(tii_headers)
+      .to_return(status: 200, body: "", headers: {})
+
+    task_definition.save!
+    assert task_definition.reload.tii_group_id.present?
+
+    task = project.task_for_task_definition(task_definition)
+    docx_path = test_file_path('TestWordDoc.docx')
+
+    task.accept_submission user, [
+      {
+        id: 'file0',
+        name: 'Essay',
+        type: 'document',
+        filename: 'essay.docx',
+        "tempfile" => File.new(docx_path)
+      }
+    ], nil, nil, 'ready_for_feedback', nil, accepted_tii_eula: true
+
+    submission_request = stub_request(:post, "https://#{ENV.fetch('TCA_HOST', nil)}/api/v1/submissions")
+                         .with(tii_headers)
+                         .with { |request| JSON.parse(request.body)['title'].include?('Essay.docx') }
+                         .to_return(status: 200, body: TCAClient::SimpleSubmissionResponse.new(id: '2001').to_json, headers: {})
+
+    docx_upload_req = stub_request(:put, "https://#{ENV.fetch('TCA_HOST', nil)}/api/v1/submissions/2001/original")
+                      .with(headers: { 'Content-Disposition' => 'inline; filename=000-document.docx' })
+                      .with { |request| request.body.b == File.binread(docx_path) }
+                      .to_return(status: 200, body: "", headers: {})
+
+    # Gotenberg is not available in tests, so stand in a valid PDF for the conversion
+    converter = lambda do |_source_path, destination_path, **|
+      FileUtils.cp(test_file_path('submissions/valid.pdf'), destination_path)
+      destination_path
+    end
+
+    FileHelper.stub(:convert_word_document_to_pdf, converter) do
+      AcceptSubmissionJob.drain
+    end
+
+    assert File.exist?(task.final_pdf_path)
+    assert_requested submission_request, times: 1
+    assert_requested docx_upload_req, times: 1
+
+    subm = TiiSubmission.last
+    assert_equal task, subm.task
+    assert_equal 'Essay.docx', subm.filename
+    assert_equal :uploaded, subm.status_sym
+
+    stub_request(:delete, %r{https://#{ENV.fetch('TCA_HOST', nil)}/api/v1/submissions/\d+})
+      .with(tii_headers)
+      .to_return(status: 200, body: "", headers: {})
+
+    task.destroy
+    unit.destroy
+  end
 end
