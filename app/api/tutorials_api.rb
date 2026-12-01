@@ -17,6 +17,7 @@ class TutorialsApi < Grape::API
       optional :meeting_day, type: String, desc: 'Day of the tutorial'
       optional :tutor_id, type: Integer, desc: 'Id of the tutor'
       optional :campus_id, type: Integer, desc: 'Id of the campus'
+      optional :room_id, type: Integer, desc: 'Id of the physical room'
       optional :capacity, type: Integer, desc: 'Capacity of the tutorial'
       optional :meeting_time, type: String, desc: 'Time of the tutorial'
       optional :duration_minutes, type: Integer, desc: 'Duration of the tutorial, in minutes'
@@ -43,16 +44,17 @@ class TutorialsApi < Grape::API
                                                         :duration_minutes
                                                       )
 
-    if tut_params[:tutor_id]
-      tutor = User.find(tut_params[:tutor_id])
-      tutorial.assign_tutor(tutor)
-    end
-
     if tutorial_parameters[:campus_id] == -1
       tutorial_parameters[:campus_id] = nil
     end
 
-    tutorial.update!(tutorial_parameters)
+    Tutorial.transaction do
+      tutorial.assign_tutor(User.find(tut_params[:tutor_id])) if tut_params[:tutor_id]
+      if tut_params.key?(:room_id)
+        tutorial_parameters[:room] = tut_params[:room_id] && Room.find(tut_params[:room_id])
+      end
+      tutorial.update!(tutorial_parameters)
+    end
     present tutorial, with: Entities::TutorialEntity
   end
 
@@ -62,6 +64,7 @@ class TutorialsApi < Grape::API
       requires :unit_id,              type: Integer,  desc: 'Id of the unit'
       requires :tutor_id,             type: Integer,  desc: 'Id of the tutor'
       optional :campus_id,            type: Integer,  desc: 'Id of the campus',                               allow_blank: true
+      optional :room_id,              type: Integer,  desc: 'Id of the physical room'
       requires :capacity,             type: Integer,  desc: 'Capacity of the tutorial',                       allow_blank: false
       requires :abbreviation,         type: String,   desc: 'The tutorials code',                             allow_blank: false
       requires :meeting_location,     type: String,   desc: 'The tutorials location',                         allow_blank: false
@@ -90,7 +93,9 @@ class TutorialsApi < Grape::API
       error!({ error: 'Tutorial must belong to a tutorial stream' }, 403)
     end
 
-    tutorial = unit.add_tutorial(tut_params[:meeting_day], tut_params[:meeting_time], tut_params[:meeting_location], tutor, campus, tut_params[:capacity], tut_params[:abbreviation], tutorial_stream)
+    room = Room.find(tut_params[:room_id]) if tut_params[:room_id]
+    tutorial = unit.add_tutorial(tut_params[:meeting_day], tut_params[:meeting_time], tut_params[:meeting_location],
+                                 tutor, campus, tut_params[:capacity], tut_params[:abbreviation], tutorial_stream, room: room)
 
     # Duration defaults to 120 minutes (2 hours) at the database level - only override it if the caller supplied one.
     tutorial&.update!(duration_minutes: tut_params[:duration_minutes]) if tut_params[:duration_minutes].present?

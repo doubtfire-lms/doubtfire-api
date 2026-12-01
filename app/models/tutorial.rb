@@ -3,6 +3,7 @@ class Tutorial < ApplicationRecord
   belongs_to :unit, optional: false # Foreign key
   belongs_to :unit_role, optional: true # Foreign key
   belongs_to :campus, optional: true
+  belongs_to :room, optional: true
   belongs_to :tutorial_stream, optional: true
 
   has_one    :tutor, through: :unit_role, source: :user
@@ -21,6 +22,7 @@ class Tutorial < ApplicationRecord
 
   # Make sure that unit in tutorial and tutorial stream are consistent
   validate :unit_must_be_same
+  validate :room_on_tutorial_campus
 
   def unit_must_be_same
     if unit.present? and tutorial_stream.present? and !unit.eql? tutorial_stream.unit
@@ -81,6 +83,12 @@ class Tutorial < ApplicationRecord
   end
 
   private
+
+  def room_on_tutorial_campus
+    return unless campus_id && room && room.building&.campus_id != campus_id
+
+    errors.add(:room, 'must be on the tutorial campus')
+  end
 
   def can_destroy?
     active_enrolment_count = num_students

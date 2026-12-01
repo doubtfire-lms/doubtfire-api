@@ -1879,11 +1879,11 @@ class Unit < ApplicationRecord
   #   end
   # end
 
-  def add_tutorial(day, time, location, tutor, campus, capacity, abbrev, tutorial_stream = nil)
+  def add_tutorial(day, time, location, tutor, campus, capacity, abbrev, tutorial_stream = nil, room: nil)
     tutor_role = unit_roles.where('user_id=:user_id', user_id: tutor.id).first
     return nil if tutor_role.nil? || tutor_role.role == Role.student
 
-    Tutorial.create!(unit_id: id, campus: campus, capacity: capacity, abbreviation: abbrev) do |tutorial|
+    Tutorial.create!(unit_id: id, campus: campus, room: room, capacity: capacity, abbreviation: abbrev) do |tutorial|
       tutorial.meeting_day      = day
       tutorial.meeting_time     = time
       tutorial.meeting_location = location

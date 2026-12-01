@@ -5,6 +5,7 @@ module Entities
     expose :meeting_time
     expose :meeting_location
     expose :abbreviation
+    expose :room_id, expose_nil: false
     expose :campus_id, expose_nil: false
     expose :capacity
     expose :duration_minutes

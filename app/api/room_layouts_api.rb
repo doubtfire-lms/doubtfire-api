@@ -9,8 +9,12 @@ class RoomLayoutsApi < Grape::API
   end
 
   helpers do
+    def current_campus
+      Campus.find(params[:campus_id])
+    end
+
     def campus_rooms
-      Campus.find(params[:campus_id]).rooms
+      current_campus.rooms
     end
 
     def current_room
@@ -32,7 +36,8 @@ class RoomLayoutsApi < Grape::API
       resource :rooms do
         desc 'List physical rooms on a campus'
         get do
-          present campus_rooms.order(:building, :level, :room_code), with: Entities::RoomEntity
+          rooms = campus_rooms.preload(building_floor: :building).order('buildings.code', 'building_floors.code', :room_code)
+          present rooms, with: Entities::RoomEntity
         end
 
         desc 'Register a room on a building level'
@@ -42,7 +47,16 @@ class RoomLayoutsApi < Grape::API
           requires :room_code, type: String, allow_blank: false
         end
         post do
-          room = campus_rooms.create!(declared(params).slice(:building, :level, :room_code))
+          campus = current_campus
+          room = campus.with_lock do
+            building = campus.buildings.find_or_create_by!(code: params[:building].strip) do |record|
+              record.full_name = record.code
+            end
+            floor = building.building_floors.find_or_create_by!(code: params[:level].strip) do |record|
+              record.display_name = record.code
+            end
+            floor.rooms.create!(room_code: params[:room_code])
+          end
           present room, with: Entities::RoomEntity
         rescue ActiveRecord::RecordNotUnique
           error!({ error: 'That room code already exists on this building level.' }, 409)

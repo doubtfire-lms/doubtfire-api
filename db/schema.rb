@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_01_021323) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_01_053834) do
   create_table "activity_types", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "abbreviation", null: false
@@ -42,6 +42,26 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_01_021323) do
     t.boolean "pause_week_count", default: true, null: false
     t.index ["teaching_period_id"], name: "index_breaks_on_teaching_period_id"
     t.check_constraint "json_valid(`campus_ids`)", name: "campus_ids"
+  end
+
+  create_table "building_floors", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "building_id", null: false
+    t.string "code", limit: 50, null: false
+    t.string "display_name", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["building_id", "code"], name: "index_building_floors_on_building_id_and_code", unique: true
+  end
+
+  create_table "buildings", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "campus_id", null: false
+    t.string "code", limit: 100, null: false
+    t.string "full_name", null: false
+    t.string "address_line_1"
+    t.string "address_line_2"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["campus_id", "code"], name: "index_buildings_on_campus_id_and_code", unique: true
   end
 
   create_table "campuses", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -260,6 +280,19 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_01_021323) do
     t.string "task_status"
     t.index ["learning_outcome_id"], name: "index_feedback_chips_on_learning_outcome_id"
     t.index ["parent_chip_id"], name: "index_feedback_chips_on_parent_chip_id"
+  end
+
+  create_table "floor_plan_layers", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "building_floor_id", null: false
+    t.string "name", null: false
+    t.string "file_key", null: false
+    t.integer "position", null: false
+    t.text "alignment", size: :long, collation: "utf8mb4_bin"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["building_floor_id", "position"], name: "index_floor_plan_layers_on_building_floor_id_and_position", unique: true
+    t.check_constraint "`position` >= 0", name: "floor_plan_layers_nonnegative_position"
+    t.check_constraint "json_valid(`alignment`)", name: "alignment"
   end
 
   create_table "group_memberships", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -647,13 +680,12 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_01_021323) do
   end
 
   create_table "rooms", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "campus_id", null: false
-    t.string "building", limit: 100, null: false
-    t.string "level", limit: 50, null: false
+    t.bigint "building_floor_id", null: false
+    t.string "loc_code"
     t.string "room_code", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["campus_id", "building", "level", "room_code"], name: "index_rooms_on_campus_id_and_building_and_level_and_room_code", unique: true
+    t.index ["building_floor_id", "room_code"], name: "index_rooms_on_building_floor_id_and_room_code", unique: true
   end
 
   create_table "session_activities", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -1033,8 +1065,10 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_01_021323) do
     t.bigint "campus_id"
     t.bigint "tutorial_stream_id"
     t.integer "duration_minutes", default: 120, null: false
+    t.bigint "room_id"
     t.index ["abbreviation", "unit_id"], name: "index_tutorials_on_abbreviation_and_unit_id", unique: true
     t.index ["campus_id"], name: "index_tutorials_on_campus_id"
+    t.index ["room_id"], name: "index_tutorials_on_room_id"
     t.index ["tutorial_stream_id"], name: "index_tutorials_on_tutorial_stream_id"
     t.index ["unit_id"], name: "index_tutorials_on_unit_id"
     t.index ["unit_role_id"], name: "index_tutorials_on_unit_role_id"
@@ -1209,16 +1243,20 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_01_021323) do
     t.index ["user_id"], name: "index_webcals_on_user_id", unique: true
   end
 
+  add_foreign_key "building_floors", "buildings"
+  add_foreign_key "buildings", "campuses"
   add_foreign_key "chip_usages", "feedback_chips"
   add_foreign_key "chip_usages", "users", column: "tutor_id"
   add_foreign_key "feedback_chips", "feedback_chips", column: "parent_chip_id"
   add_foreign_key "feedback_chips", "learning_outcomes"
+  add_foreign_key "floor_plan_layers", "building_floors"
   add_foreign_key "learning_outcome_links", "learning_outcomes", column: "source_id"
   add_foreign_key "learning_outcome_links", "learning_outcomes", column: "target_id"
   add_foreign_key "room_layouts", "rooms"
   add_foreign_key "room_layouts", "users", column: "created_by_id"
   add_foreign_key "room_tables", "room_layouts"
-  add_foreign_key "rooms", "campuses"
+  add_foreign_key "rooms", "building_floors"
+  add_foreign_key "tutorials", "rooms"
   add_foreign_key "user_oauth_states", "users"
   add_foreign_key "user_oauth_tokens", "users"
 end

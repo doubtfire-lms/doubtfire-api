@@ -1,6 +1,8 @@
 class Campus < ApplicationRecord
   # Relationships
-  has_many :rooms, dependent: :restrict_with_exception
+  has_many :buildings, dependent: :restrict_with_exception
+  has_many :building_floors, through: :buildings
+  has_many :rooms, through: :building_floors
   has_many :tutorials, dependent: :restrict_with_exception
   has_many :projects, dependent: :restrict_with_exception
 

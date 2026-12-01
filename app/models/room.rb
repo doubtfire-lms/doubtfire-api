@@ -1,9 +1,11 @@
 class Room < ApplicationRecord
-  belongs_to :campus
+  belongs_to :building_floor
+  has_one :building, through: :building_floor
+  has_one :campus, through: :building
   has_one :room_layout, dependent: :destroy
+  has_many :tutorials, dependent: :restrict_with_exception
 
-  normalizes :building, :level, :room_code, with: ->(value) { value.strip }
-  validates :building, presence: true, length: { maximum: 100 }
-  validates :level, presence: true, length: { maximum: 50 }
-  validates :room_code, presence: true, length: { maximum: 255 }, uniqueness: { scope: [:campus_id, :building, :level] }
+  normalizes :room_code, with: ->(value) { value.strip }
+  validates :loc_code, length: { maximum: 255 }, allow_nil: true
+  validates :room_code, presence: true, length: { maximum: 255 }, uniqueness: { scope: :building_floor_id }
 end
