@@ -1,5 +1,8 @@
 # freeze_string_literal: true
 
+require 'open3'
+require 'tempfile'
+
 # Provide moss and tii similarity features in unit class
 module UnitSimilarityModule
   #
@@ -69,7 +72,7 @@ module UnitSimilarityModule
 
         # Get server to process files
         logger.debug 'Sending to MOSS...'
-        url = moss.check(to_check, ->(_) { print '.' })
+        url = moss.check(to_check, ->(_) { logger.debug 'MOSS upload progress' })
 
         logger.info "MOSS check for #{code} #{td.abbreviation} url: #{url}"
 
@@ -95,9 +98,6 @@ module UnitSimilarityModule
 
     completed_all_checks = true
 
-    # making temp directory for unit - jplag
-    root_work_dir = Rails.root.join("tmp", "jplag", "#{code}-#{id}")
-
     logger.info "Checking plagiarsm for unit #{code} - #{name} (id=#{id})"
 
     task_definitions.each do |td|
@@ -118,11 +118,8 @@ module UnitSimilarityModule
                     force
                   )
 
-      # Ensure work directory for the unit is created
-      FileUtils.mkdir_p(root_work_dir)
-
-      # Init work directory for each task definition
-      tasks_dir = root_work_dir.join(td.id.to_s)
+      work_dir_name = FileHelper.sanitized_filename("#{code}-#{id}-#{td.id}-#{td.abbreviation}")
+      tasks_dir = Rails.root.join('tmp', 'jplag', work_dir_name)
       FileUtils.mkdir_p(tasks_dir)
 
       # There are new tasks, check these with JPLAG
@@ -167,7 +164,7 @@ module UnitSimilarityModule
 
       warn_pct = td.plagiarism_warn_pct || 50
 
-      results = moss.extract_results(url, warn_pct, ->(line) { puts line })
+      results = moss.extract_results(url, warn_pct, ->(line) { logger.debug line })
 
       # Use results
       results.each do |match|
@@ -229,12 +226,10 @@ module UnitSimilarityModule
     file_lang = task_definition.similarity_language
     raise ArgumentError, "Unsupported JPlag language: #{file_lang.inspect}" unless TaskDefinition::JPLAG_LANGUAGES.include?(file_lang)
 
-    # Check if the directory exists and create it if it doesn't
-    results_dir = File.dirname(report_path)
-    system('docker', 'exec', '-i', 'jplag', 'mkdir', '-p', results_dir) || raise('Failed to create JPlag results directory')
-
-    # Remove existing result file if it exists
-    system('docker', 'exec', '-i', 'jplag', 'rm', '-f', report_path) || raise('Failed to remove previous JPlag report')
+    # JPlag can write only to its shared working directory. Pdfgen publishes the
+    # finished report to student work after the container exits successfully.
+    staged_report_path = File.join(tasks_dir, 'result.jplag')
+    FileUtils.rm_f(staged_report_path)
 
     # Extract task resources for base code
     use_base_code = false
@@ -248,12 +243,13 @@ module UnitSimilarityModule
         FileUtils.cp(linked_resource[:path], File.join(base_dir, linked_resource[:filename]))
       else
         path = linked_resource ? linked_resource[:path] : task_definition.task_resources
+        base_dir = File.expand_path(File.join(tasks_dir, 'base'))
 
         Zip::File.open(path) do |zip_file|
-          zip_file.each do |entry|
-            dest = File.join(tasks_dir, 'base', entry.name)
+          entries = zip_file.map { |entry| [entry, safe_jplag_base_path!(entry, base_dir)] }
+          entries.each do |entry, dest|
             FileUtils.mkdir_p(File.dirname(dest))
-            entry.extract(dest) { true }
+            entry.extract(File.basename(dest), destination_directory: File.dirname(dest)) { true }
           end
         end
       end
@@ -290,6 +286,10 @@ module UnitSimilarityModule
       end
     end
 
+    # JPlag has no notebook frontend, so compare the extracted Python code
+    convert_jplag_notebooks(tasks_dir) if file_lang == 'ipynb'
+    jplag_language = file_lang == 'ipynb' ? 'python3' : file_lang
+
     logger.info "Starting JPLAG container to run on #{tasks_dir}"
     root_dir = Rails.root.to_s
     tasks_dir_split = tasks_dir.to_s.split(root_dir)[1]
@@ -313,7 +313,7 @@ module UnitSimilarityModule
     ]
     docker_command << "--base-code=#{tasks_dir_split}/base" if use_base_code
     docker_command += [
-      '-l', file_lang,
+      '-l', jplag_language,
       "--similarity-threshold=#{similarity_threshold}",
       "--shown-comparisons=#{max_shown_comparisons}"
     ]
@@ -321,19 +321,76 @@ module UnitSimilarityModule
     docker_command << '--cluster-skip' if skip_cluster_check
     docker_command += [
       '-M', 'RUN',
-      '-r', report_path.delete_suffix('.jplag'),
+      '-r', File.join(tasks_dir_split, 'result'),
       '--overwrite'
     ]
 
     logger.debug "Executing command: #{docker_command.inspect}"
-    system(*docker_command) || raise('Failed to run JPlag')
+    output, status = Open3.capture2e(*docker_command)
+    raise "Failed to run JPlag (#{status}): #{output.last(2000)}" unless status.success?
+    raise 'JPlag did not create a report' unless File.file?(staged_report_path)
 
-    # Delete the extracted code files from tmp
-    tmp_dir = Rails.root.join("tmp/jplag")
-    logger.info "Deleting files in: #{tmp_dir}"
-    logger.info "Files to delete: #{Dir.glob("#{tmp_dir}/*")}"
-    FileUtils.rm_rf(Dir.glob("#{tmp_dir}/*"))
+    results_dir = File.dirname(report_path)
+    FileUtils.mkdir_p(results_dir)
+    # Rename from the same directory so readers only see a complete report.
+    Tempfile.create([".#{File.basename(report_path)}-", '.tmp'], results_dir) do |temporary_report|
+      File.open(staged_report_path, 'rb') { |source| IO.copy_stream(source, temporary_report) }
+      temporary_report.chmod(0o644)
+      temporary_report.flush
+      File.rename(temporary_report.path, report_path)
+    end
+
     self
+  ensure
+    # Remove extracted student files even when JPlag fails.
+    logger.info "Deleting files in: #{tasks_dir}"
+    FileUtils.rm_rf(tasks_dir)
+  end
+
+  def convert_jplag_notebooks(tasks_dir)
+    notebooks = %w[base submissions].flat_map do |directory|
+      Dir.glob(File.join(tasks_dir, directory, '**', '*.ipynb'))
+    end
+    converted = notebooks.count { |notebook| convert_jplag_notebook(notebook) }
+    raise 'No Jupyter notebooks could be converted for JPlag' if converted.zero?
+  end
+
+  # Markdown becomes comments for the report viewer; magics and shell lines would not parse as Python
+  def convert_jplag_notebook(notebook)
+    cells = JSON.parse(File.read(notebook)).fetch('cells')
+    parts = cells.filter_map do |cell|
+      next unless cell.is_a?(Hash)
+
+      source = cell['source']
+      source = source.join if source.is_a?(Array)
+      case cell['cell_type']
+      when 'code' then source.to_s.gsub(/^(\s*)([%!])/, '\\1# \\2')
+      when 'markdown' then source.to_s.gsub(/^/, '# ')
+      end
+    end
+    File.write(notebook.sub(/\.ipynb\z/, '.py'), parts.join("\n\n"))
+    true
+  rescue StandardError => e
+    logger.warn "Skipping Jupyter notebook #{notebook} for JPlag: #{e.message}"
+    false
+  end
+
+  def safe_jplag_base_path!(entry, root)
+    name = entry.name.to_s
+    if !FileHelper.zip_path_safe?(name) || name.include?('\\') || entry.symlink? || File.symlink?(root)
+      raise Zip::Error, 'Unsafe JPlag base code path'
+    end
+
+    dest = File.expand_path(name, root)
+    raise Zip::Error, 'Unsafe JPlag base code path' unless dest.start_with?("#{root}/")
+
+    current_path = root
+    name.split('/').each do |part|
+      current_path = File.join(current_path, part)
+      raise Zip::Error, 'Unsafe JPlag base code path' if File.symlink?(current_path)
+    end
+
+    dest
   end
 
   def process_jplag_plagiarism_report(path, warn_pct, is_group)

@@ -48,6 +48,7 @@ class Unit < ApplicationRecord
       :download_jplag_report,
       :get_marking_sessions,
       :get_tutor_times,
+      :grant_extensions,
       :get_staff_notes
     ]
 
@@ -86,7 +87,8 @@ class Unit < ApplicationRecord
       :capture_task_completion_snapshot,
       :manage_unit_content,
       :mannage_communications,
-      :delete_engagement
+      :delete_engagement,
+      :grant_extensions,
     ]
 
     # What can admin do with units?
@@ -105,6 +107,7 @@ class Unit < ApplicationRecord
       :download_overflow_stats,
       :download_unit_csv,
       :download_grades,
+      :upload_grades_csv,
       :exceed_capacity,
       :get_los,
       :create_feedback_chips,
@@ -115,8 +118,15 @@ class Unit < ApplicationRecord
       :get_staff_notes,
       :upload_staff_notes_csv,
       :get_tutor_times,
+      :get_tutor_times_summary,
+      :view_staff_inbox,
+      :provide_feedback,
+      :perform_overseer_assessment_test,
+      :capture_task_completion_snapshot,
+      :delete_engagement,
       :manage_unit_content,
       :mannage_communications,
+      :grant_extensions,
     ]
 
     # What can auditors do with units?
@@ -189,6 +199,8 @@ class Unit < ApplicationRecord
   has_many :communication_set_schedules, through: :communication_sets, class_name: 'CommunicationSetSchedule'
   has_many :unit_content_sites, dependent: :destroy
   has_many :unit_content_links, dependent: :destroy
+  has_many :notifications, dependent: :destroy
+  has_many :notification_unit_overrides, dependent: :destroy
 
   has_many :comments, through: :projects
   has_many :tasks, through: :projects
@@ -402,9 +414,10 @@ class Unit < ApplicationRecord
   end
 
   def queue_discuss_timeout_email(task, actor, type, expiry_date = nil)
-    return unless send_notifications
     return unless task.project.enrolled
-    return unless task.project.student.receive_feedback_notifications
+
+    kind = type == :approaching ? 'discuss_warning' : 'discuss_expired'
+    return unless NotificationSetting.for(task.project.student).delivers?(self, kind, :email)
 
     SendDiscussTimeoutEmailJob.perform_async(task.id, actor.id, type.to_s, expiry_date&.iso8601)
   end
@@ -776,8 +789,11 @@ class Unit < ApplicationRecord
     end
 
     # Duplicate content sites and their links (grade, task sheet and task resource pages)
-    site_mapping = unit_content_sites.to_h { |site| [site.id, site.copy_to(new_unit)] }
+    # Skip sites whose archive is missing on disk, as task sheets and resources do
+    site_mapping = unit_content_sites.select { |site| File.exist?(site.archive_path.to_s) }.to_h { |site| [site.id, site.copy_to(new_unit)] }
     unit_content_links.each do |link|
+      next unless site_mapping.key?(link.unit_content_site_id)
+
       new_link = link.dup
       new_link.unit = new_unit
       new_link.unit_content_site = site_mapping.fetch(link.unit_content_site_id)
@@ -811,7 +827,7 @@ class Unit < ApplicationRecord
   end
 
   def self.for_user_admin(user)
-    if user.has_admin_capability?
+    if user.has_admin_capability? || user.observe_all_units?
       Unit.all
     elsif user.has_auditor_capability?
       # Limit range of units that the auditor has access to
@@ -2000,6 +2016,120 @@ class Unit < ApplicationRecord
     TaskDefinition.to_csv(self, task_definitions)
   end
 
+  def tutorials_csv
+    Tutorial.to_csv(tutorials.includes(:tutorial_stream, :campus, { unit_role: :user }).order(:abbreviation))
+  end
+
+  def tutorial_streams_csv
+    TutorialStream.to_csv(tutorial_streams.includes(:activity_type).order(:abbreviation))
+  end
+
+  # Import tutorial streams from a CSV (see TutorialStream.csv_columns).
+  # Rows are matched to existing streams by abbreviation, the unique key. Streams are never deleted.
+  # The expected workflow is download CSV -> edit -> upload, so cells are rarely blank; a blank
+  # cell keeps the stream's current value, but a new stream needs both a name and an activity type.
+  def import_tutorial_streams_from_csv(file)
+    results = { success: [], ignored: [], errors: [] }
+
+    csv = parse_import_csv(file)
+
+    missing = TutorialStream.csv_columns - csv.headers
+    if missing.any?
+      results[:errors] << { row: csv.headers, message: "Missing headers: #{missing.join(', ')}" }
+      return results
+    end
+
+    seen_abbreviations = []
+
+    csv.each do |row|
+      abbreviation, name, activity_type_text = TutorialStream.csv_columns.map { |col| unescape_spreadsheet_formula(row[col]&.strip).presence }
+
+      if abbreviation.nil?
+        results[:errors] << { row: row, message: 'Abbreviation cannot be empty.' }
+        next
+      end
+
+      if seen_abbreviations.include?(abbreviation)
+        results[:errors] << { row: row, message: "Stream #{abbreviation} appears more than once in the file." }
+        next
+      end
+      seen_abbreviations << abbreviation
+
+      activity_type, lookup_error = tutorial_stream_csv_activity_type(activity_type_text)
+      if lookup_error
+        results[:errors] << { row: row, message: lookup_error }
+        next
+      end
+
+      begin
+        tutorial_stream = tutorial_streams.find_by(abbreviation: abbreviation)
+        outcome, message = tutorial_stream.nil? ? create_tutorial_stream_from_csv(abbreviation, name, activity_type) : update_tutorial_stream_from_csv(tutorial_stream, name, activity_type)
+        results[outcome] << { row: row, message: message }
+      rescue ActiveRecord::RecordInvalid => e
+        results[:errors] << { row: row, message: e.record.errors.full_messages.to_sentence }
+      rescue StandardError => e
+        results[:errors] << { row: row, message: e.message }
+      end
+    end
+
+    results
+  end
+
+  # Import tutorials from a CSV (see Tutorial.csv_columns).
+  # Rows are matched to existing tutorials by abbreviation. Tutorials are never deleted.
+  # Tutorial streams must already exist - import them first with the tutorial streams CSV.
+  # As with streams, a blank cell keeps an existing tutorial's current value. A new tutorial needs a
+  # stream, meeting day, time and location; a blank tutor defaults to the unit's main convenor.
+  def import_tutorials_from_csv(file)
+    results = { success: [], ignored: [], errors: [] }
+
+    csv = parse_import_csv(file)
+
+    missing = Tutorial.csv_columns - csv.headers
+    if missing.any?
+      results[:errors] << { row: csv.headers, message: "Missing headers: #{missing.join(', ')}" }
+      return results
+    end
+
+    seen_abbreviations = []
+
+    csv.each do |row|
+      values = Tutorial.csv_columns.index_with { |col| unescape_spreadsheet_formula(row[col]&.strip).presence }
+      abbreviation = values['abbreviation']
+
+      if abbreviation.nil?
+        results[:errors] << { row: row, message: 'Abbreviation cannot be empty.' }
+        next
+      end
+
+      if seen_abbreviations.include?(abbreviation)
+        results[:errors] << { row: row, message: "Tutorial #{abbreviation} appears more than once in the file." }
+        next
+      end
+      seen_abbreviations << abbreviation
+
+      found, lookup_error = tutorial_csv_lookups(values)
+      if lookup_error
+        results[:errors] << { row: row, message: lookup_error }
+        next
+      end
+
+      begin
+        tutorial = tutorials.find_by(abbreviation: abbreviation)
+        outcome, message = Tutorial.transaction do
+          tutorial.nil? ? create_tutorial_from_csv(values, found) : update_tutorial_from_csv(tutorial, values, found)
+        end
+        results[outcome] << { row: row, message: message }
+      rescue ActiveRecord::RecordInvalid => e
+        results[:errors] << { row: row, message: e.record.errors.full_messages.to_sentence }
+      rescue StandardError => e
+        results[:errors] << { row: row, message: e.message }
+      end
+    end
+
+    results
+  end
+
   def task_definitions_by_grade
     # Need to search as relation is already ordered
     TaskDefinition.where(unit_id: id).order('target_grade ASC, start_date ASC, abbreviation ASC')
@@ -2009,7 +2139,100 @@ class Unit < ApplicationRecord
     tutorial_streams.map { |ts| ts.abbreviation }
   end
 
+  AUTOMATED_STATUS_WINDOW = 30.seconds
+  OVERSEER_MAX_QUEUE_WAIT = 24.hours
+  LATE_SUBMISSION_WINDOW = 5.seconds
+  STAFF_CORRECTION_WINDOW = 1.minute
+
+  # Heuristic: staff status comments near an automated comment, matching an overseer run's result, or set by a late submission count as automated.
+  def status_comment_counts_by_source
+    task_scope = tasks.select('tasks.id')
+    student_ids = projects.pluck(:user_id).to_set
+
+    markers = TaskComment
+              .where(task_id: task_scope)
+              .where("task_comments.comment LIKE '**Automated comment%' OR task_comments.content_type = ?", DiscussTimeoutComment.expired)
+              .pluck(:task_id, :created_at)
+              .group_by(&:first)
+
+    student_comments, staff_comments = TaskStatusComment
+                                       .where(task_id: task_scope)
+                                       .where.not(task_status_id: nil)
+                                       .order(:created_at)
+                                       .pluck(:id, :task_id, :user_id, :task_status_id, :created_at)
+                                       .partition { |_, _, user_id| student_ids.include?(user_id) }
+    staff_comments = staff_comments.group_by { |row| row[1] }
+
+    ready_id = TaskStatus.ready_for_feedback.id
+    late_status_ids = [TaskStatus.time_exceeded.id, TaskStatus.assess_in_portfolio.id]
+    submission_times = (student_comments + staff_comments.values.flatten(1))
+                       .select { |_, _, _, status_id| status_id == ready_id }
+                       .group_by { |row| row[1] }
+                       .transform_values { |rows| rows.map(&:last) }
+
+    # Each overseer run claims the first matching staff status comment before the next run on that task.
+    overseer_comment_ids = Set.new
+    OverseerAssessment
+      .where(task_id: task_scope)
+      .where.not(result_task_status: nil)
+      .order(:created_at)
+      .pluck(:task_id, :result_task_status, :created_at)
+      .group_by(&:first)
+      .each do |task_id, runs|
+        runs.each_with_index do |(_, result, started_at), index|
+          ends_at = [runs[index + 1]&.last, started_at + OVERSEER_MAX_QUEUE_WAIT].compact.min
+          match = staff_comments.fetch(task_id, []).find do |id, _, _, status_id, created_at|
+            overseer_comment_ids.exclude?(id) && TaskStatus.id_to_key(status_id).to_s == result && created_at >= started_at && created_at < ends_at
+          end
+          overseer_comment_ids << match.first if match
+        end
+      end
+
+    counts = Hash.new { |hash, key| hash[key] = Hash.new(0) }
+
+    (student_comments + staff_comments.values.flatten(1)).group_by { |row| row[1] }.each do |task_id, rows|
+      events = rows.sort_by { |id, _, _, _, created_at| [created_at, id] }.map do |id, _, user_id, status_id, created_at|
+        student = student_ids.include?(user_id)
+        automated = !student && (
+          overseer_comment_ids.include?(id) ||
+          markers.fetch(task_id, []).any? { |_, time| (time - created_at).abs <= AUTOMATED_STATUS_WINDOW } ||
+          (late_status_ids.include?(status_id) &&
+            submission_times.fetch(task_id, []).any? { |time| created_at.between?(time, time + LATE_SUBMISSION_WINDOW) })
+        )
+        { status_id: status_id, created_at: created_at, automated: automated, staff_manual: !student && !automated }
+      end
+
+      count_status_events(counts[task_id], events, markers.fetch(task_id, []).map(&:last), ready_id)
+    end
+
+    counts
+  end
+
+  def count_status_events(task_counts, events, marker_times, ready_id)
+    # Staff correcting themselves: of quick successive manual staff changes, only the last counts.
+    events = events.reject.with_index do |event, index|
+      following = events[index + 1]
+      event[:staff_manual] && following&.dig(:staff_manual) && following[:created_at] - event[:created_at] <= STAFF_CORRECTION_WINDOW
+    end
+
+    events.each_with_index do |event, index|
+      task_counts["#{TaskStatus.id_to_key(event[:status_id])}_#{event[:automated] ? 'automated' : 'manual'}"] += 1
+      next unless event[:status_id] == ready_id
+
+      following = events[index + 1]
+      # Failed overseer tests without a status change still leave an automated comment before the next status.
+      bounced = following&.dig(:automated) ||
+                marker_times.any? { |time| time >= event[:created_at] && (following.nil? || time <= following[:created_at]) }
+      task_counts[bounced ? 'ready_for_feedback_auto_bounced' : 'ready_for_feedback_reached_tutor'] += 1
+    end
+  end
+
   def times_tasks_have_been_assessed
+    status_keys = (2..15).map { |id| TaskStatus.id_to_key(id).to_s }
+    source_columns = status_keys.flat_map { |key| ["#{key}_manual", "#{key}_automated"] } +
+                     %w[ready_for_feedback_auto_bounced ready_for_feedback_reached_tutor]
+    source_counts = status_comment_counts_by_source
+
     CSV.generate() do |csv|
       # Add headers
       csv << [
@@ -2018,6 +2241,7 @@ class Unit < ApplicationRecord
         'Student Username',
         'Student Name',
         'Project ID',
+        'Enrolled',
         'Task Definition',
         'Task ID',
         'complete',
@@ -2027,7 +2251,8 @@ class Unit < ApplicationRecord
         'discuss',
         'demonstrate',
         'ready_for_feedback',
-        'discussed_in_class'
+        'discussed_in_class',
+        *source_columns
       ]
 
       tasks
@@ -2044,6 +2269,7 @@ class Unit < ApplicationRecord
         "users.first_name AS first_name",
         "users.last_name AS last_name",
         "tasks.project_id AS project_id",
+        "IF(projects.enrolled, 'TRUE', 'FALSE') AS enrolled",
         "task_definitions.abbreviation AS task_abbr",
         "tasks.id AS task_id",
         "(SELECT COUNT(*) FROM task_engagements te WHERE te.task_id = tasks.id AND te.engagement = 'Complete') AS complete_count",
@@ -2055,7 +2281,7 @@ class Unit < ApplicationRecord
         "(SELECT COUNT(*) FROM task_engagements te WHERE te.task_id = tasks.id AND te.engagement = 'Ready for Feedback') AS ready_for_feedback_count",
         "(SELECT COUNT(*) FROM task_comments tc WHERE tc.task_id = tasks.id AND tc.content_type = 'discussed_in_class') AS discussed_in_class_count",
       )
-      .group("tasks.id, task_definitions.abbreviation, tutorials.id, users.id")
+      .group("tasks.id, task_definitions.abbreviation, tutorials.id, users.id, projects.enrolled")
       .each do |row|
         csv << [
           row["tutorial_abbreviation"],
@@ -2063,6 +2289,7 @@ class Unit < ApplicationRecord
           row["username"],
           "#{row['first_name']} #{row['last_name']}",
           row["project_id"],
+          row["enrolled"],
           row["task_abbr"],
           row["task_id"],
           row["complete_count"],
@@ -2072,7 +2299,8 @@ class Unit < ApplicationRecord
           row["discuss_count"],
           row["demonstrate_count"],
           row["ready_for_feedback_count"],
-          row["discussed_in_class_count"]
+          row["discussed_in_class_count"],
+          *source_columns.map { |column| source_counts.dig(row["task_id"], column) || 0 }
         ]
       end
     end
@@ -2448,7 +2676,7 @@ class Unit < ApplicationRecord
     return result if File.exist?(result)
 
     # Create a new zip
-    Zip::File.open(result, Zip::File::CREATE) do |zip|
+    Zip::File.open(result, create: true) do |zip|
       task_definitions.each do |td|
         if td.has_task_sheet?
           dst_path = FileHelper.sanitized_filename(td.abbreviation.to_s) + '.pdf'
@@ -2678,7 +2906,8 @@ class Unit < ApplicationRecord
           task_definitions.sort_by { |td| -td.abbreviation.size }.each do |td|
             next unless /^#{td.abbreviation}/ =~ file_name
 
-            file.extract ("#{task_path}#{FileHelper.sanitized_filename(td.abbreviation)}#{File.extname(file.name)}") { true }
+            dest = "#{task_path}#{FileHelper.sanitized_filename(td.abbreviation)}#{File.extname(file.name)}"
+            file.extract(File.basename(dest), destination_directory: File.dirname(dest)) { true }
             result[:success] << { row: file.name, message: "Added as task #{td.abbreviation}" }
             found = true
 
@@ -2718,7 +2947,8 @@ class Unit < ApplicationRecord
         num_new_comments: t.number_unread,
         similarity_flag: t.similar_to_count > 0,
         pinned: t.pinned,
-        has_extensions: t.has_extensions
+        has_extensions: t.has_extensions,
+        has_submission_requests: t.has_submission_requests,
       }
     end
   end
@@ -2741,7 +2971,7 @@ class Unit < ApplicationRecord
                        .select('task_id', 'COUNT(*) AS similarity_count', 'SUM(flagged) AS flagged_count')
                        .group(:task_id)
                        .to_sql
-    result =  student_tasks.
+    result = student_tasks.
               joins(:task_status).
               joins("LEFT OUTER JOIN (#{tutorial_enrolment_subquery}) as sq ON sq.project_id = projects.id AND (sq.tutorial_stream_id = task_definitions.tutorial_stream_id OR sq.tutorial_stream_id IS NULL)").
               joins("LEFT JOIN unit_roles task_tutor_roles ON task_tutor_roles.id = COALESCE(sq.unit_role_id, #{main_convenor_id.to_i})").
@@ -2765,6 +2995,7 @@ class Unit < ApplicationRecord
                 'then COALESCE(task_similarity_stats.similarity_count, 1) else 0 end) as number_unread',
                 'COUNT(distinct task_pins.task_id) != 0 as pinned',
                 "SUM(case when task_comments.date_extension_assessed IS NULL AND task_comments.type = 'ExtensionComment' AND NOT task_comments.id IS NULL THEN 1 ELSE 0 END) > 0 as has_extensions",
+                "SUM(case when task_comments.submission_assessed_at IS NULL AND task_comments.type = 'SubmissionComment' AND NOT task_comments.id IS NULL THEN 1 ELSE 0 END) > 0 as has_submission_requests",
                 'project_id',
                 'tasks.id as task_id',
                 'task_definition_id',
@@ -2876,7 +3107,7 @@ class Unit < ApplicationRecord
                   )
                   .distinct
 
-    if my_unit_role.nil? || my_unit_role.role != Role.convenor
+    if !user.has_admin_capability? && (my_unit_role.nil? || my_unit_role.role != Role.convenor)
       tasks = tasks.where(tutorials: { unit_role_id: mentees.select(:id) })
     end
 
@@ -2938,6 +3169,7 @@ class Unit < ApplicationRecord
                 '0 AS similar_to_count',
                 'false AS pinned',
                 'false AS has_extensions',
+                'false AS has_submission_requests',
                 'tasks.*'
           )
               .distinct
@@ -3214,7 +3446,7 @@ class Unit < ApplicationRecord
     return result if File.exist?(output_zip)
 
     # Create a new zip
-    Zip::File.open(output_zip, Zip::File::CREATE) do |zip|
+    Zip::File.open(output_zip, create: true) do |zip|
       csv_str = mark_csv_headers
 
       # Add individual tasks...
@@ -3405,20 +3637,6 @@ class Unit < ApplicationRecord
       end
     end
 
-    # send emails...
-    begin
-      done.each do |project, tasks|
-        logger.info "Checking feedback email for project #{project.id}"
-        next unless project.enrolled
-        next unless project.student.receive_feedback_notifications
-
-        logger.info "Emailing feedback notification to #{project.student.name}"
-        PortfolioEvidenceMailer.task_feedback_ready(project, tasks).deliver
-      end
-    rescue => e
-      logger.error "Failed to send emails from feedback submission. Rescued with error: #{e.message}"
-    end
-
     true
   end
 
@@ -3534,7 +3752,7 @@ class Unit < ApplicationRecord
           tmp_file = File.join(tmp_dir, File.basename(file.name))
 
           # get file out of zip... to tmp_file
-          file.extract(tmp_file) { true }
+          file.extract(File.basename(tmp_file), destination_directory: tmp_dir) { true }
 
           # copy tmp_file to dest
           destination_path = task.final_pdf_path(ignore_portfolio_evidence: true)
@@ -3858,7 +4076,7 @@ class Unit < ApplicationRecord
         }
       end
 
-      Zip::File.open(repacked_zip.path, Zip::File::CREATE) do |output_zip|
+      Zip::File.open(repacked_zip.path, create: true) do |output_zip|
         output_zip.get_output_stream('marks.csv') do |f|
           f.write(build_batch_feedback_legacy_marks_csv(task_rows))
         end
@@ -3885,9 +4103,14 @@ class Unit < ApplicationRecord
     repacked_zip.close! if defined?(repacked_zip) && repacked_zip.present?
   end
 
-  def send_weekly_status_emails(summary_stats)
-    return unless send_notifications
-    return unless within_last_teaching_date?
+  def create_weekly_summary_notifications(summary_stats, recipient_ids: nil)
+    return unless generate_weekly_summaries
+    return unless within_last_teaching_date?(summary_stats[:week_end])
+
+    summary_recipients = recipient_ids.presence
+    student_projects = summary_recipients ? active_projects.where(user_id: summary_recipients) : active_projects
+    staff_recipients = summary_recipients ? staff.where(user_id: summary_recipients) : staff
+    build_staff_summaries = staff_recipients.exists?
 
     summary_stats[:unit] = self
     summary_stats[:tutorials] = {}
@@ -3905,24 +4128,29 @@ class Unit < ApplicationRecord
 
     summary_stats[:unit_week_engagements] = task_engagements.where("task_engagements.engagement_time > :start AND task_engagements.engagement_time < :end", start: summary_stats[:week_start], end: summary_stats[:week_end]).count
 
-    days_to_end_of_unit = (end_date.to_date - DateTime.now).to_i
-    days_from_start_of_unit = (DateTime.now - start_date.to_date).to_i
+    summary_date = summary_stats[:week_end].to_date
+    days_to_end_of_unit = (end_date.to_date - summary_date).to_i
+    days_from_start_of_unit = (summary_date - start_date.to_date).to_i
 
     return if days_from_start_of_unit < 4 || days_to_end_of_unit < 0
 
-    staff.each do |ur|
-      summary_stats[:staff][ur.user] ||= {}
-      summary_stats[:staff][ur.user][:staff_engagements] ||= 0
-      summary_stats[:staff][ur.user][:tasks_awaiting_feedback_count] ||= 0
-      summary_stats[:staff][ur.user][:weekly_engagements_count] ||= 0
-      summary_stats[:staff][ur.user][:weekly_total_tasks_discussed] ||= 0
-      summary_stats[:staff][ur.user][:oldest_task_days] ||= 0
-      summary_stats[:revert][ur.user] = []
+    if build_staff_summaries
+      staff.each do |ur|
+        summary_stats[:staff][ur.user] ||= {}
+        summary_stats[:staff][ur.user][:staff_engagements] ||= 0
+        summary_stats[:staff][ur.user][:tasks_awaiting_feedback_count] ||= 0
+        summary_stats[:staff][ur.user][:weekly_engagements_count] ||= 0
+        summary_stats[:staff][ur.user][:weekly_total_tasks_discussed] ||= 0
+        summary_stats[:staff][ur.user][:oldest_task_days] ||= 0
+        summary_stats[:revert][ur.user] = []
+      end
     end
 
-    active_projects.each do |project|
-      project.send_weekly_status_email(summary_stats, days_from_start_of_unit > 28 && days_to_end_of_unit > 14)
+    student_projects.each do |project|
+      project.create_weekly_summary_notification(summary_stats, days_from_start_of_unit > 28 && days_to_end_of_unit > 14)
     end
+
+    return unless build_staff_summaries
 
     tutorial_streams.each do |tutorial_stream|
       summary_stats[:tutorial_streams][tutorial_stream] ||= {}
@@ -3960,8 +4188,8 @@ class Unit < ApplicationRecord
     # Group tutorials by tutor
     group_tutorials_by_tutor(summary_stats)
 
-    staff.each do |ur|
-        ur.send_weekly_status_email(summary_stats)
+    staff_recipients.each do |ur|
+        ur.create_weekly_summary_notification(summary_stats)
     end
 
     summary_stats[:staff] = {}
@@ -4167,57 +4395,52 @@ class Unit < ApplicationRecord
     end
   end
 
-  # Stats for every snapshot, read from the aggregated file so no CSV is parsed per request.
-  # Rebuilt only when that file is missing, unreadable, or no longer matches the snapshots on record.
-  def task_completion_snapshot_stats
+  # Bump when the shape of a stats entry changes, so existing files are rebuilt.
+  TASK_COMPLETION_SNAPSHOT_STATS_VERSION = 2
+
+  # Path to the aggregated stats file, or nil when it is missing or outdated and needs a rebuild.
+  # Checked against the small meta file so the stats themselves are never inflated per request.
+  def task_completion_snapshot_stats_path
     path = FileHelper.unit_task_status_snapshot_stats_path(self, create: false)
-    cached = File.exist?(path) ? JSON.parse(Zlib::GzipReader.open(path, &:read)) : nil
+    meta_path = FileHelper.unit_task_status_snapshot_stats_meta_path(self, create: false)
+    return nil unless File.exist?(path) && File.exist?(meta_path)
 
-    if cached.present? &&
-        cached.all? { |entry| entry.key?('student_count') && entry.key?('campus_student_counts') && entry.key?('target_grade_student_counts') && entry.key?('target_grade_campus_student_counts') && entry.key?('target_grade_stats') && entry.key?('status_population_stats') } &&
-       cached.map { |entry| entry['snapshot_timestamp'] }.sort == TaskCompletionSnapshot.where(unit_id: id).pluck(:snapshot_timestamp).sort
-      return cached
-    end
+    meta = JSON.parse(File.read(meta_path))
+    return nil unless meta.is_a?(Hash) &&
+                      meta['version'] == TASK_COMPLETION_SNAPSHOT_STATS_VERSION &&
+                      meta['grade_values'] == grade_values &&
+                      meta['snapshot_timestamps'] == TaskCompletionSnapshot.where(unit_id: id).pluck(:snapshot_timestamp).sort
 
-    refresh_task_completion_snapshot_stats!
-  rescue JSON::ParserError, Zlib::Error
-    refresh_task_completion_snapshot_stats!
+    path
+  rescue JSON::ParserError
+    nil
+  end
+
+  # A file in an older format, or built for other grade values, can only be rebuilt, never merged into.
+  def task_completion_snapshot_stats_mergeable?
+    meta_path = FileHelper.unit_task_status_snapshot_stats_meta_path(self, create: false)
+    return false unless File.exist?(meta_path)
+
+    meta = JSON.parse(File.read(meta_path))
+    meta.is_a?(Hash) && meta['version'] == TASK_COMPLETION_SNAPSHOT_STATS_VERSION && meta['grade_values'] == grade_values
+  rescue JSON::ParserError
+    false
   end
 
   # Writes the aggregated file. Stats for an already captured snapshot never change, so passing the
   # snapshot that just changed merges it in rather than re-parsing every other CSV.
-  def refresh_task_completion_snapshot_stats!(changed_snapshot = nil)
+  def refresh_task_completion_snapshot_stats!(changed_snapshot = nil, &progress)
     path = FileHelper.unit_task_status_snapshot_stats_path(self, create: true)
 
     entries =
-      if changed_snapshot.present? && File.exist?(path)
-        student_counts = changed_snapshot.load_student_counts
+      if changed_snapshot.present? && File.exist?(path) && task_completion_snapshot_stats_mergeable?
         JSON.parse(Zlib::GzipReader.open(path, &:read)).reject { |entry| entry['snapshot_timestamp'] == changed_snapshot.snapshot_timestamp } +
-          [{
-            'snapshot_date' => changed_snapshot.snapshot_date&.iso8601,
-            'snapshot_timestamp' => changed_snapshot.snapshot_timestamp,
-            'stats' => changed_snapshot.load_stats,
-            'target_grade_stats' => changed_snapshot.load_target_grade_stats,
-            'status_population_stats' => changed_snapshot.load_status_population_stats,
-            'student_count' => student_counts['student_count'],
-            'campus_student_counts' => student_counts['campus_student_counts'],
-            'target_grade_student_counts' => student_counts['target_grade_student_counts'],
-            'target_grade_campus_student_counts' => student_counts['target_grade_campus_student_counts']
-          }]
+          [changed_snapshot.aggregated_stats_entry]
       else
-        task_completion_snapshots.reload.map do |snapshot|
-          student_counts = snapshot.load_student_counts
-          {
-            'snapshot_date' => snapshot.snapshot_date&.iso8601,
-            'snapshot_timestamp' => snapshot.snapshot_timestamp,
-            'stats' => snapshot.load_stats,
-            'target_grade_stats' => snapshot.load_target_grade_stats,
-            'status_population_stats' => snapshot.load_status_population_stats,
-            'student_count' => student_counts['student_count'],
-            'campus_student_counts' => student_counts['campus_student_counts'],
-            'target_grade_student_counts' => student_counts['target_grade_student_counts'],
-            'target_grade_campus_student_counts' => student_counts['target_grade_campus_student_counts']
-          }
+        task_completion_snapshots.reload.map.with_index do |snapshot, index|
+          entry = snapshot.aggregated_stats_entry
+          progress&.call(index + 1)
+          entry
         end
       end
 
@@ -4227,14 +4450,138 @@ class Unit < ApplicationRecord
     Zlib::GzipWriter.open(tmp_path) { |gz| gz.write(JSON.generate(entries)) }
     FileUtils.mv(tmp_path, path)
 
+    meta_path = FileHelper.unit_task_status_snapshot_stats_meta_path(self, create: true)
+    File.write("#{meta_path}.tmp", JSON.generate({
+      'version' => TASK_COMPLETION_SNAPSHOT_STATS_VERSION,
+      'grade_values' => grade_values,
+      'snapshot_timestamps' => entries.map { |entry| entry['snapshot_timestamp'] }.sort
+    }))
+    FileUtils.mv("#{meta_path}.tmp", meta_path)
+
     entries
   rescue JSON::ParserError, Zlib::Error
     # An unreadable file cannot be merged into; drop it so the retry does a full rebuild.
     FileUtils.rm_f(path)
-    refresh_task_completion_snapshot_stats!
+    refresh_task_completion_snapshot_stats!(&progress)
   end
 
   private
+
+  # Read an uploaded CSV with normalised headers (lowercase, spaces as underscores) for the tutorial imports
+  def parse_import_csv(file)
+    CSV.parse(read_file_to_str(file),
+              headers: true,
+              header_converters: [->(hdr) { hdr.to_s.strip.downcase.tr(' ', '_') }],
+              converters: [->(body) { body&.encode('UTF-8', 'binary', invalid: :replace, undef: :replace, replace: '') }])
+  end
+
+  # Find the activity type named in a tutorial streams CSV row, by abbreviation or name.
+  # Returns [activity_type_or_nil, nil], or [nil, error_message] when it is not a known activity type.
+  def tutorial_stream_csv_activity_type(activity_type_text)
+    return [nil, nil] if activity_type_text.nil?
+
+    activity_type = ActivityType.find_by(abbreviation: activity_type_text) || ActivityType.find_by(name: activity_type_text)
+    return [activity_type, nil] if activity_type
+
+    [nil, "Unknown activity type '#{activity_type_text}' -- use one of: #{ActivityType.pluck(:abbreviation).sort.join(', ')}"]
+  end
+
+  # Returns [:success, message] or [:errors, message]
+  def create_tutorial_stream_from_csv(abbreviation, name, activity_type)
+    return [:errors, "Name and activity type are required to create stream #{abbreviation}."] if name.nil? || activity_type.nil?
+
+    first_stream = !tutorial_streams.exists?
+    add_tutorial_stream(name, abbreviation, activity_type)
+
+    message = "Created stream #{abbreviation}."
+    # The first stream in a unit takes all existing tasks (see TutorialStream#handle_associated_task_defs)
+    message += " All #{task_definitions.count} tasks were assigned to it as it is the first stream in the unit." if first_stream && task_definitions.exists?
+    [:success, message]
+  end
+
+  # Returns [:success, message] or [:ignored, message]. Blank cells keep the current value.
+  def update_tutorial_stream_from_csv(tutorial_stream, name, activity_type)
+    tutorial_stream.name = name if name
+    tutorial_stream.activity_type = activity_type if activity_type
+
+    return [:ignored, "No changes to stream #{tutorial_stream.abbreviation}."] unless tutorial_stream.changed?
+
+    tutorial_stream.save!
+    [:success, "Updated stream #{tutorial_stream.abbreviation}."]
+  end
+
+  # Resolve the non-blank lookup and number columns of a tutorials CSV row.
+  # Returns [found_values, nil], or [nil, error_message] when a value is not valid for this unit.
+  def tutorial_csv_lookups(values)
+    found = {}
+
+    if values['tutorial_stream']
+      found[:tutorial_stream] = tutorial_streams.find_by(abbreviation: values['tutorial_stream'])
+      return [nil, "Tutorial stream '#{values['tutorial_stream']}' not found -- import it with the tutorial streams CSV first."] if found[:tutorial_stream].nil?
+    end
+
+    if values['tutor_username']
+      # Same rule as Tutorial#assign_tutor: a tutor or convenor of this unit who can tutor
+      user = User.find_by(username: values['tutor_username'])
+      unit_role = user && unit_roles.find_by(user: user)
+      unless unit_role && user.has_tutor_capability? && [Role.tutor, Role.convenor].include?(unit_role.role)
+        return [nil, "#{values['tutor_username']} is not a tutor or convenor in this unit."]
+      end
+
+      found[:unit_role] = unit_role
+    end
+
+    if values['campus']
+      found[:campus] = Campus.find_by(abbreviation: values['campus']) || Campus.find_by(name: values['campus'])
+      return [nil, "Campus '#{values['campus']}' not found."] if found[:campus].nil?
+    end
+
+    { 'duration_minutes' => 1, 'capacity' => -1 }.each do |col, minimum|
+      next if values[col].nil?
+
+      number = Integer(values[col], 10, exception: false)
+      return [nil, "#{col} must be a whole number of #{minimum} or more (got '#{values[col]}')."] if number.nil? || number < minimum
+
+      found[col.to_sym] = number
+    end
+
+    [found, nil]
+  end
+
+  # Returns [:success, message] or [:errors, message]
+  def create_tutorial_from_csv(values, found)
+    abbreviation = values['abbreviation']
+    required = %w[tutorial_stream meeting_day meeting_time meeting_location].select { |col| values[col].nil? }
+    return [:errors, "#{required.join(', ')} required to create tutorial #{abbreviation}."] if required.any?
+
+    tutor_role = found[:unit_role] || main_convenor
+    return [:errors, "No tutor given for #{abbreviation} and the unit has no main convenor."] if tutor_role.nil?
+
+    tutorial = add_tutorial(values['meeting_day'], values['meeting_time'], values['meeting_location'], tutor_role.user,
+                            found[:campus], found.fetch(:capacity, -1), abbreviation, found[:tutorial_stream])
+    return [:errors, "Unable to create tutorial #{abbreviation} with tutor #{tutor_role.user.username}."] if tutorial.nil?
+
+    tutorial.update!(duration_minutes: found[:duration_minutes]) if found.key?(:duration_minutes)
+
+    message = "Created tutorial #{abbreviation}."
+    message += " Tutor set to the main convenor #{tutor_role.user.username}." unless found.key?(:unit_role)
+    [:success, message]
+  end
+
+  # Returns [:success, message] or [:ignored, message]. Blank cells keep the current value.
+  def update_tutorial_from_csv(tutorial, values, found)
+    tutorial.tutorial_stream = found[:tutorial_stream] if found.key?(:tutorial_stream)
+    tutorial.unit_role = found[:unit_role] if found.key?(:unit_role)
+    tutorial.campus = found[:campus] if found.key?(:campus)
+    tutorial.capacity = found[:capacity] if found.key?(:capacity)
+    tutorial.duration_minutes = found[:duration_minutes] if found.key?(:duration_minutes)
+    %w[meeting_day meeting_time meeting_location].each { |col| tutorial[col] = values[col] if values[col] }
+
+    return [:ignored, "No changes to tutorial #{tutorial.abbreviation}."] unless tutorial.changed?
+
+    tutorial.save!
+    [:success, "Updated tutorial #{tutorial.abbreviation}."]
+  end
 
   def delete_associated_files
     unit_path = FileHelper.unit_dir(self, create: false)

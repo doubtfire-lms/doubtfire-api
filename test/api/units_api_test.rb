@@ -125,6 +125,41 @@ class UnitsApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status, last_response_body
   end
 
+  def test_rollover_employs_requesting_convenor_without_copying_other_staff
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, outcome_count: 0, tutorials: 0, staff_count: 0)
+    main_convenor = unit.main_convenor_user
+    requesting_convenor = FactoryBot.create(:user, :convenor)
+    other_convenor = FactoryBot.create(:user, :convenor)
+    unit.employ_staff(requesting_convenor, Role.convenor)
+    unit.employ_staff(other_convenor, Role.convenor)
+    teaching_period = FactoryBot.create(:teaching_period)
+
+    add_auth_header_for(user: requesting_convenor)
+    post_json "/api/units/#{unit.id}/rollover", { teaching_period_id: teaching_period.id }
+
+    assert_equal 201, last_response.status, last_response_body
+    rolled_unit = Unit.find(last_response_body['id'])
+    assert_equal main_convenor, rolled_unit.main_convenor_user
+    assert_equal [main_convenor.id, requesting_convenor.id].sort, rolled_unit.convenors.pluck(:user_id).sort
+    assert_equal Role.convenor, rolled_unit.role_for(requesting_convenor)
+    assert_equal Role.convenor.name, last_response_body['my_role']
+  end
+
+  def test_tutor_cannot_rollover_unit
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, outcome_count: 0, tutorials: 0)
+    tutor = FactoryBot.create(:user, :tutor)
+    unit.employ_staff(tutor, Role.tutor)
+    teaching_period = FactoryBot.create(:teaching_period)
+    unit_count = Unit.count
+
+    add_auth_header_for(user: tutor)
+    post_json "/api/units/#{unit.id}/rollover", { teaching_period_id: teaching_period.id }
+
+    assert_equal 403, last_response.status, last_response_body
+    assert_equal 'Not authorised to rollover a unit', last_response_body['error']
+    assert_equal unit_count, Unit.count
+  end
+
   def create_unit
     {
       name: 'Intro to Social Skills',
@@ -222,6 +257,81 @@ class UnitsApiTest < ActiveSupport::TestCase
     assert_equal expected_unit.code, actual_unit['code']
     assert_equal expected_unit.start_date.to_date, actual_unit['start_date'].to_date
     assert_equal expected_unit.end_date.to_date, actual_unit['end_date'].to_date
+  end
+
+  def test_global_observer_reads_all_units_and_explicit_staff_role_takes_precedence
+    observer = FactoryBot.create(:user, :convenor, observe_all_units: true)
+    existing_unit = FactoryBot.create(:unit, with_students: true, task_count: 1, group_sets: 1)
+
+    new_unit = FactoryBot.create(:unit, with_students: false, task_count: 0, active: false)
+
+    add_auth_header_for(user: observer)
+    get '/api/units', { include_in_active: true }
+    assert_equal 200, last_response.status
+    assert_includes last_response_body.map { |row| row['id'] }, existing_unit.id
+    assert_includes last_response_body.map { |row| row['id'] }, new_unit.id
+
+    get "/api/units/#{existing_unit.id}"
+    assert_equal 200, last_response.status
+    assert_equal 'Convenor', last_response_body['my_role']
+
+    get '/api/students', { unit_id: existing_unit.id }
+    assert_equal 200, last_response.status
+
+    get "/api/units/#{existing_unit.id}/tasks/inbox"
+    assert_equal 200, last_response.status
+
+    project = existing_unit.active_projects.first
+    task_definition = existing_unit.task_definitions.first
+    task = project.task_for_task_definition(task_definition)
+    task.save! if task.new_record?
+    get "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/submission_details"
+    assert_equal 200, last_response.status
+
+    get "/api/units/#{existing_unit.id}/stats/task_completion_stats"
+    assert_equal 200, last_response.status
+
+    get "/api/units/#{existing_unit.id}/marking_sessions"
+    assert_equal 200, last_response.status
+
+    get "/api/units/#{existing_unit.id}/group_sets/#{existing_unit.group_sets.first.id}/groups/csv"
+    assert_equal 200, last_response.status
+
+    get "/api/units/#{existing_unit.id}/outcomes/csv"
+    assert_equal 200, last_response.status
+
+    get "/api/units/#{existing_unit.id}/feedback_chips/csv"
+    assert_equal 200, last_response.status
+
+    get "/api/units/#{existing_unit.id}/content/sites"
+    assert_equal 200, last_response.status
+
+    put_json "/api/units/#{existing_unit.id}", { unit: { name: 'Changed name' } }
+    assert_equal 403, last_response.status
+
+    put_json "/api/projects/#{project.id}", { enrolled: false }
+    assert_equal 403, last_response.status
+    assert project.reload.enrolled?
+
+    unit_role = existing_unit.employ_staff(observer, Role.convenor)
+    unit_role.update!(observer_only: true)
+    get "/api/units/#{existing_unit.id}"
+    assert_equal 200, last_response.status
+    get "/api/units/#{existing_unit.id}/outcomes/csv"
+    assert_equal 200, last_response.status
+    put_json "/api/units/#{existing_unit.id}", { unit: { name: 'Changed name' } }
+    assert_equal 403, last_response.status
+
+    unit_role.update!(observer_only: false)
+    get "/api/units/#{existing_unit.id}"
+    assert_equal 200, last_response.status
+    assert_equal 'Convenor', last_response_body['my_role']
+
+    put_json "/api/units/#{existing_unit.id}", { unit: { name: 'Changed name' } }
+    assert_equal 200, last_response.status
+
+    put_json "/api/units/#{new_unit.id}", { unit: { name: 'Changed name' } }
+    assert_equal 403, last_response.status
   end
 
   def test_permissions_on_get
@@ -325,7 +435,7 @@ class UnitsApiTest < ActiveSupport::TestCase
     assert_equal actual_unit['start_date'].to_date, expected_unit.start_date.to_date
     assert_equal actual_unit['end_date'].to_date, expected_unit.end_date.to_date
 
-    keys = %w[code id name main_convenor_id description active auto_apply_extension_before_deadline send_notifications enable_sync_enrolments enable_sync_timetable draft_task_definition_id allow_student_extension_requests extension_weeks_on_resubmit_request allow_student_change_tutorial]
+    keys = %w[code id name main_convenor_id description active auto_apply_extension_before_deadline send_notifications generate_weekly_summaries enable_sync_enrolments enable_sync_timetable draft_task_definition_id allow_student_extension_requests extension_weeks_on_resubmit_request allow_student_change_tutorial]
 
     assert actual_unit.key?("my_role"), actual_unit.inspect
     assert_equal expected_unit.role_for(expected_unit.main_convenor_user).name, actual_unit["my_role"]
@@ -443,6 +553,7 @@ class UnitsApiTest < ActiveSupport::TestCase
     unit['active'] = false
     unit['auto_apply_extension_before_deadline'] = false
     unit['send_notifications'] = false
+    unit['generate_weekly_summaries'] = false
 
     data_to_put = {
       unit: unit
@@ -454,7 +565,7 @@ class UnitsApiTest < ActiveSupport::TestCase
     put_json "/api/units/#{original.id}", data_to_put
     assert_equal 200, last_response.status
 
-    assert_json_matches_model original.reload, unit, %w[name code description start_date end_date active auto_apply_extension_before_deadline send_notifications]
+    assert_json_matches_model original.reload, unit, %w[name code description start_date end_date active auto_apply_extension_before_deadline send_notifications generate_weekly_summaries]
   end
 
   def test_units_put_rejects_unsupported_name_and_code_characters
@@ -699,62 +810,82 @@ class UnitsApiTest < ActiveSupport::TestCase
     older_snapshot.store_stats!(build_task_completion_snapshot_csv(tutorial, task_definition, [TaskStatus.not_started.id]))
     mid_snapshot.store_stats!(build_task_completion_snapshot_csv(tutorial, task_definition, [TaskStatus.complete.id, TaskStatus.complete.id]))
     latest_snapshot.store_stats!(build_task_completion_snapshot_csv(tutorial, task_definition, [TaskStatus.complete.id, TaskStatus.complete.id, TaskStatus.complete.id]))
+    unit.refresh_task_completion_snapshot_stats!
 
     add_auth_header_for(user: unit.main_convenor_user)
     header 'Host', 'localhost'
-    get "/api/units/#{unit.id}/stats/task_completion_snapshots", { limit: 2 }
+    get "/api/units/#{unit.id}/stats/task_completion_snapshots"
 
-    assert_equal 200, last_response.status, last_response_body
-    assert_equal 2, last_response_body.length
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 'gzip', last_response.headers['Content-Encoding']
+    body = JSON.parse(Zlib.gunzip(last_response.body))
+    assert_equal 3, body.length
 
-    assert_equal latest_snapshot.snapshot_date.to_s, last_response_body[0]['snapshot_date'].to_date.to_s
-    assert_equal mid_snapshot.snapshot_date.to_s, last_response_body[1]['snapshot_date'].to_date.to_s
+    assert_equal latest_snapshot.snapshot_date.to_s, body[0]['snapshot_date'].to_date.to_s
+    assert_equal mid_snapshot.snapshot_date.to_s, body[1]['snapshot_date'].to_date.to_s
+    assert_equal older_snapshot.snapshot_date.to_s, body[2]['snapshot_date'].to_date.to_s
 
-    latest_stats = last_response_body[0]['stats']
-    assert_equal 3, latest_stats[tutorial.campus.name][tutorial.abbreviation][task_definition.abbreviation]['complete']
-    assert_equal 3, last_response_body[0]['student_count']
-    assert_equal 3, last_response_body[0]['campus_student_counts'][tutorial.campus.name]
-    assert_equal 3, last_response_body[0]['target_grade_student_counts']['0']
-    assert_equal 3, last_response_body[0]['target_grade_campus_student_counts']['0'][tutorial.campus.name]
-    assert_equal 3, last_response_body[0]['status_population_stats']['all'][tutorial.campus.name]['__all__'][task_definition.abbreviation]['complete']
-
-    assert_not_equal older_snapshot.snapshot_date.to_s, last_response_body[1]['snapshot_date'].to_date.to_s
+    assert_equal %w[campus_student_counts snapshot_date snapshot_timestamp status_population_stats student_count
+                    submitted_task_count_student_counts target_grade_campus_student_counts target_grade_student_counts],
+                 body[0].keys.sort
+    latest_population = body[0]['status_population_stats']['target_grades']['0'][tutorial.campus.name]
+    assert_equal 3, latest_population[tutorial.abbreviation][task_definition.abbreviation]['complete']
+    assert_equal 3, latest_population['__all__'][task_definition.abbreviation]['complete']
+    assert_equal 3, body[0]['student_count']
+    assert_equal 3, body[0]['campus_student_counts'][tutorial.campus.name]
+    assert_equal 3, body[0]['target_grade_student_counts']['0']
+    assert_equal 3, body[0]['target_grade_campus_student_counts']['0'][tutorial.campus.name]
+    submitted_key = unit.grade_values.map { |grade| grade == task_definition.target_grade ? 1 : 0 }.join(',')
+    assert_equal({ submitted_key => 3 }, body[0]['submitted_task_count_student_counts']['target_grades']['0'][tutorial.campus.name]['__all__'])
   end
 
-  def test_get_task_completion_snapshots_filters_by_date
+  def test_get_task_completion_snapshots_queues_rebuild_when_snapshot_added
     unit = FactoryBot.create :unit, with_students: false, task_count: 1, stream_count: 0, tutorials: 1, campus_count: 1
-    tutorial = unit.tutorials.first
-    task_definition = unit.task_definitions_by_grade.first
-
-    TaskCompletionSnapshot.create!(
-      unit: unit,
-      snapshot_timestamp: Time.zone.parse('2026-03-30 10:00:00').to_i.to_s
-    )
-
-    included_snapshot = TaskCompletionSnapshot.create!(
-      unit: unit,
-      snapshot_timestamp: Time.zone.parse('2026-04-02 10:00:00').to_i.to_s
-    )
-
-    TaskCompletionSnapshot.create!(
-      unit: unit,
-      snapshot_timestamp: Time.zone.parse('2026-04-05 10:00:00').to_i.to_s
-    )
-
-    unit.task_completion_snapshots.find_each do |snapshot|
-      snapshot.store_stats!(build_task_completion_snapshot_csv(tutorial, task_definition, [TaskStatus.complete.id]))
-    end
+    snapshot = TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: 1.day.ago.to_i.to_s)
+    snapshot.store_stats!(build_task_completion_snapshot_csv(unit.tutorials.first, unit.task_definitions_by_grade.first, [TaskStatus.complete.id]))
+    unit.refresh_task_completion_snapshot_stats!
+    TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: Time.zone.now.to_i.to_s)
 
     add_auth_header_for(user: unit.main_convenor_user)
     header 'Host', 'localhost'
-    get "/api/units/#{unit.id}/stats/task_completion_snapshots", {
-      start_date: Date.new(2026, 4, 1),
-      end_date: Date.new(2026, 4, 3)
-    }
+    get "/api/units/#{unit.id}/stats/task_completion_snapshots"
 
-    assert_equal 200, last_response.status, last_response_body
-    assert_equal 1, last_response_body.length
-    assert_equal included_snapshot.snapshot_date.to_s, last_response_body[0]['snapshot_date'].to_date.to_s
+    assert_equal 202, last_response.status, last_response.body
+  end
+
+  def test_refresh_task_completion_snapshot_stats_rebuilds_outdated_file
+    unit = FactoryBot.create :unit, with_students: false, task_count: 1, stream_count: 0, tutorials: 1, campus_count: 1
+    old_snapshot = TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: 1.day.ago.to_i.to_s)
+    new_snapshot = TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: Time.zone.now.to_i.to_s)
+    [old_snapshot, new_snapshot].each do |snapshot|
+      snapshot.store_stats!(build_task_completion_snapshot_csv(unit.tutorials.first, unit.task_definitions_by_grade.first, [TaskStatus.complete.id]))
+    end
+    path = FileHelper.unit_task_status_snapshot_stats_path(unit)
+    Zlib::GzipWriter.open(path) { |gz| gz.write(JSON.generate([{ 'snapshot_timestamp' => old_snapshot.snapshot_timestamp, 'stats' => {} }])) }
+    File.write(FileHelper.unit_task_status_snapshot_stats_meta_path(unit), JSON.generate({ 'version' => 1 }))
+
+    entries = unit.refresh_task_completion_snapshot_stats!(new_snapshot)
+
+    assert_equal 2, entries.length
+    assert(entries.none? { |entry| entry.key?('stats') })
+  end
+
+  def test_refresh_task_completion_snapshot_stats_rebuilds_file_for_other_grade_values
+    unit = FactoryBot.create :unit, with_students: false, task_count: 1, stream_count: 0, tutorials: 1, campus_count: 1
+    old_snapshot = TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: 1.day.ago.to_i.to_s)
+    new_snapshot = TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: Time.zone.now.to_i.to_s)
+    [old_snapshot, new_snapshot].each do |snapshot|
+      snapshot.store_stats!(build_task_completion_snapshot_csv(unit.tutorials.first, unit.task_definitions_by_grade.first, [TaskStatus.complete.id]))
+    end
+    path = FileHelper.unit_task_status_snapshot_stats_path(unit)
+    Zlib::GzipWriter.open(path) { |gz| gz.write(JSON.generate([{ 'snapshot_timestamp' => old_snapshot.snapshot_timestamp, 'stale' => true }])) }
+    meta = { 'version' => Unit::TASK_COMPLETION_SNAPSHOT_STATS_VERSION, 'grade_values' => [*unit.grade_values, 99] }
+    File.write(FileHelper.unit_task_status_snapshot_stats_meta_path(unit), JSON.generate(meta))
+
+    entries = unit.refresh_task_completion_snapshot_stats!(new_snapshot)
+
+    assert_equal 2, entries.length
+    assert(entries.none? { |entry| entry.key?('stale') })
   end
 
   def test_get_task_completion_snapshots_not_authorised
@@ -769,6 +900,23 @@ class UnitsApiTest < ActiveSupport::TestCase
     get "/api/units/#{unit.id}/stats/task_completion_snapshots"
 
     assert_equal 403, last_response.status
+  end
+
+  def test_get_task_completion_snapshots_queues_rebuild_when_cache_missing
+    unit = FactoryBot.create :unit, with_students: false, task_count: 1, stream_count: 0, tutorials: 1, campus_count: 1
+    snapshot = TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: Time.zone.now.to_i.to_s)
+    snapshot.store_stats!(build_task_completion_snapshot_csv(unit.tutorials.first, unit.task_definitions_by_grade.first, [TaskStatus.complete.id]))
+    path = FileHelper.unit_task_status_snapshot_stats_path(unit, create: false)
+    FileUtils.rm_f(path)
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    header 'Host', 'localhost'
+    get "/api/units/#{unit.id}/stats/task_completion_snapshots"
+
+    assert_equal 202, last_response.status, last_response_body
+    assert_not_nil last_response_body['id']
+    assert_equal unit.id, RefreshTaskCompletionSnapshotStatsJob.jobs.last['args'].first
+    assert_not File.exist?(path)
   end
 
   def test_post_capture_task_completion_snapshot
@@ -829,7 +977,7 @@ class UnitsApiTest < ActiveSupport::TestCase
 
       statuses.each_with_index do |status, index|
         csv << [
-          "#{index + 1}",
+          (index + 1).to_s,
           "student-#{index + 1}",
           "Student #{index + 1}",
           tutorial.campus.abbreviation,
