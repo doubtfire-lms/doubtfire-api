@@ -26,8 +26,9 @@ class TaskPresenceChannel < ApplicationCable::Channel
     announce('left', limited: false)
   end
 
+  # Students only show up while typing; staff don't track students viewing their own task
   def viewing
-    announce('viewing')
+    announce('viewing') if unit_staff?
   end
 
   def typing

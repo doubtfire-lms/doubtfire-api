@@ -56,6 +56,13 @@ class TaskPresenceChannelTest < ActionCable::Channel::TestCase
     assert_not message['user'].key?('email')
   end
 
+  def test_student_viewing_is_not_announced
+    stub_connection current_user: @project.student
+    subscribe project_id: @project.id, task_definition_id: @task_definition.id
+
+    assert_no_broadcasts(@stream) { perform :viewing }
+  end
+
   def test_unit_staff_viewing_is_announced
     stub_connection current_user: @tutor
     subscribe project_id: @project.id, task_definition_id: @task_definition.id
