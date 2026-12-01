@@ -125,7 +125,7 @@ class UnitsApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status, last_response_body
   end
 
-  def test_global_observer_convenor_cannot_create_unit_and_employ_self
+  def test_global_observer_convenor_can_create_unit_and_employ_self
     observer = FactoryBot.create(:user, :convenor, observe_all_units: true)
     unit_count = Unit.count
     staff_count = UnitRole.count
@@ -133,9 +133,13 @@ class UnitsApiTest < ActiveSupport::TestCase
     add_auth_header_for(user: observer)
     post_json '/api/units', { unit: create_unit }
 
-    assert_equal 403, last_response.status, last_response_body
-    assert_equal unit_count, Unit.count
-    assert_equal staff_count, UnitRole.count
+    assert_equal 201, last_response.status, last_response_body
+    assert_equal unit_count + 1, Unit.count
+    assert_equal staff_count + 1, UnitRole.count
+
+    unit = Unit.find(last_response_body['id'])
+    assert_equal observer, unit.main_convenor_user
+    assert_equal Role.convenor, unit.unit_role_for(observer).role
   end
 
   def test_rollover_employs_requesting_convenor_without_copying_other_staff
