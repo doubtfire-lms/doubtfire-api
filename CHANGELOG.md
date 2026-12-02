@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-29](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-28...v11.1.0-29) (2026-12-02)
+
+
+### Bug Fixes
+
+* send username change alerts through Sidekiq ([526494d](https://github.com/b0ink/doubtfire-deploy/commit/526494d68ead8b18b6f9a1c9cf6942c1c2ee0985))
+
+## [11.1.0-28](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-27...v11.1.0-28) (2026-12-02)
+
+
+### Features
+
+* staff grant extension ([#801](https://github.com/b0ink/doubtfire-deploy/issues/801)) ([e40befe](https://github.com/b0ink/doubtfire-deploy/commit/e40befe42bf09a2fcbc391c3c39def91fb3a515c)), closes [#565](https://github.com/b0ink/doubtfire-deploy/issues/565) [#565](https://github.com/b0ink/doubtfire-deploy/issues/565) [#565](https://github.com/b0ink/doubtfire-deploy/issues/565) [#565](https://github.com/b0ink/doubtfire-deploy/issues/565)
+
+
+### Bug Fixes
+
+* include student details in staff project responses ([#805](https://github.com/b0ink/doubtfire-deploy/issues/805)) ([1ba5bc9](https://github.com/b0ink/doubtfire-deploy/commit/1ba5bc9a3052eb158072eaa136443c3354cb1a9c))
+* prevent observer convenors from managing unit staff ([#797](https://github.com/b0ink/doubtfire-deploy/issues/797)) ([9d0cf73](https://github.com/b0ink/doubtfire-deploy/commit/9d0cf730ec011c223a13e7d6d92f49346ff5a20c))
+
 ## [11.1.0-27](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-26...v11.1.0-27) (2026-11-30)
 
 

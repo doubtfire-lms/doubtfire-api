@@ -12,7 +12,7 @@ class ImportLmsStudentsJobTest < ActiveSupport::TestCase
 
   def test_import_links_the_lms_login_id_to_an_existing_student
     unit = FactoryBot.create(:unit, with_students: false)
-    student = FactoryBot.create(:user, :student)
+    student = lms_student(persisted: true)
     username = student.username
     login_id = SecureRandom.uuid
 
@@ -29,7 +29,7 @@ class ImportLmsStudentsJobTest < ActiveSupport::TestCase
 
   def test_preview_does_not_link_the_login_id
     unit = FactoryBot.create(:unit, with_students: false)
-    student = FactoryBot.create(:user, :student)
+    student = lms_student(persisted: true)
 
     login_id = SecureRandom.uuid
     result = run_job(unit, FakeSource.new([lms_member('10', login_id, student)]), preview_only: true)
@@ -42,7 +42,7 @@ class ImportLmsStudentsJobTest < ActiveSupport::TestCase
 
   def test_preview_shows_the_account_fields_for_a_new_student
     unit = FactoryBot.create(:unit, with_students: false)
-    student = FactoryBot.build(:user, :student)
+    student = lms_student
     login_id = SecureRandom.uuid
     member = lms_member('10', login_id, student)
     member[:student_id] = '12345678'
@@ -60,7 +60,7 @@ class ImportLmsStudentsJobTest < ActiveSupport::TestCase
 
   def test_import_shows_the_saved_account_fields_for_a_new_student
     unit = FactoryBot.create(:unit, with_students: false)
-    student = FactoryBot.build(:user, :student)
+    student = lms_student
     login_id = SecureRandom.uuid
     member = lms_member('10', login_id, student)
     member[:student_id] = '87654321'
@@ -77,7 +77,7 @@ class ImportLmsStudentsJobTest < ActiveSupport::TestCase
 
   def test_preview_and_import_map_the_lti_person_id_for_a_new_student_when_configured
     unit = FactoryBot.create(:unit, with_students: false)
-    student = FactoryBot.build(:user, :student)
+    student = lms_student
     member = lms_member_with_sourced_id('10', SecureRandom.uuid, student, '12345678')
 
     with_student_id_mapping do
@@ -98,7 +98,7 @@ class ImportLmsStudentsJobTest < ActiveSupport::TestCase
 
   def test_preview_and_import_fill_a_missing_student_id_for_an_existing_student
     unit = FactoryBot.create(:unit, with_students: false)
-    student = FactoryBot.create(:user, :student)
+    student = lms_student(persisted: true)
     student.update!(student_id: nil)
     member = lms_member_with_sourced_id('10', SecureRandom.uuid, student, '12345678')
 
@@ -120,7 +120,7 @@ class ImportLmsStudentsJobTest < ActiveSupport::TestCase
   def test_import_does_not_claim_another_users_student_id_from_the_lti_person_id
     unit = FactoryBot.create(:unit, with_students: false)
     taken_id = FactoryBot.create(:user, :student).student_id
-    student = FactoryBot.build(:user, :student)
+    student = lms_student
     member = lms_member_with_sourced_id('10', SecureRandom.uuid, student, taken_id)
 
     with_student_id_mapping do
@@ -135,7 +135,8 @@ class ImportLmsStudentsJobTest < ActiveSupport::TestCase
 
   def test_student_linked_to_a_different_login_id_is_not_imported_when_enforced
     unit = FactoryBot.create(:unit, with_students: false)
-    student = FactoryBot.create(:user, :student, login_id: SecureRandom.uuid)
+    student = lms_student(persisted: true)
+    student.update!(login_id: SecureRandom.uuid)
     config = Doubtfire::Application.config
     config.enforce_login_id_match = true
 
@@ -148,6 +149,13 @@ class ImportLmsStudentsJobTest < ActiveSupport::TestCase
   end
 
   private
+
+  def lms_student(persisted: false)
+    student = persisted ? FactoryBot.create(:user, :student) : FactoryBot.build(:user, :student)
+    email = "#{student.username}@example.com"
+    persisted ? student.update!(email: email) : student.email = email
+    student
+  end
 
   def lms_member(id, login_id, user)
     member = {
