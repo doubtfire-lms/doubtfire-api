@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-29](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-28...v11.1.0-29) (2026-12-02)
+
+
+### Bug Fixes
+
+* send username change alerts through Sidekiq ([526494d](https://github.com/b0ink/doubtfire-deploy/commit/526494d68ead8b18b6f9a1c9cf6942c1c2ee0985))
+
 ## [11.1.0-28](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-27...v11.1.0-28) (2026-12-02)
 
 
