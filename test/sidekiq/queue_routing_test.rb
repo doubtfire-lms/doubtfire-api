@@ -51,6 +51,7 @@ class QueueRoutingTest < ActiveSupport::TestCase
     RefreshTaskCompletionSnapshotStatsJob
     SendDiscussTimeoutEmailJob
     SendNotificationDigestJob
+    SendUsernameChangeAlertJob
     SyncLmsGradesJob
     SyncLmsIntegrationsJob
     TiiActionJob
