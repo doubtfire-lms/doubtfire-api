@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-30](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-29...v11.1.0-30) (2026-12-02)
+
+
+### Bug Fixes
+
+* count all task statuses in project task stats ([#806](https://github.com/b0ink/doubtfire-deploy/issues/806)) ([25e1a98](https://github.com/b0ink/doubtfire-deploy/commit/25e1a989e64a68aa77046f237083f845630a89a7))
+
 ## [11.1.0-29](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-28...v11.1.0-29) (2026-12-02)
 
 
