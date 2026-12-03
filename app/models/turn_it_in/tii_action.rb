@@ -188,7 +188,7 @@ class TiiAction < ApplicationRecord
       self.error_code = :authentication_error
       return
     when 451
-      self.error_cde = :no_user_with_accepted_eula
+      self.error_code = :no_user_with_accepted_eula
       return
     when 429 # is not currently used by TCA
       self.error_code = :rate_limited
@@ -218,6 +218,23 @@ class TiiAction < ApplicationRecord
   ensure
     log_error
     save
+  end
+
+  # Readable message for a Turnitin submission/attachment processing error code
+  def tii_processing_error_message(code)
+    description = case code.to_s
+                  when 'UNSUPPORTED_FILETYPE' then 'File type is not supported by Turnitin'
+                  when 'PROCESSING_ERROR' then 'Turnitin failed to process the file'
+                  when 'TOO_LITTLE_TEXT' then 'Not enough text for Turnitin to check (at least 20 words needed)'
+                  when 'TOO_MUCH_TEXT' then 'File contains too much text for Turnitin to check'
+                  when 'TOO_MANY_PAGES' then 'File has too many pages for Turnitin to check'
+                  when 'FILE_LOCKED' then 'File is password protected or locked'
+                  when 'CORRUPT_FILE' then 'File is corrupt and could not be read'
+                  when 'CANNOT_EXTRACT_TEXT' then 'Turnitin could not extract text from the file'
+                  else 'Turnitin failed to process the file'
+                  end
+
+    "#{description} (#{code})"
   end
 
   def save_and_log_custom_error(message)
