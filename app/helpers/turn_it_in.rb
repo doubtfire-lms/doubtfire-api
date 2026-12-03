@@ -98,6 +98,10 @@ class TurnItIn
   def self.eula_version
     return nil unless TurnItIn.enabled?
 
+    # Check the cache first; finding the fetch action scans tii_actions
+    cached = Rails.cache.read('tii.eula_version')
+    return cached.version if cached.present?
+
     action = TiiActionFetchEula.last || TiiActionFetchEula.create
     action.fetch_eula_version unless action.eula?
 
