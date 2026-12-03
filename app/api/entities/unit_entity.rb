@@ -6,6 +6,44 @@ module Entities
       date.strftime('%Y-%m-%d')
     end
 
+    # Associations GET /units/:id preloads; render with preloaded_options to use them
+    PRELOAD_INCLUDES = [
+      { unit_roles: [:role, :user] },
+      { task_definitions: [:tutorial_stream, :overseer_steps, :discussion_prompts, :grade_due_dates, { learning_outcomes: :linked_outcomes }] },
+      { learning_outcomes: :linked_outcomes },
+      { unit_content_links: :unit_content_site },
+      { tutorial_streams: :activity_type },
+      { tutorials: [{ unit_role: :user }, :tutorial_stream] },
+      :group_sets,
+      :groups
+    ].freeze
+
+    def self.preloaded_options(unit, my_unit_role)
+      {
+        preloaded_unit: true,
+        my_unit_role_id: my_unit_role&.id,
+        tutorial_student_counts: Tutorial.student_counts(unit.tutorials.map(&:id)),
+        group_student_counts: Group.student_counts(unit.groups.map(&:id))
+      }
+    end
+
+    def self.ordered_task_definitions(unit, options)
+      return unit.ordered_task_definitions unless options[:preloaded_unit]
+
+      # Matches ORDER BY start_date, abbreviation under MySQL's case-insensitive collation (NULLs first)
+      task_definitions = unit.task_definitions.sort_by do |td|
+        [td.start_date.nil? ? 0 : 1, td.start_date, td.abbreviation.nil? ? 0 : 1, td.abbreviation.to_s.upcase]
+      end
+      task_definitions.each { |td| td.use_loaded_content_links(unit.unit_content_links) }
+    end
+
+    def self.staff(unit, options)
+      return unit.staff unless options[:preloaded_unit]
+
+      staff_role_ids = [Role.convenor_id, Role.tutor_id]
+      unit.unit_roles.select { |unit_role| staff_role_ids.include?(unit_role.role_id) }
+    end
+
     def is_staff?(my_role)
       [Role.tutor_id, Role.convenor_id, Role.admin_id, Role.auditor_id].include?(my_role.id) unless my_role.nil?
     end
@@ -75,11 +113,15 @@ module Entities
     expose :tutorial_streams, using: TutorialStreamEntity, unless: :summary_only
 
     # Expose staff before tutorials, so that their details are available
-    expose :staff, using: UnitRoleEntity, unless: :summary_only
+    expose :staff, using: UnitRoleEntity, unless: :summary_only do |unit, options|
+      UnitEntity.staff(unit, options)
+    end
     expose :tutorials, using: TutorialEntity, unless: :summary_only
     # expose :tutorial_enrolments, using: TutorialEnrolmentEntity, unless: :summary_only, if: lambda { |unit, options| is_staff?(options[:my_role]) }
 
-    expose :ordered_task_definitions, as: :task_definitions, using: TaskDefinitionEntity, unless: :summary_only
+    expose :task_definitions, using: TaskDefinitionEntity, unless: :summary_only do |unit, options|
+      UnitEntity.ordered_task_definitions(unit, options)
+    end
     expose :group_sets, using: GroupSetEntity, unless: :summary_only
     expose :groups, using: GroupEntity, unless: :summary_only
     # expose :group_memberships, using: GroupMembershipEntity, unless: :summary_only do |unit, options|

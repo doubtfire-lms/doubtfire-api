@@ -118,6 +118,13 @@ class Group < ApplicationRecord
     group_memberships.joins(:project).where(active: true, 'projects.enrolled' => true).count
   end
 
+  # student_count for many groups in one query, as { group_id => count }
+  def self.student_counts(group_ids)
+    return {} if group_ids.empty?
+
+    GroupMembership.joins(:project).where(group_id: group_ids, active: true, projects: { enrolled: true }).group(:group_id).count
+  end
+
   def at_capacity?
     capacity.present? && student_count >= capacity
   end

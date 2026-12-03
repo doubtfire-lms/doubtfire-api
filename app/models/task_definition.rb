@@ -157,6 +157,12 @@ class TaskDefinition < ApplicationRecord
     )
   end
 
+  # Skips the find_by fallbacks for fresh links; casecmp matches the case-insensitive unique index
+  def use_loaded_content_links(links)
+    @content_link = links.find { |link| link.context_type == 'task_definition' && link.context_key.casecmp?(abbreviation.to_s) }
+    @task_resource_link = links.find { |link| link.context_type == 'task_definition_resource' && link.context_key.casecmp?(abbreviation.to_s) }
+  end
+
   def has_task_resource_link?
     task_resource_link.present? && task_resource_link.unit_content_site.file?(task_resource_link.route)
   end

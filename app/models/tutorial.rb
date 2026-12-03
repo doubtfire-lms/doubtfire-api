@@ -80,6 +80,13 @@ class Tutorial < ApplicationRecord
     projects.where('enrolled = true').count
   end
 
+  # num_students for many tutorials in one query, as { tutorial_id => count }
+  def self.student_counts(tutorial_ids)
+    return {} if tutorial_ids.empty?
+
+    TutorialEnrolment.joins(:project).where(tutorial_id: tutorial_ids, projects: { enrolled: true }).group(:tutorial_id).count
+  end
+
   # Columns used to export and import tutorials via CSV
   # Tutorial streams are managed in their own CSV - see TutorialStream.csv_columns
   def self.csv_columns

@@ -513,6 +513,68 @@ class UnitsApiTest < ActiveSupport::TestCase
     end
   end
 
+  def test_unit_details_match_model_queries
+    unit = FactoryBot.create :unit, staff_count: 2, tutorials: 2, task_count: 4, group_sets: 1, groups: [{ gs: 0, students: 2 }]
+
+    # Shared start date so order falls to abbreviation, which MySQL compares case-insensitively
+    start_date = unit.start_date + 2.weeks
+    third_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'C-UPPER', start_date: start_date
+    first_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'b-lower', start_date: start_date
+    second_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'A-UPPER', start_date: start_date
+    TaskDefinitionGradeDueDate.create!(task_definition: first_td, target_grade: 3, target_due_date: first_td.target_date)
+    TaskDefinitionGradeDueDate.create!(task_definition: first_td, target_grade: 1, target_due_date: first_td.target_date)
+
+    convenor = unit.main_convenor_user
+    add_auth_header_for(user: convenor)
+    get "/api/units/#{unit.id}"
+    assert_equal 200, last_response.status, last_response.body
+    actual_unit = last_response_body
+
+    expected_order = unit.ordered_task_definitions.map(&:id)
+    assert_equal(expected_order, actual_unit['task_definitions'].map { |td| td['id'] })
+    assert_equal [second_td.id, first_td.id, third_td.id], expected_order & [first_td.id, second_td.id, third_td.id]
+
+    first_td_json = actual_unit['task_definitions'].find { |td| td['id'] == first_td.id }
+    assert_equal([1, 3], first_td_json['grade_due_dates'].map { |due| due['target_grade'] })
+
+    assert_equal unit.staff.map(&:id).sort, actual_unit['staff'].map { |staff| staff['id'] }.sort
+    my_unit_role = unit.unit_role_for(convenor)
+    actual_unit['staff'].each do |staff|
+      assert_equal UnitRole.find(staff['id']).role.name, staff['role']
+      assert_equal staff['id'] == my_unit_role.id, staff.key?('tutor_note_count'), staff.inspect
+    end
+
+    assert_equal unit.tutorials.count, actual_unit['tutorials'].count
+    actual_unit['tutorials'].each do |tutorial|
+      assert_equal Tutorial.find(tutorial['id']).num_students, tutorial['num_students'], tutorial.inspect
+    end
+    assert(actual_unit['tutorials'].any? { |tutorial| tutorial['num_students'].positive? })
+
+    assert_equal unit.groups.count, actual_unit['groups'].count
+    actual_unit['groups'].each do |group|
+      assert_equal Group.find(group['id']).student_count, group['student_count'], group.inspect
+    end
+    assert(actual_unit['groups'].any? { |group| group['student_count'].positive? })
+
+    assert_ilos_match unit.learning_outcomes, actual_unit['ilos']
+    actual_unit['task_definitions'].each do |td|
+      assert_ilos_match TaskDefinition.find(td['id']).learning_outcomes, td['ilos']
+    end
+    assert(actual_unit['task_definitions'].flat_map { |td| td['ilos'] }.any? { |ilo| ilo['linked_outcome_ids'].any? })
+
+    add_auth_header_for(user: unit.active_projects.first.student)
+    get "/api/units/#{unit.id}"
+    assert_equal 200, last_response.status, last_response.body
+    assert(last_response_body['staff'].none? { |staff| staff.key?('tutor_note_count') })
+  end
+
+  def assert_ilos_match(outcomes, actual_ilos)
+    assert_equal outcomes.map(&:id).sort, actual_ilos.map { |ilo| ilo['id'] }.sort
+    actual_ilos.each do |ilo|
+      assert_equal LearningOutcome.find(ilo['id']).linked_outcomes.pluck(:id).sort, ilo['linked_outcome_ids'].sort
+    end
+  end
+
   def test_units_get_has_streams
     expected_unit = FactoryBot.create(:unit, with_students: false, stream_count: 2)
 

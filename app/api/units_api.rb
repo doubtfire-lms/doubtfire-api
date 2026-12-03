@@ -42,18 +42,7 @@ class UnitsApi < Grape::API
 
   desc "Get a unit's details"
   get '/units/:id' do
-    unit = Unit.includes(
-      { unit_roles: [:role, :user] },
-      { task_definitions: :tutorial_stream },
-      :learning_outcomes,
-      { unit_content_links: :unit_content_site },
-      { tutorial_streams: :activity_type },
-      { tutorials: [:tutor, :tutorial_stream] },
-      :tutorial_enrolments,
-      :group_sets,
-      :groups,
-      :group_memberships
-    ).find(params[:id])
+    unit = Unit.includes(*Entities::UnitEntity::PRELOAD_INCLUDES).find(params[:id])
 
     unless (authorise? current_user, unit, :get_unit) || (authorise? current_user, User, :admin_units)
       error!({ error: "Couldn't find Unit with id=#{params[:id]}" }, 403)
@@ -62,9 +51,11 @@ class UnitsApi < Grape::API
     #
     # Unit uses user from thread to limit exposure
     #
+    my_unit_role = unit.unit_roles.find { |unit_role| unit_role.user_id == current_user.id }
     my_role = unit.role_for(current_user)
-    my_role = Role.convenor if current_user.observe_all_units? && unit.unit_role_for(current_user).nil?
-    present unit, with: Entities::UnitEntity, user: current_user, my_role: my_role, in_unit: true
+    my_role = Role.convenor if current_user.observe_all_units? && my_unit_role.nil?
+    present unit, with: Entities::UnitEntity, user: current_user, my_role: my_role, in_unit: true,
+                  **Entities::UnitEntity.preloaded_options(unit, my_unit_role)
   end
 
   desc 'Update unit'

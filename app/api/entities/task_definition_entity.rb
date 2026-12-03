@@ -23,7 +23,10 @@ module Entities
       expose :start_date
     end
 
-    expose :grade_due_date_overrides, as: :grade_due_dates, expose_nil: false
+    # Sorted because preloaded rows come back in id order, not the unique index's target_grade order
+    expose :grade_due_dates, expose_nil: false do |task_definition, _options|
+      task_definition.grade_due_date_overrides.sort_by { |override| override[:target_grade] }
+    end
 
     expose :upload_requirements, expose_nil: false do |task_definition, options|
       if staff?(options[:my_role])
