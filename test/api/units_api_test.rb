@@ -521,6 +521,8 @@ class UnitsApiTest < ActiveSupport::TestCase
     third_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'C-UPPER', start_date: start_date
     first_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'b-lower', start_date: start_date
     second_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'A-UPPER', start_date: start_date
+    accented_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'é-LOWER', start_date: start_date
+    z_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'z-UPPER', start_date: start_date
     TaskDefinitionGradeDueDate.create!(task_definition: first_td, target_grade: 3, target_due_date: first_td.target_date)
     TaskDefinitionGradeDueDate.create!(task_definition: first_td, target_grade: 1, target_due_date: first_td.target_date)
 
@@ -532,10 +534,12 @@ class UnitsApiTest < ActiveSupport::TestCase
 
     expected_order = unit.ordered_task_definitions.map(&:id)
     assert_equal(expected_order, actual_unit['task_definitions'].map { |td| td['id'] })
-    assert_equal [second_td.id, first_td.id, third_td.id], expected_order & [first_td.id, second_td.id, third_td.id]
+    assert_equal [second_td.id, first_td.id, third_td.id, accented_td.id, z_td.id],
+                 expected_order & [first_td.id, second_td.id, third_td.id, accented_td.id, z_td.id]
 
     first_td_json = actual_unit['task_definitions'].find { |td| td['id'] == first_td.id }
-    assert_equal([1, 3], first_td_json['grade_due_dates'].map { |due| due['target_grade'] })
+    assert_equal(first_td.reload.grade_due_date_overrides.map { |due| due[:target_grade] },
+                 first_td_json['grade_due_dates'].map { |due| due['target_grade'] })
 
     assert_equal unit.staff.map(&:id).sort, actual_unit['staff'].map { |staff| staff['id'] }.sort
     my_unit_role = unit.unit_role_for(convenor)
@@ -566,6 +570,36 @@ class UnitsApiTest < ActiveSupport::TestCase
     get "/api/units/#{unit.id}"
     assert_equal 200, last_response.status, last_response.body
     assert(last_response_body['staff'].none? { |staff| staff.key?('tutor_note_count') })
+  end
+
+  def test_unit_details_match_content_links_using_database_collation
+    unit = FactoryBot.create :unit, with_students: false, task_count: 0
+    task_definition = FactoryBot.create :task_definition, unit: unit, abbreviation: 'café'
+
+    Tempfile.create(['unit-content-links', '.zip']) do |archive|
+      Zip::File.open(archive.path, create: true) do |zip|
+        zip.get_output_stream('index.html') { |stream| stream.write('<h1>Unit content</h1>') }
+      end
+      site = unit.unit_content_sites.create!(
+        name: 'Course site', original_filename: 'course site.zip', archive_path: archive.path, root_dir: '/'
+      )
+      content_link = unit.unit_content_links.create!(
+        unit_content_site: site, context_type: 'task_definition', context_key: 'cafe', route: '/index.html'
+      )
+      resource_link = unit.unit_content_links.create!(
+        unit_content_site: site, context_type: 'task_definition_resource', context_key: 'cafe', route: '/index.html'
+      )
+
+      add_auth_header_for(user: unit.main_convenor_user)
+      get "/api/units/#{unit.id}"
+      assert_equal 200, last_response.status, last_response.body
+
+      actual_task = last_response_body['task_definitions'].find { |task| task['id'] == task_definition.id }
+      assert actual_task['has_content_link']
+      assert_equal content_link.id, actual_task['content_link']['id']
+      assert actual_task['has_task_resource_link']
+      assert_equal resource_link.id, actual_task['task_resource_link']['id']
+    end
   end
 
   def assert_ilos_match(outcomes, actual_ilos)

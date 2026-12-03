@@ -87,10 +87,16 @@ module Entities
 
     expose :task_definitions, using: TaskDefinitionEntity, unless: :summary_only do |unit, options|
       if options[:preloaded_unit]
-        # Matches ORDER BY start_date, abbreviation under MySQL's case-insensitive collation
-        unit.task_definitions
-            .sort_by { |td| [td.start_date, td.abbreviation.to_s.upcase] }
-            .each { |td| td.use_loaded_content_links(unit.unit_content_links) }
+        task_definitions_by_id = unit.task_definitions.index_by(&:id)
+        options[:ordered_task_definition_ids].map do |id|
+          task_definition = task_definitions_by_id.fetch(id)
+          links = options[:task_content_links].fetch(id, {})
+          task_definition.use_loaded_content_links(
+            content_link: links['task_definition'],
+            task_resource_link: links['task_definition_resource']
+          )
+          task_definition
+        end
       else
         unit.ordered_task_definitions
       end

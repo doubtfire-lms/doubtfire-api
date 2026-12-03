@@ -125,8 +125,7 @@ class TaskDefinition < ApplicationRecord
   include TaskDefinitionSimilarityModule
 
   def grade_due_date_overrides
-    # Sorted because MySQL returns these in varying order without an ORDER BY
-    grade_due_dates.sort_by(&:target_grade).map do |override|
+    grade_due_dates.map do |override|
       {
         target_grade: override.target_grade,
         target_due_date: override.target_due_date,
@@ -158,10 +157,9 @@ class TaskDefinition < ApplicationRecord
     )
   end
 
-  # Skips the find_by fallbacks for fresh links; casecmp matches the case-insensitive unique index
-  def use_loaded_content_links(links)
-    @content_link = links.find { |link| link.context_type == 'task_definition' && link.context_key.casecmp?(abbreviation.to_s) }
-    @task_resource_link = links.find { |link| link.context_type == 'task_definition_resource' && link.context_key.casecmp?(abbreviation.to_s) }
+  def use_loaded_content_links(content_link:, task_resource_link:)
+    @content_link = content_link
+    @task_resource_link = task_resource_link
   end
 
   def has_task_resource_link?
