@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-35](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-34...v11.1.0-35) (2026-12-03)
+
+
+### Bug Fixes
+
+* resend turnitin eula acceptance after a username change ([6d53c56](https://github.com/b0ink/doubtfire-deploy/commit/6d53c5662851ac1b3d9ed2d1f1a91f6c8aff47f9))
+* sign users out when their username changes ([91d9388](https://github.com/b0ink/doubtfire-deploy/commit/91d9388ef094cfc7b89e75fd9020165daaf99fee))
+* speed up user responses by reading the cached Turnitin EULA version first ([e3d5486](https://github.com/b0ink/doubtfire-deploy/commit/e3d5486b9e65e2c04a7ef3f91b50d181058e8cdd))
+
 ## [11.1.0-34](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-33...v11.1.0-34) (2026-12-03)
 
 ## [11.1.0-33](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-32...v11.1.0-33) (2026-12-03)
