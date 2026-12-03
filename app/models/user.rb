@@ -19,6 +19,7 @@ class User < ApplicationRecord
 
   include UserTiiModule
 
+  before_update :reset_tii_eula_confirmation, if: :will_save_change_to_username?
   after_update :move_files_on_username_change, if: :saved_change_to_username?
   after_update :refresh_notification_schedule, if: :saved_change_to_timezone?
 
