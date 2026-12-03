@@ -80,6 +80,7 @@ gem 'rails-latex'
 gem 'grape'
 gem 'grape-entity'
 gem 'grape-swagger'
+gem 'grape-swagger-entity', '~> 0.7.0'
 gem 'grape-swagger-rails'
 
 # Miscellaneous

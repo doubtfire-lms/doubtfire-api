@@ -6,7 +6,8 @@ module Entities
     expose :original_filename
     expose :root_dir
     expose :content_version
-    expose :root_dir_options
+    # Only the staff site endpoints need these; both read the archive
+    expose :root_dir_options, if: ->(_site, options) { options[:include_file_paths] }
     expose :file_paths, if: ->(_site, options) { options[:include_file_paths] }
     expose :is_main
     expose :created_at

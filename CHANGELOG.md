@@ -2,6 +2,38 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-34](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-33...v11.1.0-34) (2026-12-03)
+
+## [11.1.0-33](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-32...v11.1.0-33) (2026-12-03)
+
+
+### Bug Fixes
+
+* correct typo in tii eula error handling ([bbcb19e](https://github.com/b0ink/doubtfire-deploy/commit/bbcb19ea40e1285c0d40c322d5d3016a8b728f7f))
+
+## [11.1.0-32](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-31...v11.1.0-32) (2026-12-03)
+
+
+### Bug Fixes
+
+* avoid reading content site archives when loading unit details ([0d854b1](https://github.com/b0ink/doubtfire-deploy/commit/0d854b179e981e88102a88ad5646acaecd7ca94f))
+* create content site archive directory before replacing an upload ([57925ed](https://github.com/b0ink/doubtfire-deploy/commit/57925ed09030625e9f65f12c132a371386defe60))
+
+## [11.1.0-31](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-30...v11.1.0-31) (2026-12-03)
+
+
+### Bug Fixes
+
+* add Grape entity parser for Swagger docs ([03f638c](https://github.com/b0ink/doubtfire-deploy/commit/03f638cbbb6cd8f5c674eae3129ed6ce6e519d76))
+* remove N+1 queries when loading unit details ([#808](https://github.com/b0ink/doubtfire-deploy/issues/808)) ([482e010](https://github.com/b0ink/doubtfire-deploy/commit/482e0105e933cd6fc2ce80c759ac2b956cafa431))
+
+## [11.1.0-30](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-29...v11.1.0-30) (2026-12-02)
+
+
+### Bug Fixes
+
+* count all task statuses in project task stats ([#806](https://github.com/b0ink/doubtfire-deploy/issues/806)) ([25e1a98](https://github.com/b0ink/doubtfire-deploy/commit/25e1a989e64a68aa77046f237083f845630a89a7))
+
 ## [11.1.0-29](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-28...v11.1.0-29) (2026-12-02)
 
 

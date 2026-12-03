@@ -157,6 +157,11 @@ class TaskDefinition < ApplicationRecord
     )
   end
 
+  def use_loaded_content_links(content_link:, task_resource_link:)
+    @content_link = content_link
+    @task_resource_link = task_resource_link
+  end
+
   def has_task_resource_link?
     task_resource_link.present? && task_resource_link.unit_content_site.file?(task_resource_link.route)
   end
