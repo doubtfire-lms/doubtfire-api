@@ -63,8 +63,10 @@ class UnitContentSite < ApplicationRecord
     original_filename_before_replace = original_filename
     original_root_dir = self.root_dir
     replacement_original_filename = file[:filename] || file[:name] || original_filename
+    archive_dir = self.class.archive_dir_for(unit)
+    FileUtils.mkdir_p archive_dir
     replacement_archive_path = File.join(
-      self.class.archive_dir_for(unit),
+      archive_dir,
       "#{SecureRandom.hex(8)}-#{FileHelper.sanitized_filename(replacement_original_filename)}"
     )
 
