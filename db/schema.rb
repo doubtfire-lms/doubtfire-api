@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_11_09_231433) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
   create_table "activity_types", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "abbreviation", null: false
@@ -906,6 +906,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_09_231433) do
     t.index ["complete"], name: "index_tii_actions_on_complete"
     t.index ["entity_type", "entity_id"], name: "index_tii_actions_on_entity"
     t.index ["retry"], name: "index_tii_actions_on_retry"
+    t.index ["type"], name: "index_tii_actions_on_type"
   end
 
   create_table "tii_group_attachments", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
