@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-33](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-32...v11.1.0-33) (2026-12-03)
+
+
+### Bug Fixes
+
+* correct typo in tii eula error handling ([bbcb19e](https://github.com/b0ink/doubtfire-deploy/commit/bbcb19ea40e1285c0d40c322d5d3016a8b728f7f))
+
 ## [11.1.0-32](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-31...v11.1.0-32) (2026-12-03)
 
 
