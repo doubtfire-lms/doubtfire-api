@@ -863,15 +863,24 @@ class Unit < ApplicationRecord
   end
 
   def student_query(enrolled)
+    # Aggregate per project so the main query does not join every task, similarity and note
+    project_similarities = Task.joins(:project)
+                               .where(projects: { unit_id: id })
+                               .joins('INNER JOIN task_similarities ON task_similarities.task_id = tasks.id')
+                               .group('tasks.project_id')
+                               .select('tasks.project_id', 'MAX(CASE WHEN task_similarities.flagged THEN task_similarities.pct ELSE 0 END) AS max_pct')
+    project_staff_notes = StaffNote.joins(:project)
+                                   .where(projects: { unit_id: id })
+                                   .group(:project_id)
+                                   .select(:project_id, 'COUNT(*) AS note_count')
+
     q = projects
         .joins(:user)
-        .joins('LEFT OUTER JOIN tasks ON projects.id = tasks.project_id')
-        .joins('LEFT JOIN task_definitions ON tasks.task_definition_id = task_definitions.id')
-        .joins('LEFT OUTER JOIN task_similarities ON tasks.id = task_similarities.task_id')
+        .joins("LEFT OUTER JOIN (#{project_similarities.to_sql}) project_similarities ON project_similarities.project_id = projects.id")
         .joins('LEFT OUTER JOIN tutorial_enrolments ON tutorial_enrolments.project_id = projects.id')
         .joins('LEFT OUTER JOIN tutorials ON tutorials.id = tutorial_enrolments.tutorial_id')
         .joins('LEFT OUTER JOIN tutorial_streams ON tutorials.tutorial_stream_id = tutorial_streams.id')
-        .joins('LEFT OUTER JOIN staff_notes ON staff_notes.project_id = projects.id')
+        .joins("LEFT OUTER JOIN (#{project_staff_notes.to_sql}) project_staff_notes ON project_staff_notes.project_id = projects.id")
         .group(
           'projects.id',
           'projects.target_grade',
@@ -910,12 +919,12 @@ class Unit < ApplicationRecord
           'projects.grade_rationale AS grade_rationale',
           'projects.spec_con_days AS spec_con_days',
           'projects.portfolio_production_date AS portfolio_production_date',
-          'MAX(CASE WHEN task_similarities.flagged THEN task_similarities.pct ELSE 0 END) AS task_similarities_max_pct',
+          'COALESCE(MAX(project_similarities.max_pct), 0) AS task_similarities_max_pct',
           # Get tutorial for each stream in unit
           *tutorial_streams.map { |s| "MAX(CASE WHEN tutorials.tutorial_stream_id = #{s.id} OR tutorials.tutorial_stream_id IS NULL THEN tutorials.id ELSE NULL END) AS tutorial_#{s.id}" },
           # Get tutorial for case when no stream
           "MAX(CASE WHEN tutorial_streams.id IS NULL THEN tutorials.id ELSE NULL END) AS tutorial",
-          'COUNT(DISTINCT staff_notes.id) AS staff_note_count',
+          'COALESCE(MAX(project_staff_notes.note_count), 0) AS staff_note_count',
           'projects.portfolio_submission_date as portfolio_submission_date'
         )
         .order('users.first_name')
