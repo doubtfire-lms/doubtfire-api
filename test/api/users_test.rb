@@ -41,24 +41,48 @@ class UnitsTest < ActiveSupport::TestCase
     add_auth_header_for(user: User.first)
 
     get '/api/users'
-    expected_data = User.all
 
     # Check if the request get through
     assert_equal 200, last_response.status
 
-    # Check if the GET returned the exact number of users
-    assert_equal expected_data.count, last_response_body.count
+    # The first page holds up to 25 users, with the total across all pages
+    assert_equal User.count, last_response_body['total']
+    assert_equal 1, last_response_body['page']
+    assert_equal [User.count, 25].min, last_response_body['users'].count
 
     # What are the keys we expect in the data that match the model - so we can check these
     response_keys = %w[first_name last_name email student_id nickname receive_task_notifications receive_portfolio_notifications receive_feedback_notifications opt_in_to_research has_run_first_time_setup]
 
     # Loop through all of the responses
-    last_response_body.each do |data|
+    last_response_body['users'].each do |data|
       # Find the matching user, by id from response
       user = User.find(data['id'])
       # Match json with object
       assert_json_matches_model(user, data, response_keys)
     end
+  end
+
+  def test_get_users_searches_and_pages
+    marker = "Srch#{SecureRandom.hex(4)}"
+    users = 3.times.map { |i| FactoryBot.create(:user, first_name: marker, last_name: "Last#{i}") }
+    add_auth_header_for(user: User.first)
+
+    get "/api/users?query=#{marker}%20last1"
+    assert_equal 200, last_response.status
+    assert_equal 1, last_response_body['total']
+    assert_equal [users[1].id], last_response_body['users'].pluck('id')
+
+    get "/api/users?query=#{marker}&per_page=2&page=2&sort=last_name&direction=desc"
+    assert_equal 200, last_response.status
+    assert_equal 3, last_response_body['total']
+    assert_equal [users[0].id], last_response_body['users'].pluck('id')
+  end
+
+  def test_get_users_requires_permission
+    add_auth_header_for(user: FactoryBot.create(:user, :student))
+
+    get '/api/users'
+    assert_equal 403, last_response.status
   end
 
   # Get a user's details
