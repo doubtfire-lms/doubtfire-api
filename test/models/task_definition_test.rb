@@ -948,6 +948,26 @@ class TaskDefinitionTest < ActiveSupport::TestCase
     assert_includes td1.errors[:assess_in_portfolio_only], 'cannot be disabled while tasks are in the Assess in Portfolio state'
   end
 
+  def test_cant_enable_aip_only_when_dependent_requires_complete
+    unit = FactoryBot.create(:unit, student_count: 1, task_count: 2)
+    prerequisite_definition, dependent_definition = unit.task_definitions.first(2)
+    prerequisite_definition.update!(target_grade: 0)
+    dependent_definition.update!(target_grade: 0)
+    prerequisite = TaskPrerequisite.create!(
+      task_definition: dependent_definition,
+      prerequisite: prerequisite_definition,
+      task_status_id: TaskStatus.complete.id
+    )
+
+    prerequisite_definition.assess_in_portfolio_only = true
+    assert_not prerequisite_definition.valid?
+    assert_includes prerequisite_definition.errors[:assess_in_portfolio_only],
+                    "cannot be enabled while #{dependent_definition.abbreviation} requires this task to be complete"
+
+    prerequisite.update!(task_status_id: TaskStatus.ready_for_feedback.id)
+    assert prerequisite_definition.valid?, prerequisite_definition.errors.full_messages
+  end
+
   def test_reset_overdue_tasks_on_due_date_change
     unit = FactoryBot.create(:unit, student_count: 1, task_count: 3)
 
