@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [10.0.8](https://github.com/b0ink/doubtfire-deploy/compare/v10.0.7...v10.0.8) (2026-12-03)
+
+
+### Bug Fixes
+
+* add missing task status colors for pdf gen ([365e0ff](https://github.com/b0ink/doubtfire-deploy/commit/365e0ff12c82349e1663019d9951ab4baa299af7))
+* allow unit deletion with task prerequisites ([585c754](https://github.com/b0ink/doubtfire-deploy/commit/585c754966688536515173151d7e22d7f79c64a2))
+* avoid skipping task names containing 'name' during import ([e09479f](https://github.com/b0ink/doubtfire-deploy/commit/e09479f7c47009386e920902a393a639411a3508))
+* define \lt and \gt for notebook pdf compilation ([c411974](https://github.com/b0ink/doubtfire-deploy/commit/c411974b300faf7d470316e5e6bb66bc9dfbf999))
+* improve error when adding prerequisite to non existing task def ([4fe021d](https://github.com/b0ink/doubtfire-deploy/commit/4fe021d6abf3a1d3e780e0159f10ab31df8a6022))
+* prevent deleting task definitions used as prerequisites ([393fd7c](https://github.com/b0ink/doubtfire-deploy/commit/393fd7cf06aa37cb42ec209c8dbeba53ffbfcc40))
+* return tutorial deletion validation errors ([3c75908](https://github.com/b0ink/doubtfire-deploy/commit/3c759089a48793650b69930284e646261185ae86))
+* serve public web cal as raw text ([3938c02](https://github.com/b0ink/doubtfire-deploy/commit/3938c021a69ec3235df5e7b4c08ffd86ab647e52))
+* show placeholder for empty task descriptions in portfolio pdfs ([480788c](https://github.com/b0ink/doubtfire-deploy/commit/480788caf4f28016740d11789fbb7264f1664f4d))
+* support mysql 8 reserved keyword in task completion stats query ([86be90d](https://github.com/b0ink/doubtfire-deploy/commit/86be90de341b64c19091a9f317c26c92f8986681))
+
 ### [10.0.7](https://github.com/b0ink/doubtfire-deploy/compare/v10.0.6...v10.0.7) (2026-11-26)
 
 
