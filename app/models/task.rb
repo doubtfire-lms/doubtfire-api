@@ -1708,6 +1708,7 @@ class Task < ApplicationRecord
   # Convert a submission to pdf - the source folder is the root folder in which the submission folder will be found (not the submission folder itself)
   def convert_submission_to_pdf(source_folder: FileHelper.student_work_dir(:new), log_to_stdout: true)
     logger.info "Converting task #{self.id} to pdf"
+    pdf_generated = false
 
     begin
       unless move_files_to_in_process(source_folder)
@@ -1777,6 +1778,7 @@ class Task < ApplicationRecord
 
       stage_word_document_previews(converted_word_documents)
       save
+      pdf_generated = true
       return true
     rescue => e
       SubmissionHistory.clear_document_previews(self)
@@ -1797,8 +1799,8 @@ class Task < ApplicationRecord
       # Dir.glob(Rails.root.join('tmp/rails-latex/**/input.aux')).each { |f| File.delete(f) }
 
       clear_in_process
-      # Sent after the in-process folder is cleared so submission_details no longer reports processing_pdf
-      broadcast_group_event('submission_processed')
+      # Sent after the in-process folder is cleared so clients can distinguish success from failure.
+      broadcast_group_event(pdf_generated ? 'submission_processed' : 'submission_failed')
     end
   end
 
