@@ -41,3 +41,41 @@ pidfile ENV.fetch("PIDFILE") { "tmp/pids/server.pid" }
 
 # Allow puma to be restarted by `rails restart` command.
 plugin :tmp_restart
+
+# Log thread usage and queueing to log/puma-stats.log; set PUMA_STATS_INTERVAL=0 to disable
+puma_stats_interval = ENV.fetch("PUMA_STATS_INTERVAL") { ENV.fetch("RAILS_ENV", "development") == "production" ? 60 : 0 }.to_i
+if puma_stats_interval.positive?
+  require "json"
+  require "logger"
+  require "socket"
+
+  after_booted do
+    stats_log = Logger.new(File.join(Dir.pwd, "log", "puma-stats.log"), 7, 10 * 1024 * 1024)
+    stats_log.formatter = ->(_severity, _time, _progname, message) { "#{message}\n" }
+    host = Socket.gethostname
+
+    Thread.new do
+      Thread.current.name = "puma stats"
+      loop do
+        sleep puma_stats_interval
+        stats = Puma.stats_hash
+        workers = stats[:worker_status]&.map { |worker| worker[:last_status].merge(index: worker[:index]) } || [stats]
+        line = {
+          time: Time.now.utc.strftime("%FT%TZ"),
+          host: host,
+          workers: workers.size,
+          booted: stats.fetch(:booted_workers, 1),
+          max_threads: workers.sum { |w| w[:max_threads].to_i },
+          busy: workers.sum { |w| w[:busy_threads].to_i },
+          backlog: workers.sum { |w| w[:backlog].to_i },
+          backlog_max: workers.map { |w| w[:backlog_max].to_i }.max,
+          requests: workers.sum { |w| w[:requests_count].to_i },
+          per_worker: workers.map { |w| w.slice(:index, :busy_threads, :backlog_max, :requests_count) }
+        }
+        stats_log.info(JSON.generate(line))
+      rescue StandardError => e
+        warn "puma stats: #{e.class}: #{e.message}"
+      end
+    end
+  end
+end
