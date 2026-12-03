@@ -8,3 +8,8 @@
     :queues:
       - default
     :concurrency: 1
+  # Browser Sentry envelopes, kept apart so they never delay real work.
+  :telemetry:
+    :queues:
+      - telemetry
+    :concurrency: 3

@@ -1,8 +1,11 @@
-require 'rest-client'
+require 'base64'
 require 'uri'
 
+# Accepts browser Sentry envelopes and hands them to Sidekiq, so Puma threads never wait on Sentry.
 class SentryTunnelMiddleware
   PATH = '/api/client-reports'.freeze
+  # Drop envelopes rather than let a Sentry outage pile them up in Redis.
+  MAX_QUEUED = 1000
 
   def initialize(app)
     @app = app
@@ -11,42 +14,28 @@ class SentryTunnelMiddleware
   def call(env)
     return @app.call(env) unless env['REQUEST_METHOD'] == 'POST' && env['PATH_INFO'] == PATH
 
-    forward_envelope(env)
+    enqueue_envelope(env)
     [204, {}, []]
   end
 
   private
 
-  def forward_envelope(env)
+  def enqueue_envelope(env)
     envelope_url = sentry_envelope_url
     return if envelope_url.blank?
 
     body = env['rack.input'].read
     return if body.blank?
+    return if Sidekiq::Queue.new(ForwardSentryEnvelopeJob::QUEUE).size >= MAX_QUEUED
 
-    RestClient::Request.execute(
-      method: :post,
-      url: envelope_url,
-      payload: body,
-      headers: sentry_headers(env),
-      timeout: 5,
-      open_timeout: 2
+    ForwardSentryEnvelopeJob.perform_async(
+      envelope_url,
+      Base64.strict_encode64(body),
+      env['CONTENT_TYPE'].presence || 'application/x-sentry-envelope',
+      env['HTTP_CONTENT_ENCODING'].presence
     )
-  rescue RestClient::ExceptionWithResponse => e
-    Rails.logger.warn "Unable to forward Sentry envelope: #{e.class} #{e.response&.code}"
-  rescue RestClient::Exception, SocketError, Timeout::Error => e
-    Rails.logger.warn "Unable to forward Sentry envelope: #{e.class}"
-  ensure
-    env['rack.input'].rewind if env['rack.input'].respond_to?(:rewind)
-  end
-
-  def sentry_headers(env)
-    headers = {
-      content_type: env['CONTENT_TYPE'].presence || 'application/x-sentry-envelope'
-    }
-
-    headers[:content_encoding] = env['HTTP_CONTENT_ENCODING'] if env['HTTP_CONTENT_ENCODING'].present?
-    headers
+  rescue StandardError => e
+    Rails.logger.warn "Unable to queue Sentry envelope: #{e.class}"
   end
 
   def sentry_envelope_url
