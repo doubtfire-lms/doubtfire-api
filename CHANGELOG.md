@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-32](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-31...v11.1.0-32) (2026-12-03)
+
+
+### Bug Fixes
+
+* avoid reading content site archives when loading unit details ([0d854b1](https://github.com/b0ink/doubtfire-deploy/commit/0d854b179e981e88102a88ad5646acaecd7ca94f))
+* create content site archive directory before replacing an upload ([57925ed](https://github.com/b0ink/doubtfire-deploy/commit/57925ed09030625e9f65f12c132a371386defe60))
+
 ## [11.1.0-31](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-30...v11.1.0-31) (2026-12-03)
 
 
