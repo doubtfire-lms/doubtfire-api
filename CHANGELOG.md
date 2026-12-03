@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-36](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-35...v11.1.0-36) (2026-12-03)
+
+
+### Features
+
+* log puma thread usage and request backlog every minute ([ae2a3bf](https://github.com/b0ink/doubtfire-deploy/commit/ae2a3bfaff72d66bdf4bcb6dfd4c6af344b2622b))
+
 ## [11.1.0-35](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-34...v11.1.0-35) (2026-12-03)
 
 
