@@ -125,7 +125,8 @@ class TaskDefinition < ApplicationRecord
   include TaskDefinitionSimilarityModule
 
   def grade_due_date_overrides
-    grade_due_dates.map do |override|
+    # Sorted because MySQL returns these in varying order without an ORDER BY
+    grade_due_dates.sort_by(&:target_grade).map do |override|
       {
         target_grade: override.target_grade,
         target_due_date: override.target_due_date,

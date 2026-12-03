@@ -42,7 +42,16 @@ class UnitsApi < Grape::API
 
   desc "Get a unit's details"
   get '/units/:id' do
-    unit = Unit.includes(*Entities::UnitEntity::PRELOAD_INCLUDES).find(params[:id])
+    unit = Unit.includes(
+      { unit_roles: [:role, :user] },
+      { task_definitions: [:tutorial_stream, :overseer_steps, :discussion_prompts, :grade_due_dates, { learning_outcomes: :linked_outcomes }] },
+      { learning_outcomes: :linked_outcomes },
+      { unit_content_links: :unit_content_site },
+      { tutorial_streams: :activity_type },
+      { tutorials: [{ unit_role: :user }, :tutorial_stream] },
+      :group_sets,
+      :groups
+    ).find(params[:id])
 
     unless (authorise? current_user, unit, :get_unit) || (authorise? current_user, User, :admin_units)
       error!({ error: "Couldn't find Unit with id=#{params[:id]}" }, 403)
@@ -54,8 +63,11 @@ class UnitsApi < Grape::API
     my_unit_role = unit.unit_roles.find { |unit_role| unit_role.user_id == current_user.id }
     my_role = unit.role_for(current_user)
     my_role = Role.convenor if current_user.observe_all_units? && my_unit_role.nil?
+    tutorial_student_counts = TutorialEnrolment.joins(:project).where(tutorial_id: unit.tutorials.map(&:id), projects: { enrolled: true }).group(:tutorial_id).count
+    group_student_counts = GroupMembership.joins(:project).where(group_id: unit.groups.map(&:id), active: true, projects: { enrolled: true }).group(:group_id).count
     present unit, with: Entities::UnitEntity, user: current_user, my_role: my_role, in_unit: true,
-                  **Entities::UnitEntity.preloaded_options(unit, my_unit_role)
+                  preloaded_unit: true, my_unit_role_id: my_unit_role&.id,
+                  tutorial_student_counts: tutorial_student_counts, group_student_counts: group_student_counts
   end
 
   desc 'Update unit'
