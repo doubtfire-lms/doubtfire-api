@@ -12,7 +12,10 @@ module Entities
     expose :observer_only
 
     expose :mentor_id, if: ->(unit_role, options) { staff?(options[:my_role]) }
-    expose :tutor_note_count, if: ->(unit_role, options) { unit_role.unit.unit_role_for(options[:user])&.id == unit_role.id } do |unit_role, options|
+    expose :tutor_note_count, if: lambda { |unit_role, options|
+      my_unit_role_id = options.key?(:my_unit_role_id) ? options[:my_unit_role_id] : unit_role.unit.unit_role_for(options[:user])&.id
+      my_unit_role_id == unit_role.id
+    } do |unit_role, options|
       unit_role.tutor_notes
                .where(read_by_unit_role: false)
                .where.not(user_id: options[:user].id)
