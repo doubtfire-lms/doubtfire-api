@@ -21,6 +21,7 @@ class User < ApplicationRecord
 
   before_update :reset_tii_eula_confirmation, if: :will_save_change_to_username?
   after_update :move_files_on_username_change, if: :saved_change_to_username?
+  after_update :sign_out_on_username_change, if: :saved_change_to_username?
   after_update :refresh_notification_schedule, if: :saved_change_to_timezone?
 
   ###
@@ -488,6 +489,10 @@ class User < ApplicationRecord
   # Users who have not signed in since timezones were added use the server's.
   def notification_timezone
     timezone.presence || NotificationSetting.default_digest_timezone
+  end
+
+  def sign_out_on_username_change
+    auth_tokens.destroy_all
   end
 
   def move_files_on_username_change
