@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-31](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-30...v11.1.0-31) (2026-12-03)
+
+
+### Bug Fixes
+
+* add Grape entity parser for Swagger docs ([03f638c](https://github.com/b0ink/doubtfire-deploy/commit/03f638cbbb6cd8f5c674eae3129ed6ce6e519d76))
+* remove N+1 queries when loading unit details ([#808](https://github.com/b0ink/doubtfire-deploy/issues/808)) ([482e010](https://github.com/b0ink/doubtfire-deploy/commit/482e0105e933cd6fc2ce80c759ac2b956cafa431))
+
 ## [11.1.0-30](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-29...v11.1.0-30) (2026-12-02)
 
 
