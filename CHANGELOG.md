@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-37](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-36...v11.1.0-37) (2026-12-03)
+
+
+### Features
+
+* add optional puma stats logging ([888ae6b](https://github.com/b0ink/doubtfire-deploy/commit/888ae6b0212f82bfd5a03e85c270aeb6dd746c53))
+
 ## [11.1.0-36](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-35...v11.1.0-36) (2026-12-03)
 
 
