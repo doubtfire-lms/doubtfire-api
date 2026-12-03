@@ -42,8 +42,8 @@ pidfile ENV.fetch("PIDFILE") { "tmp/pids/server.pid" }
 # Allow puma to be restarted by `rails restart` command.
 plugin :tmp_restart
 
-# Log thread usage and queueing to log/puma-stats.log; set PUMA_STATS_INTERVAL=0 to disable
-puma_stats_interval = ENV.fetch("PUMA_STATS_INTERVAL") { ENV.fetch("RAILS_ENV", "development") == "production" ? 60 : 0 }.to_i
+# Set PUMA_STATS_INTERVAL (seconds) to log thread usage and queueing to log/puma-stats.log
+puma_stats_interval = ENV.fetch("PUMA_STATS_INTERVAL", 0).to_i
 if puma_stats_interval.positive?
   require "json"
   require "logger"
