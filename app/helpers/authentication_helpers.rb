@@ -8,6 +8,8 @@ require 'onelogin/ruby-saml'
 #
 module AuthenticationHelpers
   CONTENT_TOKEN_COOKIE = 'content_token'.freeze
+  CABLE_SESSION_COOKIE = 'ontrack_cable_session'.freeze
+  CABLE_SESSION_PURPOSE = 'ontrack_cable_session'.freeze
   # private functions
 
   # Check that the user and token are valid
@@ -53,6 +55,32 @@ module AuthenticationHelpers
   # Public functions
   #
   module_function
+
+  def cable_token_from_cookie(value)
+    token_id = Rails.application.message_verifier(CABLE_SESSION_PURPOSE)
+                    .verified(value.to_s, purpose: CABLE_SESSION_PURPOSE)
+    return if token_id.blank?
+
+    token = AuthToken.general.includes(:user).find_by(id: token_id)
+    token if token&.auth_token_expiry&.future?
+  end
+
+  def set_cable_cookie_in_response(token = nil)
+    options = {
+      path: '/cable',
+      secure: request.ssl? || Rails.env.production?,
+      httponly: true,
+      same_site: :lax
+    }
+
+    if token.present?
+      value = Rails.application.message_verifier(CABLE_SESSION_PURPOSE)
+                   .generate(token.id, expires_at: token.auth_token_expiry, purpose: CABLE_SESSION_PURPOSE)
+      cookies[CABLE_SESSION_COOKIE] = options.merge(value: value, expires: token.auth_token_expiry)
+    else
+      cookies.delete(CABLE_SESSION_COOKIE, **options)
+    end
+  end
 
   def authenticated_via_refresh_token?
     auth_param = cookies['refresh_token']

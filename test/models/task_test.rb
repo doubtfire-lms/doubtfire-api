@@ -293,7 +293,11 @@ class TaskTest < ActiveSupport::TestCase
     submission_time = task.file_uploaded_at
     assert submission_time
     task.update_column(:submission_date, nil)
-    assert task.convert_submission_to_pdf(log_to_stdout: true)
+    broadcasts = []
+    task.stub(:broadcast_group_event, ->(event) { broadcasts << event }) do
+      assert task.convert_submission_to_pdf(log_to_stdout: true)
+    end
+    assert_equal ['submission_processed'], broadcasts
     path = task.zip_file_path_for_done_task
     assert path
     assert File.exist? path
@@ -1178,6 +1182,20 @@ class TaskTest < ActiveSupport::TestCase
   ensure
     task_definition&.destroy!
     unit&.destroy!
+  end
+
+  def test_pdf_conversion_failure_broadcasts_submission_failed
+    project = FactoryBot.create(:project)
+    task = project.task_for_task_definition(project.unit.task_definitions.first)
+    broadcasts = []
+
+    task.stub(:move_files_to_in_process, false) do
+      task.stub(:broadcast_group_event, ->(event) { broadcasts << event }) do
+        assert_not task.convert_submission_to_pdf(log_to_stdout: false)
+      end
+    end
+
+    assert_equal ['submission_failed'], broadcasts
   end
 
   def test_pdf_creation_fails_on_invalid_pdf
