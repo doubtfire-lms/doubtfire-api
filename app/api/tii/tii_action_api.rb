@@ -17,7 +17,7 @@ module Tii
       optional :limit, type: Integer, desc: 'The maximum number of actions to return', default: 50
       optional :offset, type: Integer, desc: 'The offset to start from', default: 0
       optional :show_complete, type: Boolean, desc: 'Include complete actions?', default: false
-      optional :query, type: String, desc: 'Filter by action type or custom error message'
+      optional :query, type: String, desc: 'Filter by action type, user or custom error message'
       optional :sort, type: String, default: 'updated_at', values: %w[updated_at type last_run retries complete]
       optional :direction, type: String, default: 'desc', values: %w[asc desc]
       use :pagination, optional_page: true
@@ -36,9 +36,17 @@ module Tii
                end
 
       result = result.where(complete: false) unless params[:show_complete]
-      if params[:query].present?
-        query = "%#{TiiAction.sanitize_sql_like(params[:query].strip)}%"
-        result = result.where('tii_actions.type LIKE :query OR tii_actions.custom_error_message LIKE :query', query: query)
+      params[:query].to_s.split.each do |term|
+        pattern = "%#{TiiAction.sanitize_sql_like(term)}%"
+        result = result.where(
+          '(tii_actions.type LIKE :pattern OR tii_actions.custom_error_message LIKE :pattern ' \
+          'OR tii_actions.params LIKE :pattern OR EXISTS (' \
+          'SELECT 1 FROM users WHERE users.id = tii_actions.entity_id ' \
+          "AND tii_actions.entity_type = 'User' " \
+          'AND (users.first_name LIKE :pattern OR users.last_name LIKE :pattern ' \
+          'OR users.username LIKE :pattern)))',
+          pattern: pattern
+        )
       end
 
       if params[:page]

@@ -140,6 +140,33 @@ class TiiActionApiTest < ActiveSupport::TestCase
     assert_equal 2, last_response_body['items'].length
   end
 
+  def test_search_actions_by_displayed_user_name_and_action_type
+    @convenor.update!(first_name: 'Eliya', last_name: 'Geerlings')
+    add_auth_header_for(user: User.where(role: Role.admin).first)
+
+    get '/api/tii_actions?page=1&query=Eliya'
+
+    assert_equal 200, last_response.status
+    assert_equal 1, last_response_body['total']
+    assert_equal 'TiiActionAcceptEula', last_response_body.dig('items', 0, 'type')
+    assert_includes last_response_body.dig('items', 0, 'description'), 'Eliya Geerlings'
+
+    get '/api/tii_actions?page=1&query=Eliya%20Geerlings'
+
+    assert_equal 1, last_response_body['total']
+
+    get "/api/tii_actions?unit_id=#{@unit.id}&page=1&query=Eliya"
+
+    assert_equal 200, last_response.status
+    assert_equal 0, last_response_body['total']
+
+    get '/api/tii_actions?page=1&query=Fetch%20Tii%20EULA'
+
+    assert_equal 200, last_response.status
+    assert_equal 1, last_response_body['total']
+    assert_equal 'TiiActionFetchEula', last_response_body.dig('items', 0, 'type')
+  end
+
   def test_get_all_tii_actions
     add_auth_header_for(user: User.where(role: Role.admin).first)
     get "/api/tii_actions"
