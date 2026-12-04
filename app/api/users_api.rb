@@ -14,7 +14,7 @@ class UsersApi < Grape::API
     optional :query, type: String, desc: 'Every word must match a name, nickname, username, email or student id'
     optional :page, type: Integer, default: 1, values: ->(value) { value.positive? }
     optional :per_page, type: Integer, default: 25, values: 1..100
-    optional :sort, type: String, default: 'first_name', values: %w[first_name last_name username email system_role observe_all_units]
+    optional :sort, type: String, default: 'created_at', values: %w[created_at first_name last_name username email system_role observe_all_units]
     optional :direction, type: String, default: 'asc', values: %w[asc desc]
   end
   get '/users' do
