@@ -167,6 +167,25 @@ class TiiActionApiTest < ActiveSupport::TestCase
     assert_equal 'TiiActionFetchEula', last_response_body.dig('items', 0, 'type')
   end
 
+  def test_search_actions_by_submission_student_and_displayed_error
+    @student.update!(username: 'visible_student')
+    action = TiiActionUploadSubmission.first
+    action.update!(error_code: :excessive_retries)
+    add_auth_header_for(user: @convenor)
+
+    get "/api/tii_actions?unit_id=#{@unit.id}&page=1&query=visible_student"
+
+    assert_equal 200, last_response.status
+    assert_equal 2, last_response_body['total']
+    assert(last_response_body['items'].all? { |item| item['description'].include?('visible_student') })
+
+    get "/api/tii_actions?unit_id=#{@unit.id}&page=1&query=excessive%20retries"
+
+    assert_equal 200, last_response.status
+    assert_equal [action.id], last_response_body['items'].pluck('id')
+    assert_equal 'Failed due to excessive retries', last_response_body.dig('items', 0, 'error_message')
+  end
+
   def test_get_all_tii_actions
     add_auth_header_for(user: User.where(role: Role.admin).first)
     get "/api/tii_actions"
