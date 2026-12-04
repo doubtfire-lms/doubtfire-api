@@ -4,6 +4,7 @@ module Tii
   class TiiActionApi < Grape::API
     helpers AuthenticationHelpers
     helpers AuthorisationHelpers
+    helpers PaginationHelpers
     include LogHelper
 
     before do
@@ -16,6 +17,10 @@ module Tii
       optional :limit, type: Integer, desc: 'The maximum number of actions to return', default: 50
       optional :offset, type: Integer, desc: 'The offset to start from', default: 0
       optional :show_complete, type: Boolean, desc: 'Include complete actions?', default: false
+      optional :query, type: String, desc: 'Filter by action type or custom error message'
+      optional :sort, type: String, default: 'updated_at', values: %w[updated_at type last_run retries complete]
+      optional :direction, type: String, default: 'desc', values: %w[asc desc]
+      use :pagination, optional_page: true
     end
     get '/tii_actions' do
       unit = Unit.find(params[:unit_id]) if params[:unit_id].present?
@@ -31,8 +36,17 @@ module Tii
                end
 
       result = result.where(complete: false) unless params[:show_complete]
+      if params[:query].present?
+        query = "%#{TiiAction.sanitize_sql_like(params[:query].strip)}%"
+        result = result.where('tii_actions.type LIKE :query OR tii_actions.custom_error_message LIKE :query', query: query)
+      end
 
-      present result.order('updated_at DESC').limit(params[:limit]).offset(params[:offset]), with: Tii::Entities::TiiActionEntity
+      if params[:page]
+        result = result.order(Arel.sql("tii_actions.#{params[:sort]} #{params[:direction]}"), 'tii_actions.id')
+        present_page result, entity: Tii::Entities::TiiActionEntity
+      else
+        present result.order('updated_at DESC').limit(params[:limit]).offset(params[:offset]), with: Tii::Entities::TiiActionEntity
+      end
     end
 
     desc 'Trigger an action on the given group attachment'

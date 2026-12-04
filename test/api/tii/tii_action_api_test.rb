@@ -116,6 +116,30 @@ class TiiActionApiTest < ActiveSupport::TestCase
     assert_equal 2, last_response_body.select { |a| a['type'] == 'TiiActionUploadTaskResources' }.length
   end
 
+  def test_get_actions_with_page_metadata
+    add_auth_header_for(user: @convenor)
+    get "/api/tii_actions?unit_id=#{@unit.id}&page=1&per_page=2"
+
+    assert_equal 200, last_response.status
+    assert_equal 4, last_response_body['total']
+    assert_equal 1, last_response_body['page']
+    assert_equal 2, last_response_body['per_page']
+    assert_equal 2, last_response_body['items'].length
+    first_page_ids = last_response_body['items'].pluck('id')
+
+    get "/api/tii_actions?unit_id=#{@unit.id}&page=2&per_page=2"
+
+    assert_equal 200, last_response.status
+    assert_equal 4, last_response_body['total']
+    assert_equal 2, last_response_body['items'].length
+    assert_empty first_page_ids & last_response_body['items'].pluck('id')
+
+    get "/api/tii_actions?unit_id=#{@unit.id}&page=1&query=TiiActionUploadSubmission"
+
+    assert_equal 2, last_response_body['total']
+    assert_equal 2, last_response_body['items'].length
+  end
+
   def test_get_all_tii_actions
     add_auth_header_for(user: User.where(role: Role.admin).first)
     get "/api/tii_actions"

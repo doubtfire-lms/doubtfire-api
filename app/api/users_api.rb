@@ -4,6 +4,7 @@ class UsersApi < Grape::API
   helpers AuthenticationHelpers
   helpers AuthorisationHelpers
   helpers MimeCheckHelpers
+  helpers PaginationHelpers
 
   before do
     authenticated?
@@ -12,8 +13,7 @@ class UsersApi < Grape::API
   desc 'Get a page of users, optionally filtered by a search'
   params do
     optional :query, type: String, desc: 'Every word must match a name, nickname, username, email or student id'
-    optional :page, type: Integer, default: 1, values: ->(value) { value.positive? }
-    optional :per_page, type: Integer, default: 25, values: 1..100
+    use :pagination
     optional :sort, type: String, default: 'created_at', values: %w[created_at first_name last_name username email system_role observe_all_units]
     optional :direction, type: String, default: 'asc', values: %w[asc desc]
   end
@@ -32,14 +32,8 @@ class UsersApi < Grape::API
     end
 
     sort_column = params[:sort] == 'system_role' ? 'roles.name' : "users.#{params[:sort]}"
-    page_of_users = users.order(Arel.sql("#{sort_column} #{params[:direction]}"), 'users.id')
-                         .offset((params[:page] - 1) * params[:per_page])
-                         .limit(params[:per_page])
-
-    present :users, page_of_users, with: Entities::UserEntity
-    present :page, params[:page]
-    present :per_page, params[:per_page]
-    present :total, users.count
+    users = users.order(Arel.sql("#{sort_column} #{params[:direction]}"), 'users.id')
+    present_page users, entity: Entities::UserEntity, key: :users
   end
 
   desc 'Get user'
