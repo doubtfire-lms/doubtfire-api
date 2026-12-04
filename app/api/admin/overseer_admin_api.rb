@@ -227,7 +227,7 @@ module Admin
       optional :week_start, type: Date, desc: 'Any date in the week to place the tutorials in'
     end
     get '/admin/timetable' do
-      unless authorise? current_user, User, :get_all_units
+      unless authorise? current_user, User, :admin_units
         error!({ error: 'Not authorised to view the tutorial timetable' }, 403)
       end
 
