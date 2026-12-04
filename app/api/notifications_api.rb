@@ -4,6 +4,7 @@ require 'grape'
 
 class NotificationsApi < Grape::API
   helpers AuthenticationHelpers
+  helpers PaginationHelpers
 
   before do
     authenticated?
@@ -91,8 +92,7 @@ class NotificationsApi < Grape::API
     optional :unit_id, type: Integer
     optional :kinds, type: Array[String], values: Notification::KINDS
     optional :query, type: String
-    optional :page, type: Integer, default: 1, values: ->(value) { value.positive? }
-    optional :per_page, type: Integer, default: 25, values: 1..50
+    use :pagination, max_per_page: 50
   end
   get '/notifications' do
     scope = notification_scope
@@ -127,18 +127,8 @@ class NotificationsApi < Grape::API
       end
     end
 
-    page = params[:page]
-    per_page = params[:per_page]
-    total = groups.count
-
-    {
-      groups: groups.slice((page - 1) * per_page, per_page) || [],
-      page: page,
-      per_page: per_page,
-      total: total,
-      unread_count: unread_group_count,
-      unread_counts_by_unit: unread_group_counts_by_unit
-    }
+    present_page groups, key: :groups, unread_count: unread_group_count,
+                         unread_counts_by_unit: unread_group_counts_by_unit
   end
 
   desc 'Get the grouped unread notification count for the current user'
