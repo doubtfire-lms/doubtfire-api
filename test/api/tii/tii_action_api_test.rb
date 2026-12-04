@@ -140,6 +140,23 @@ class TiiActionApiTest < ActiveSupport::TestCase
     assert_equal 2, last_response_body['items'].length
   end
 
+  def test_search_actions_by_displayed_resource_description
+    add_auth_header_for(user: @convenor)
+
+    get "/api/tii_actions?unit_id=#{@unit.id}&page=1&query=assessment%20resources"
+
+    assert_equal 200, last_response.status
+    assert_equal 2, last_response_body['total']
+    assert(last_response_body['items'].all? { |item| item['description'].include?('assessment resources') })
+
+    get "/api/tii_actions?unit_id=#{@unit.id}&page=1&query=test.doc"
+
+    assert_equal 200, last_response.status
+    assert_equal 2, last_response_body['total']
+    assert_equal %w[TiiActionUploadSubmission TiiActionUploadTaskResources],
+                 last_response_body['items'].pluck('type').sort
+  end
+
   def test_search_actions_by_displayed_user_name_and_action_type
     @convenor.update!(first_name: 'Eliya', last_name: 'Geerlings')
     add_auth_header_for(user: User.where(role: Role.admin).first)

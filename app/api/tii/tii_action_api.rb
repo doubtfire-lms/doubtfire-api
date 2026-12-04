@@ -38,6 +38,20 @@ module Tii
       result = result.where(complete: false) unless params[:show_complete]
       params[:query].to_s.split.each do |term|
         pattern = "%#{TiiAction.sanitize_sql_like(term)}%"
+        matching_description_types = {
+          'TiiActionAcceptEula' => 'Accept Turnitin EULA for user',
+          'TiiActionDeleteGroupAttachment' => 'Delete group attachment',
+          'TiiActionDeleteSubmission' => 'Delete submission',
+          'TiiActionFetchEula' => 'Fetch Tii EULA',
+          'TiiActionFetchFeaturesEnabled' => 'Fetch Tii Features Enabled',
+          'TiiActionGetViewUrl' => 'Get viewer url for of from',
+          'TiiActionRegisterWebhook' => 'Register webhooks',
+          'TiiActionUpdateTiiGroup' => 'Update assessment for in',
+          'TiiActionUploadSubmission' => 'Upload for from',
+          'TiiActionUploadTaskResources' => 'Upload assessment resources for in'
+        }.filter_map do |type, text|
+          type if text.downcase.include?(term.downcase)
+        end
         matching_error_codes = TiiAction.error_codes.filter_map do |name, value|
           value if TiiAction.new(error_code: name).error_message.to_s.downcase.include?(term.downcase)
         end
@@ -56,10 +70,25 @@ module Tii
           'WHERE tii_actions.entity_type = :submission_type ' \
           'AND tii_submissions.id = tii_actions.entity_id ' \
           'AND (students.username LIKE :pattern OR tii_submissions.filename LIKE :pattern ' \
-          'OR task_definitions.abbreviation LIKE :pattern)))',
+          'OR task_definitions.abbreviation LIKE :pattern)) OR EXISTS (' \
+          'SELECT 1 FROM tii_group_attachments ' \
+          'JOIN task_definitions ON task_definitions.id = tii_group_attachments.task_definition_id ' \
+          'JOIN units ON units.id = task_definitions.unit_id ' \
+          'WHERE tii_actions.entity_type = :attachment_type ' \
+          'AND tii_group_attachments.id = tii_actions.entity_id ' \
+          'AND (tii_group_attachments.filename LIKE :pattern OR task_definitions.abbreviation LIKE :pattern ' \
+          'OR units.code LIKE :pattern)) OR EXISTS (' \
+          'SELECT 1 FROM task_definitions JOIN units ON units.id = task_definitions.unit_id ' \
+          'WHERE tii_actions.entity_type = :task_definition_type ' \
+          'AND task_definitions.id = tii_actions.entity_id ' \
+          'AND (task_definitions.name LIKE :pattern OR task_definitions.abbreviation LIKE :pattern ' \
+          'OR units.code LIKE :pattern)))',
           submission_type: 'TiiSubmission',
+          attachment_type: 'TiiGroupAttachment',
+          task_definition_type: 'TaskDefinition',
           pattern: pattern
         )
+        matches = matches.or(TiiAction.where(type: matching_description_types)) if matching_description_types.any?
         matches = matches.or(TiiAction.where(error_code: matching_error_codes)) if matching_error_codes.any?
         result = result.merge(matches)
       end
