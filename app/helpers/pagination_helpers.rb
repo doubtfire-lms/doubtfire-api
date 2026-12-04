@@ -26,12 +26,11 @@ module PaginationHelpers
 
     if entity
       present key, items, with: entity
+      response = body
     else
-      present key, items
+      response = { key => items }
     end
-    present :page, page
-    present :per_page, per_page
-    metadata.each { |name, value| present name, value }
-    present :total, total
+
+    body response.merge(metadata).merge(page: page, per_page: per_page, total: total)
   end
 end
