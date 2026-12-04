@@ -160,7 +160,7 @@ class TiiActionApiTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status
     assert_equal 0, last_response_body['total']
 
-    get '/api/tii_actions?page=1&query=Fetch%20Tii%20EULA'
+    get '/api/tii_actions?page=1&show_complete=true&query=Fetch%20Tii%20EULA'
 
     assert_equal 200, last_response.status
     assert_equal 1, last_response_body['total']
