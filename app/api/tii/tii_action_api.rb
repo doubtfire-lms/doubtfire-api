@@ -4,6 +4,7 @@ module Tii
   class TiiActionApi < Grape::API
     helpers AuthenticationHelpers
     helpers AuthorisationHelpers
+    helpers PaginationHelpers
     include LogHelper
 
     before do
@@ -16,6 +17,10 @@ module Tii
       optional :limit, type: Integer, desc: 'The maximum number of actions to return', default: 50
       optional :offset, type: Integer, desc: 'The offset to start from', default: 0
       optional :show_complete, type: Boolean, desc: 'Include complete actions?', default: false
+      optional :query, type: String, desc: 'Filter by action details or error message'
+      optional :sort, type: String, default: 'updated_at', values: %w[updated_at type last_run retries complete]
+      optional :direction, type: String, default: 'desc', values: %w[asc desc]
+      use :pagination, optional_page: true
     end
     get '/tii_actions' do
       unit = Unit.find(params[:unit_id]) if params[:unit_id].present?
@@ -31,8 +36,40 @@ module Tii
                end
 
       result = result.where(complete: false) unless params[:show_complete]
+      params[:query].to_s.split.each do |term|
+        pattern = "%#{TiiAction.sanitize_sql_like(term)}%"
+        matching_error_codes = TiiAction.error_codes.filter_map do |name, value|
+          value if TiiAction.new(error_code: name).error_message.to_s.downcase.include?(term.downcase)
+        end
+        matches = TiiAction.where(
+          '(tii_actions.type LIKE :pattern OR tii_actions.custom_error_message LIKE :pattern ' \
+          'OR tii_actions.params LIKE :pattern OR EXISTS (' \
+          'SELECT 1 FROM users WHERE users.id = tii_actions.entity_id ' \
+          "AND tii_actions.entity_type = 'User' " \
+          'AND (users.first_name LIKE :pattern OR users.last_name LIKE :pattern ' \
+          'OR users.username LIKE :pattern)) OR EXISTS (' \
+          'SELECT 1 FROM tii_submissions ' \
+          'JOIN tasks ON tasks.id = tii_submissions.task_id ' \
+          'JOIN projects ON projects.id = tasks.project_id ' \
+          'JOIN users AS students ON students.id = projects.user_id ' \
+          'JOIN task_definitions ON task_definitions.id = tasks.task_definition_id ' \
+          'WHERE tii_actions.entity_type = :submission_type ' \
+          'AND tii_submissions.id = tii_actions.entity_id ' \
+          'AND (students.username LIKE :pattern OR tii_submissions.filename LIKE :pattern ' \
+          'OR task_definitions.abbreviation LIKE :pattern)))',
+          submission_type: 'TiiSubmission',
+          pattern: pattern
+        )
+        matches = matches.or(TiiAction.where(error_code: matching_error_codes)) if matching_error_codes.any?
+        result = result.merge(matches)
+      end
 
-      present result.order('updated_at DESC').limit(params[:limit]).offset(params[:offset]), with: Tii::Entities::TiiActionEntity
+      if params[:page]
+        result = result.order(Arel.sql("tii_actions.#{params[:sort]} #{params[:direction]}"), 'tii_actions.id')
+        present_page result, entity: Tii::Entities::TiiActionEntity
+      else
+        present result.order('updated_at DESC').limit(params[:limit]).offset(params[:offset]), with: Tii::Entities::TiiActionEntity
+      end
     end
 
     desc 'Trigger an action on the given group attachment'

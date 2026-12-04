@@ -118,6 +118,31 @@ class NotificationsApiTest < ActiveSupport::TestCase
     assert_equal ['Full email body 0', 'Full email body 1'], last_response_body['groups'].pluck('message_body').sort
   end
 
+  def test_get_pages_groups_and_keeps_unread_counts
+    @student.received_notifications.destroy_all
+    2.times do |index|
+      Notification.create_for_communication_email(
+        recipient: @student,
+        unit: @unit,
+        project: @project,
+        actor: @tutor,
+        subject: "Page #{index}",
+        body: "Message #{index}",
+        deduplication_key: "communication-email:page-test:#{index}"
+      )
+    end
+
+    get '/api/notifications', state: 'unread', page: 2, per_page: 1
+
+    assert_equal 200, last_response.status
+    assert_equal 2, last_response_body['total']
+    assert_equal 2, last_response_body['page']
+    assert_equal 1, last_response_body['per_page']
+    assert_equal 1, last_response_body['groups'].length
+    assert_equal 2, last_response_body['unread_count']
+    assert_equal({ @unit.id.to_s => 2 }, last_response_body['unread_counts_by_unit'])
+  end
+
   def test_weekly_summaries_are_returned_individually_with_structured_statistics
     @student.received_notifications.destroy_all
     settings = NotificationSetting.for(@student)
