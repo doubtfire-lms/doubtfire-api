@@ -103,6 +103,22 @@ class TiiModelTest < ActiveSupport::TestCase
     assert_requested eula_version_stub, times: 1
   end
 
+  def test_fetch_eula_failures_cap_log_lines
+    skip "TurnItIn Integration Tests Skipped" unless TurnItIn.enabled?
+    clear_tii_eula
+
+    eula_version_stub = stub_request(:get, "https://#{ENV.fetch('TCA_HOST', nil)}/api/v1/eula/latest")
+                        .with(tii_headers)
+                        .to_return(status: 500, body: 'An unexpected error was encountered')
+
+    # Each failed fetch adds two log lines, so this exceeds the cap
+    attempts = TiiAction::MAX_LOG_LINES
+    attempts.times { assert_nil TurnItIn.eula_version }
+
+    assert_requested eula_version_stub, times: attempts
+    assert_equal TiiAction::MAX_LOG_LINES, TiiActionFetchEula.last.log.size
+  end
+
   def test_tii_features_enabled
     skip "TurnItIn Integration Tests Skipped" unless TurnItIn.enabled?
     clear_tii_festures_enabled
