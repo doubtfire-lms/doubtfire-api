@@ -863,15 +863,24 @@ class Unit < ApplicationRecord
   end
 
   def student_query(enrolled)
+    # Aggregate per project so the main query does not join every task, similarity and note
+    project_similarities = Task.joins(:project)
+                               .where(projects: { unit_id: id })
+                               .joins('INNER JOIN task_similarities ON task_similarities.task_id = tasks.id')
+                               .group('tasks.project_id')
+                               .select('tasks.project_id', 'MAX(CASE WHEN task_similarities.flagged THEN task_similarities.pct ELSE 0 END) AS max_pct')
+    project_staff_notes = StaffNote.joins(:project)
+                                   .where(projects: { unit_id: id })
+                                   .group(:project_id)
+                                   .select(:project_id, 'COUNT(*) AS note_count')
+
     q = projects
         .joins(:user)
-        .joins('LEFT OUTER JOIN tasks ON projects.id = tasks.project_id')
-        .joins('LEFT JOIN task_definitions ON tasks.task_definition_id = task_definitions.id')
-        .joins('LEFT OUTER JOIN task_similarities ON tasks.id = task_similarities.task_id')
+        .joins("LEFT OUTER JOIN (#{project_similarities.to_sql}) project_similarities ON project_similarities.project_id = projects.id")
         .joins('LEFT OUTER JOIN tutorial_enrolments ON tutorial_enrolments.project_id = projects.id')
         .joins('LEFT OUTER JOIN tutorials ON tutorials.id = tutorial_enrolments.tutorial_id')
         .joins('LEFT OUTER JOIN tutorial_streams ON tutorials.tutorial_stream_id = tutorial_streams.id')
-        .joins('LEFT OUTER JOIN staff_notes ON staff_notes.project_id = projects.id')
+        .joins("LEFT OUTER JOIN (#{project_staff_notes.to_sql}) project_staff_notes ON project_staff_notes.project_id = projects.id")
         .group(
           'projects.id',
           'projects.target_grade',
@@ -910,12 +919,12 @@ class Unit < ApplicationRecord
           'projects.grade_rationale AS grade_rationale',
           'projects.spec_con_days AS spec_con_days',
           'projects.portfolio_production_date AS portfolio_production_date',
-          'MAX(CASE WHEN task_similarities.flagged THEN task_similarities.pct ELSE 0 END) AS task_similarities_max_pct',
+          'COALESCE(MAX(project_similarities.max_pct), 0) AS task_similarities_max_pct',
           # Get tutorial for each stream in unit
           *tutorial_streams.map { |s| "MAX(CASE WHEN tutorials.tutorial_stream_id = #{s.id} OR tutorials.tutorial_stream_id IS NULL THEN tutorials.id ELSE NULL END) AS tutorial_#{s.id}" },
           # Get tutorial for case when no stream
           "MAX(CASE WHEN tutorial_streams.id IS NULL THEN tutorials.id ELSE NULL END) AS tutorial",
-          'COUNT(DISTINCT staff_notes.id) AS staff_note_count',
+          'COALESCE(MAX(project_staff_notes.note_count), 0) AS staff_note_count',
           'projects.portfolio_submission_date as portfolio_submission_date'
         )
         .order('users.first_name')
@@ -2959,11 +2968,19 @@ class Unit < ApplicationRecord
       .select('tutorials.tutorial_stream_id as tutorial_stream_id', 'tutorials.id as tutorial_id', 'project_id', 'tutorials.unit_role_id as unit_role_id').to_sql
   end
 
+  # SQL condition for comments that count towards staff unread counts
+  def staff_inbox_comment_condition(table)
+    staff_attention = TaskComment.attention_audiences.fetch('staff')
+    "(#{table}.attention_audience IS NULL OR #{table}.attention_audience = #{staff_attention}) " \
+      "AND (#{table}.type IS NULL OR #{table}.type <> 'TaskStatusComment') " \
+      "AND (#{table}.content_type IS NULL OR (#{table}.content_type <> 'plan' " \
+      "AND #{table}.content_type <> 'discussed_in_class'))"
+  end
+
   #
   # Return all tasks from the database for this unit and given user
   #
   def get_all_tasks_for(user, my_tutorials_only = false)
-    staff_attention = TaskComment.attention_audiences.fetch('staff')
     unread_comment = '(COALESCE(crc.last_read_comment_id, 0) < task_comments.id ' \
                      'AND COALESCE(tutor_crc.last_read_comment_id, 0) < task_comments.id ' \
                      "AND task_comments.user_id <> #{user.id.to_i})"
@@ -2978,13 +2995,7 @@ class Unit < ApplicationRecord
               joins("LEFT JOIN comment_read_cursors crc ON crc.task_id = tasks.id AND crc.user_id = #{user.id.to_i}").
               joins('LEFT JOIN comment_read_cursors tutor_crc ON tutor_crc.task_id = tasks.id ' \
                     'AND tutor_crc.user_id = task_tutor_roles.user_id').
-              joins(
-                'LEFT JOIN task_comments ON task_comments.task_id = tasks.id ' \
-                "AND (task_comments.attention_audience IS NULL OR task_comments.attention_audience = #{staff_attention}) " \
-                "AND (task_comments.type IS NULL OR task_comments.type <> 'TaskStatusComment') " \
-                "AND (task_comments.content_type IS NULL OR (task_comments.content_type <> 'plan' " \
-                "AND task_comments.content_type <> 'discussed_in_class'))"
-              ).
+              joins("LEFT JOIN task_comments ON task_comments.task_id = tasks.id AND #{staff_inbox_comment_condition('task_comments')}").
               joins("LEFT JOIN task_pins ON task_pins.task_id = tasks.id AND task_pins.user_id = #{user.id}").
               joins("LEFT JOIN (#{similarity_stats}) task_similarity_stats ON task_similarity_stats.task_id = tasks.id").
               select(
@@ -3062,9 +3073,19 @@ class Unit < ApplicationRecord
     inbox_date = "CASE WHEN task_statuses.id = #{TaskStatus.ready_for_feedback.id} " \
                  "THEN COALESCE(submission_date, #{oldest_unread_comment_at}) " \
                  "ELSE COALESCE(#{oldest_unread_comment_at}, submission_date) END"
+    inbox_statuses = [TaskStatus.ready_for_feedback, TaskStatus.need_help]
+    # Skip tasks that cannot match the HAVING below before their comments are joined
+    inbox_candidate = 'tasks.task_status_id IN (:ids) ' \
+                      'OR EXISTS (SELECT 1 FROM task_pins inbox_pins WHERE inbox_pins.task_id = tasks.id AND inbox_pins.user_id = :user_id) ' \
+                      'OR EXISTS (SELECT 1 FROM task_comments unread_comments WHERE unread_comments.task_id = tasks.id ' \
+                      'AND unread_comments.id > COALESCE(crc.last_read_comment_id, 0) ' \
+                      'AND unread_comments.id > COALESCE(tutor_crc.last_read_comment_id, 0) ' \
+                      'AND unread_comments.user_id <> :user_id ' \
+                      "AND #{staff_inbox_comment_condition('unread_comments')})"
     get_all_tasks_for(user, my_students_only)
+      .where(inbox_candidate, ids: inbox_statuses, user_id: user.id)
       .select(Arel.sql("#{inbox_date} AS waiting_since"))
-      .having("task_statuses.id IN (:ids) OR COUNT(task_pins.task_id) > 0 OR SUM(case when #{unread_comment} AND task_comments.id IS NOT NULL then COALESCE(task_similarity_stats.similarity_count, 1) else 0 end) > 0", ids: [TaskStatus.ready_for_feedback, TaskStatus.need_help])
+      .having("task_statuses.id IN (:ids) OR COUNT(task_pins.task_id) > 0 OR SUM(case when #{unread_comment} AND task_comments.id IS NOT NULL then COALESCE(task_similarity_stats.similarity_count, 1) else 0 end) > 0", ids: inbox_statuses)
       .order(Arel.sql("pinned DESC, #{inbox_date} ASC, task_definition_id ASC, tasks.id ASC"))
   end
 
