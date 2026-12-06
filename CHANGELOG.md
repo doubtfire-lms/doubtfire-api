@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-40](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-39...v11.1.0-40) (2026-12-06)
+
+
+### Bug Fixes
+
+* keep existing permissions when making served files readable ([6d1e037](https://github.com/b0ink/doubtfire-deploy/commit/6d1e037e2aaeea77737adb7999892792eb1e6626))
+* make files readable before serving them through Caddy ([e016bef](https://github.com/b0ink/doubtfire-deploy/commit/e016bef86a08ec3ebaa016760797593112ccc502))
+
 ## [11.1.0-39](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-38...v11.1.0-39) (2026-12-06)
 
 
