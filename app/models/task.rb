@@ -319,6 +319,12 @@ class Task < ApplicationRecord
     Task.joins(:project).where('projects.user_id = ?', user.id)
   end
 
+  # Per-file limit in bytes, from DF_MAX_FILE_SIZE.
+  def self.max_submission_file_size
+    size = Doubtfire::Application.config.max_file_size.to_i
+    size.positive? ? size : 10_000_000
+  end
+
   def folder_exists_in_new?
     if group_task? && group_submission
       File.exist? File.join(FileHelper.student_work_dir(:new), group_submission.submitter_task.id.to_s)
@@ -1920,8 +1926,7 @@ class Task < ApplicationRecord
         ui.error!({ 'error' => "'#{file[:name]}' is invalid: #{file_result[:msg]}" }, 403)
       end
 
-      max_file_size = Doubtfire::Application.config.max_file_size.to_i
-      max_file_size = 10_000_000 if max_file_size <= 0
+      max_file_size = Task.max_submission_file_size
       size_in_mb = max_file_size / 1_000_000
 
       if File.size(file["tempfile"].path) > max_file_size
