@@ -983,7 +983,10 @@ class TaskDefinition < ApplicationRecord
   end
 
   def add_task_sheet(file)
-    FileUtils.mv file, task_sheet
+    destination = task_sheet
+    FileUtils.mv file, destination
+    # Uploaded tempfiles can be 0600; the file server reads this from a separate host.
+    FileUtils.chmod(0o644, destination)
   end
 
   def remove_task_sheet()

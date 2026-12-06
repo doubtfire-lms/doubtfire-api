@@ -147,6 +147,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
     assert test_task_definition.task_sheet
 
     assert_equal File.size(data_to_post[:file]), File.size(TaskDefinition.first.task_sheet)
+    assert_equal 0o644, File.stat(test_task_definition.task_sheet).mode & 0o777
   end
 
   def test_post_task_pdfs_extracts_task_sheet_into_unit_directory
