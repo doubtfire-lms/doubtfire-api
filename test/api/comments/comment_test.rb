@@ -517,6 +517,7 @@ class CommentTest < ActiveSupport::TestCase
 
     assert_equal 'pdf document', new_comment.comment, 'last comment has message'
     assert File.exist?(new_comment.attachment_path)
+    assert_equal 0o644, File.stat(new_comment.attachment_path).mode & 0o777
     assert_equal '.pdf', new_comment.attachment_extension, 'attachment is a pdf'
 
     new_comment.destroy
