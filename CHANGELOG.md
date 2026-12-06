@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-39](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-38...v11.1.0-39) (2026-12-06)
+
+
+### Bug Fixes
+
+* default unit roles to active units and teaching periods ([#815](https://github.com/b0ink/doubtfire-deploy/issues/815)) ([f500110](https://github.com/b0ink/doubtfire-deploy/commit/f500110cd14ada694616f7413891686e0145ccfe))
+* set readable permissions for imported files ([#814](https://github.com/b0ink/doubtfire-deploy/issues/814)) ([68ba5cd](https://github.com/b0ink/doubtfire-deploy/commit/68ba5cdd3a0f12c759b4e5d2531d88f74067f12a))
+
 ## [11.1.0-38](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-37...v11.1.0-38) (2026-12-04)
 
 
