@@ -47,6 +47,15 @@ module DownloadAuthorization
     [nil, nil]
   end
 
+  # Files written before the 0644 fix are 0600, which Caddy cannot read with read-only permissions.
+  def ensure_world_readable(file_path)
+    return if file_path.blank? || !File.file?(file_path) || File.world_readable?(file_path)
+
+    FileUtils.chmod(0o644, file_path)
+  rescue SystemCallError => e
+    Rails.logger.warn("Unable to make #{file_path} readable: #{e.message}")
+  end
+
   def path_contained?(resolved, root)
     resolved.to_s.start_with?("#{root}#{File::SEPARATOR}")
   end
@@ -56,6 +65,8 @@ module DownloadAuthorization
       disposition: disposition,
       filename: filename
     )
+
+    ensure_world_readable(File.join(Doubtfire::Application.config.student_work_dir, relative_path))
 
     response.set_header('X-OnTrack-File', url_encoded_path(relative_path))
     response.set_header('X-OnTrack-Content-Disposition', content_disposition)
