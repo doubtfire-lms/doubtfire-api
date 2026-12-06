@@ -197,9 +197,11 @@ class UnitModelTest < ActiveSupport::TestCase
 
     @unit.task_definitions.each do |td|
       assert File.exist?(td.task_sheet), "#{td.abbreviation} task sheet missing"
+      assert_equal 0o644, File.stat(td.task_sheet).mode & 0o777
     end
 
     assert File.exist? @unit.task_definitions.first.task_resources
+    assert_equal 0o644, File.stat(@unit.task_definitions.first.task_resources).mode & 0o777
 
     # extra checks to ensure the filename matching behavior is correct (longest match)
     td = @unit.task_definitions.find_by(abbreviation: "T1")
@@ -219,9 +221,11 @@ class UnitModelTest < ActiveSupport::TestCase
 
     unit2.task_definitions.each do |td|
       assert File.exist?(td.task_sheet), 'task sheet is absent'
+      assert_equal 0o644, File.stat(td.task_sheet).mode & 0o777
     end
 
     assert File.exist?(unit2.task_definitions.first.task_resources), 'task resource is absent'
+    assert_equal 0o644, File.stat(unit2.task_definitions.first.task_resources).mode & 0o777
 
     unit2.destroy
   end

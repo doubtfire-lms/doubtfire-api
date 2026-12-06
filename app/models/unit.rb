@@ -2909,19 +2909,21 @@ class Unit < ApplicationRecord
         next unless file.file? # Skip folders
 
         file_name = File.basename(file.name)
-        if (File.extname(file.name) == '.pdf') || (File.extname(file.name) == '.zip')
+        extension = File.extname(file.name)
+        if %w[.pdf .zip].include?(extension)
           found = false
           # sort task definitions by longest abbreviation to ensure longest matches
           task_definitions.sort_by { |td| -td.abbreviation.size }.each do |td|
             next unless /^#{td.abbreviation}/ =~ file_name
 
-            dest = "#{task_path}#{FileHelper.sanitized_filename(td.abbreviation)}#{File.extname(file.name)}"
+            dest = "#{task_path}#{FileHelper.sanitized_filename(td.abbreviation)}#{extension}"
             file.extract(File.basename(dest), destination_directory: File.dirname(dest)) { true }
+            FileUtils.chmod(0o644, dest)
             result[:success] << { row: file.name, message: "Added as task #{td.abbreviation}" }
             found = true
 
             # Update task resources in turn it in
-            td.send_group_attachments_to_tii if File.extname(file.name) == '.zip' && td.tii_checks?
+            td.send_group_attachments_to_tii if extension == '.zip' && td.tii_checks?
             break
           end
 

@@ -170,6 +170,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
           assert_equal 201, last_response.status, last_response.body
           assert_equal [{ 'row' => entry_name, 'message' => "Added as task #{task_definition.abbreviation}" }], last_response_body['success']
           assert_equal File.binread(source_pdf), File.binread(task_definition.task_sheet(false))
+          assert_equal 0o644, File.stat(task_definition.task_sheet(false)).mode & 0o777
         end
       end
     end
@@ -204,6 +205,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
     post "/api/units/#{test_unit_id}/task_definitions/#{test_task_definition_id}/task_resources", data_to_post
 
     assert_equal 201, last_response.status, last_response_body
+    assert_equal 0o644, File.stat(td.task_resources).mode & 0o777
 
     # No tii check in task def, so no job should be created
     assert_equal start_count, TiiActionUploadTaskResources.count
@@ -276,6 +278,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
     assert test_task_definition.task_scorm_data
 
     assert_equal File.size(data_to_post[:file]), File.size(TaskDefinition.first.task_scorm_data)
+    assert_equal 0o644, File.stat(test_task_definition.task_scorm_data).mode & 0o777
   end
 
   def test_submission_creates_folders
