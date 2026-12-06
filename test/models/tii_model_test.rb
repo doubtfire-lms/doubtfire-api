@@ -478,6 +478,7 @@ class TiiModelTest < ActiveSupport::TestCase
     assert_equal :similarity_pdf_downloaded, subm.reload.status_sym
     assert_requested download_pdf_request, times: 1
     assert File.exist?(subm.similarity_pdf_path)
+    assert_equal 0o644, File.stat(subm.similarity_pdf_path).mode & 0o777
 
     # Get the viewer url
     viewer_url_request = stub_request(:post, "https://#{ENV.fetch('TCA_HOST', nil)}/api/v1/submissions/1223/viewer-url")

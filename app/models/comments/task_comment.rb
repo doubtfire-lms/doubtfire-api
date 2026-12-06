@@ -134,6 +134,7 @@ class TaskComment < ApplicationRecord
       FileUtils.mv file_upload["tempfile"].path, attachment_path
     end
 
+    FileUtils.chmod(0o644, attachment_path) if File.file?(attachment_path)
     file_upload["tempfile"].unlink
 
     true
