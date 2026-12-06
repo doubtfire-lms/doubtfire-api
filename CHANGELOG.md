@@ -2,6 +2,46 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-41](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-40...v11.1.0-41) (2026-12-06)
+
+
+### Features
+
+* expose the submission file size limit in settings ([e28b2a9](https://github.com/b0ink/doubtfire-deploy/commit/e28b2a97d6e03446ce1be782026b467463d0e0e6))
+
+## [11.1.0-40](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-39...v11.1.0-40) (2026-12-06)
+
+
+### Bug Fixes
+
+* keep existing permissions when making served files readable ([6d1e037](https://github.com/b0ink/doubtfire-deploy/commit/6d1e037e2aaeea77737adb7999892792eb1e6626))
+* make files readable before serving them through Caddy ([e016bef](https://github.com/b0ink/doubtfire-deploy/commit/e016bef86a08ec3ebaa016760797593112ccc502))
+
+## [11.1.0-39](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-38...v11.1.0-39) (2026-12-06)
+
+
+### Bug Fixes
+
+* default unit roles to active units and teaching periods ([#815](https://github.com/b0ink/doubtfire-deploy/issues/815)) ([f500110](https://github.com/b0ink/doubtfire-deploy/commit/f500110cd14ada694616f7413891686e0145ccfe))
+* set readable permissions for imported files ([#814](https://github.com/b0ink/doubtfire-deploy/issues/814)) ([68ba5cd](https://github.com/b0ink/doubtfire-deploy/commit/68ba5cdd3a0f12c759b4e5d2531d88f74067f12a))
+
+## [11.1.0-38](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-37...v11.1.0-38) (2026-12-04)
+
+
+### Features
+
+* add admin timetable endpoint for tutorials in active units ([#813](https://github.com/b0ink/doubtfire-deploy/issues/813)) ([1e63021](https://github.com/b0ink/doubtfire-deploy/commit/1e63021c236bc5ed66ae59ee395a07c4d8c9997c))
+* pagination helper ([#812](https://github.com/b0ink/doubtfire-deploy/issues/812)) ([ea93dda](https://github.com/b0ink/doubtfire-deploy/commit/ea93dda195a0d02a630b837b2bd7aab593be17e5))
+
+
+### Bug Fixes
+
+* cap tii action log on every save ([54be575](https://github.com/b0ink/doubtfire-deploy/commit/54be575e1bd3f1e79f8b23d9941e53c2ccb5fa7d))
+* prevent impossible assess in portfolio-only prerequisites ([#809](https://github.com/b0ink/doubtfire-deploy/issues/809)) ([5f82ff8](https://github.com/b0ink/doubtfire-deploy/commit/5f82ff895d339c24e2c59aebb2f8a02a285eacf7))
+* search displayed Turnitin action descriptions ([3e5a764](https://github.com/b0ink/doubtfire-deploy/commit/3e5a76429ca5995c02dec7d57f563aab12815f1a))
+* speed up loading a unit's student list ([3692b80](https://github.com/b0ink/doubtfire-deploy/commit/3692b80ef2a05cc8316a5035f6ffef2b6261245f))
+* speed up loading the tutor task inbox ([b45ba25](https://github.com/b0ink/doubtfire-deploy/commit/b45ba25ee0bf7e2195b66adae3eee0b8ae7906be))
+
 ## [11.1.0-37](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-36...v11.1.0-37) (2026-12-03)
 
 

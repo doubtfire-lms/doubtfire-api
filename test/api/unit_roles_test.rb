@@ -18,7 +18,41 @@ class UnitRolesTest < ActiveSupport::TestCase
     # UnitRole.joins(:role, :unit).where("user_id = :user_id and roles.name <> 'Student'", user_id: user.id)
 
     assert_equal last_response.status, 200
-    assert_equal UnitRole.joins(:role, :unit).where("user_id = :user_id and roles.name <> 'Student'", user_id: User.first.id).count, last_response_body.count
+    active_roles = UnitRole.joins(:role)
+                           .left_joins(unit: :teaching_period)
+                           .where("user_id = :user_id and roles.name <> 'Student'", user_id: User.first.id)
+                           .where(units: { active: true })
+                           .where('units.teaching_period_id IS NULL OR teaching_periods.active_until > ?', Time.current)
+                           .count
+    assert_equal active_roles, last_response_body.count
+  end
+
+  def test_get_unit_roles_returns_all_units_when_active_only_is_false
+    user = FactoryBot.create(:user, :convenor)
+    active_unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, outcome_count: 0, staff_count: 0)
+    active_period = FactoryBot.create(:teaching_period)
+    active_period_unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, outcome_count: 0, staff_count: 0, teaching_period: active_period)
+    inactive_unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, outcome_count: 0, staff_count: 0, active: false)
+    old_period = FactoryBot.create(:teaching_period, start_date: 6.months.ago, end_date: 3.months.ago, active_until: 2.months.ago)
+    expired_period_unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, outcome_count: 0, staff_count: 0, teaching_period: old_period)
+    active_unit.employ_staff(user, Role.convenor)
+    active_period_unit.employ_staff(user, Role.convenor)
+    inactive_unit.employ_staff(user, Role.convenor)
+    expired_period_unit.employ_staff(user, Role.convenor)
+    add_auth_header_for(user: user)
+
+    get '/api/unit_roles'
+    assert_equal 200, last_response.status
+    returned_unit_ids = last_response_body.map { |role| role['unit']['id'] }
+    assert_equal [active_unit.id, active_period_unit.id].sort, returned_unit_ids.sort
+
+    get '/api/unit_roles?active_only=true'
+    returned_unit_ids = last_response_body.map { |role| role['unit']['id'] }
+    assert_equal [active_unit.id, active_period_unit.id].sort, returned_unit_ids.sort
+
+    get '/api/unit_roles?active_only=false'
+    returned_unit_ids = last_response_body.map { |role| role['unit']['id'] }
+    assert_equal [active_unit.id, active_period_unit.id, inactive_unit.id, expired_period_unit.id].sort, returned_unit_ids.sort
   end
 
   def test_post_bad_unit_roles

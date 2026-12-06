@@ -109,6 +109,31 @@ class TaskDefinitionTest < ActiveSupport::TestCase
     prereq.destroy!
   end
 
+  def test_portfolio_only_prerequisite_cannot_require_complete
+    unit = FactoryBot.create(:unit, student_count: 1, task_count: 2)
+    prerequisite_definition, dependent_definition = unit.task_definitions.first(2)
+    prerequisite_definition.update!(target_grade: 0)
+    dependent_definition.update!(target_grade: 0)
+    prerequisite_definition.update!(assess_in_portfolio_only: true)
+
+    prerequisite = TaskPrerequisite.new(
+      task_definition: dependent_definition,
+      prerequisite: prerequisite_definition,
+      task_status_id: TaskStatus.complete.id
+    )
+
+    assert_not prerequisite.valid?
+    assert_includes prerequisite.errors[:base],
+                    "Prerequisite #{prerequisite_definition.abbreviation} is assessed in portfolio only and cannot be required to be complete"
+
+    prerequisite.task_status_id = TaskStatus.ready_for_feedback.id
+    assert prerequisite.valid?, prerequisite.errors.full_messages
+    prerequisite.save!
+
+    assert_not prerequisite.update(task_status_id: TaskStatus.complete.id)
+    assert_equal TaskStatus.ready_for_feedback.id, prerequisite.reload.task_status_id
+  end
+
   def test_prerequisite_cant_be_higher_target_grade
     unit = FactoryBot.create(:unit, student_count: 1, task_count: 5)
 

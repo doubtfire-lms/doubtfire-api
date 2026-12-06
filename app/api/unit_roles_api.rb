@@ -10,15 +10,17 @@ class UnitRolesApi < Grape::API
 
   desc 'Get unit roles for authenticated user'
   params do
-    optional :active_only, type: Boolean, desc: 'Show only active roles'
+    optional :active_only, type: Boolean, default: true, desc: 'Show only roles for active units and teaching periods'
   end
   get '/unit_roles' do
     return [] unless authorise? current_user, User, :get_unit_roles
 
-    result = UnitRole.includes(:unit).where(unit_roles: { user_id: current_user.id })
+    result = UnitRole.includes(:unit, :role, :user).where(unit_roles: { user_id: current_user.id })
 
     if params[:active_only]
-      result = result.where(unit_roles: { active: true })
+      result = result.left_joins(unit: :teaching_period)
+                     .where(units: { active: true })
+                     .where('units.teaching_period_id IS NULL OR teaching_periods.active_until > ?', Time.current)
     end
 
     present result, with: Entities::UnitRoleEntity, user: current_user

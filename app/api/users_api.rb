@@ -4,18 +4,36 @@ class UsersApi < Grape::API
   helpers AuthenticationHelpers
   helpers AuthorisationHelpers
   helpers MimeCheckHelpers
+  helpers PaginationHelpers
 
   before do
     authenticated?
   end
 
-  desc 'Get the list of users'
+  desc 'Get a page of users, optionally filtered by a search'
+  params do
+    optional :query, type: String, desc: 'Every word must match a name, nickname, username, email or student id'
+    use :pagination
+    optional :sort, type: String, default: 'created_at', values: %w[created_at first_name last_name username email system_role observe_all_units]
+    optional :direction, type: String, default: 'asc', values: %w[asc desc]
+  end
   get '/users' do
     unless authorise? current_user, User, :list_users
       error!({ error: 'Cannot list users - not authorised' }, 403)
     end
 
-    present User.all.eager_load(:role), with: Entities::UserEntity
+    users = User.eager_load(:role)
+    params[:query].to_s.split.each do |term|
+      users = users.where(
+        'users.first_name LIKE :term OR users.last_name LIKE :term OR users.nickname LIKE :term ' \
+        'OR users.username LIKE :term OR users.email LIKE :term OR users.student_id LIKE :term',
+        term: "%#{User.sanitize_sql_like(term)}%"
+      )
+    end
+
+    sort_column = params[:sort] == 'system_role' ? 'roles.name' : "users.#{params[:sort]}"
+    users = users.order(Arel.sql("#{sort_column} #{params[:direction]}"), 'users.id')
+    present_page users, entity: Entities::UserEntity, key: :users
   end
 
   desc 'Get user'

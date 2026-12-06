@@ -1,4 +1,5 @@
 require 'test_helper'
+require 'tmpdir'
 
 class CommentTest < ActiveSupport::TestCase
   include Rack::Test::Methods
@@ -505,21 +506,32 @@ class CommentTest < ActiveSupport::TestCase
     # Add auth_token and username to header
     add_auth_header_for(user: user)
 
-    comment_data = { attachment: upload_file('test_files/submissions/00_question.pdf', 'application/pdf') }
+    Dir.mktmpdir('private-comment-pdf') do |dir|
+      upload_path = File.join(dir, 'comment.pdf')
+      FileUtils.cp(Rails.root.join('test_files/submissions/00_question.pdf'), upload_path)
+      FileUtils.chmod(0o600, upload_path)
+      assert_equal 0o600, File.stat(upload_path).mode & 0o777
 
-    post "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments", comment_data
+      post "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments",
+           attachment: Rack::Test::UploadedFile.new(upload_path, 'application/pdf')
 
-    assert_equal 201, last_response.status
+      assert_equal 201, last_response.status
 
-    assert_equal pre_count + 1, TaskComment.count, 'one comment added'
+      assert_equal pre_count + 1, TaskComment.count, 'one comment added'
 
-    new_comment = TaskComment.last
+      new_comment = TaskComment.last
 
-    assert_equal 'pdf document', new_comment.comment, 'last comment has message'
-    assert File.exist?(new_comment.attachment_path)
-    assert_equal '.pdf', new_comment.attachment_extension, 'attachment is a pdf'
+      assert_equal 'pdf document', new_comment.comment, 'last comment has message'
+      assert File.exist?(new_comment.attachment_path)
+      assert_equal 0o644, File.stat(new_comment.attachment_path).mode & 0o777
+      assert_equal '.pdf', new_comment.attachment_extension, 'attachment is a pdf'
 
-    new_comment.destroy
+      get "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments/#{new_comment.id}"
+      assert_equal 200, last_response.status
+      assert_equal File.size(new_comment.attachment_path), last_response.length
+
+      new_comment.destroy
+    end
   end
 
   def test_comment_attachments_deleted

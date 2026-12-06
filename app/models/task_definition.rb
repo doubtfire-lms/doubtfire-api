@@ -120,6 +120,7 @@ class TaskDefinition < ApplicationRecord
   validate :check_existing_prerequisites
 
   validate :cant_disable_aip_only_if_aip_tasks_exist
+  validate :cant_enable_aip_only_if_required_complete
 
   include TaskDefinitionTiiModule
   include TaskDefinitionSimilarityModule
@@ -195,6 +196,15 @@ class TaskDefinition < ApplicationRecord
     end
   end
 
+  def cant_enable_aip_only_if_required_complete
+    return unless will_save_change_to_assess_in_portfolio_only? && assess_in_portfolio_only?
+
+    dependent = TaskPrerequisite.joins(:task_definition).find_by(prerequisite_id: id, task_status_id: TaskStatus.complete.id)
+    return unless dependent
+
+    errors.add(:assess_in_portfolio_only, "cannot be enabled while #{dependent.task_definition.abbreviation} requires this task to be complete")
+  end
+
   def check_existing_prerequisites
     prereqs = TaskPrerequisite.where(task_definition_id: id)
     prereqs.each do |dp|
@@ -254,7 +264,9 @@ class TaskDefinition < ApplicationRecord
     FileHelper.task_file_dir_for_unit(other_unit, create = true)
 
     if has_task_sheet?
-      FileUtils.cp(task_sheet, new_td.task_sheet())
+      destination = new_td.task_sheet()
+      FileUtils.cp(task_sheet, destination)
+      FileUtils.chmod(0o644, destination)
     end
 
     if has_uploaded_task_resources?
@@ -973,7 +985,10 @@ class TaskDefinition < ApplicationRecord
   end
 
   def add_task_sheet(file)
-    FileUtils.mv file, task_sheet
+    destination = task_sheet
+    FileUtils.mv file, destination
+    # Uploaded tempfiles can be 0600; the file server reads this from a separate host.
+    FileUtils.chmod(0o644, destination)
   end
 
   def remove_task_sheet()
@@ -984,11 +999,13 @@ class TaskDefinition < ApplicationRecord
 
   # Move task resources into place
   def add_task_resources(file, copy: false)
+    destination = task_resources
     if copy
-      FileUtils.cp file, task_resources
+      FileUtils.cp file, destination
     else
-      FileUtils.mv file, task_resources
+      FileUtils.mv file, destination
     end
+    FileUtils.chmod(0o644, destination)
 
     # If TII is enabled, then we need to great group attachments
     if tii_checks?
@@ -1017,11 +1034,13 @@ class TaskDefinition < ApplicationRecord
   end
 
   def add_scorm_data(file, copy: false)
+    destination = task_scorm_data
     if copy
-      FileUtils.cp file, task_scorm_data
+      FileUtils.cp file, destination
     else
-      FileUtils.mv file, task_scorm_data
+      FileUtils.mv file, destination
     end
+    FileUtils.chmod(0o644, destination)
   end
 
   def remove_scorm_data()

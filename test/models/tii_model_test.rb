@@ -103,6 +103,22 @@ class TiiModelTest < ActiveSupport::TestCase
     assert_requested eula_version_stub, times: 1
   end
 
+  def test_fetch_eula_failures_cap_log_lines
+    skip "TurnItIn Integration Tests Skipped" unless TurnItIn.enabled?
+    clear_tii_eula
+
+    eula_version_stub = stub_request(:get, "https://#{ENV.fetch('TCA_HOST', nil)}/api/v1/eula/latest")
+                        .with(tii_headers)
+                        .to_return(status: 500, body: 'An unexpected error was encountered')
+
+    # Each failed fetch adds two log lines, so this exceeds the cap
+    attempts = TiiAction::MAX_LOG_LINES
+    attempts.times { assert_nil TurnItIn.eula_version }
+
+    assert_requested eula_version_stub, times: attempts
+    assert_equal TiiAction::MAX_LOG_LINES, TiiActionFetchEula.last.log.size
+  end
+
   def test_tii_features_enabled
     skip "TurnItIn Integration Tests Skipped" unless TurnItIn.enabled?
     clear_tii_festures_enabled
@@ -462,6 +478,7 @@ class TiiModelTest < ActiveSupport::TestCase
     assert_equal :similarity_pdf_downloaded, subm.reload.status_sym
     assert_requested download_pdf_request, times: 1
     assert File.exist?(subm.similarity_pdf_path)
+    assert_equal 0o644, File.stat(subm.similarity_pdf_path).mode & 0o777
 
     # Get the viewer url
     viewer_url_request = stub_request(:post, "https://#{ENV.fetch('TCA_HOST', nil)}/api/v1/submissions/1223/viewer-url")
