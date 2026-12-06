@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-41](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-40...v11.1.0-41) (2026-12-06)
+
+
+### Features
+
+* expose the submission file size limit in settings ([e28b2a9](https://github.com/b0ink/doubtfire-deploy/commit/e28b2a97d6e03446ce1be782026b467463d0e0e6))
+
 ## [11.1.0-40](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-39...v11.1.0-40) (2026-12-06)
 
 
