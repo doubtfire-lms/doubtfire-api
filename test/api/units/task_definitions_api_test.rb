@@ -134,20 +134,29 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
     test_unit = Unit.first
     test_task_definition = TaskDefinition.first
 
-    data_to_post = {
-      file: upload_file('test_files/submissions/00_question.pdf', 'application/pdf')
-    }
+    Dir.mktmpdir('private-task-sheet') do |dir|
+      source = Rails.root.join('test_files/submissions/00_question.pdf')
+      upload_path = File.join(dir, 'task-sheet.pdf')
+      FileUtils.cp(source, upload_path)
+      FileUtils.chmod(0o600, upload_path)
+      assert_equal 0o600, File.stat(upload_path).mode & 0o777
 
-    # Add auth_token and username to header
-    add_auth_header_for(user: Unit.first.main_convenor_user)
+      # Add auth_token and username to header
+      add_auth_header_for(user: test_unit.main_convenor_user)
 
-    post "/api/units/#{test_unit.id}/task_definitions/#{test_task_definition.id}/task_sheet", data_to_post
+      post "/api/units/#{test_unit.id}/task_definitions/#{test_task_definition.id}/task_sheet",
+           file: Rack::Test::UploadedFile.new(upload_path, 'application/pdf')
 
-    assert_equal 201, last_response.status
-    assert test_task_definition.task_sheet
+      assert_equal 201, last_response.status
+      task_sheet = test_task_definition.task_sheet
+      assert File.file?(task_sheet)
+      assert_equal File.size(source), File.size(task_sheet)
+      assert_equal 0o644, File.stat(task_sheet).mode & 0o777
 
-    assert_equal File.size(data_to_post[:file]), File.size(TaskDefinition.first.task_sheet)
-    assert_equal 0o644, File.stat(test_task_definition.task_sheet).mode & 0o777
+      get "/api/units/#{test_unit.id}/task_definitions/#{test_task_definition.id}/task_pdf.json"
+      assert_equal 200, last_response.status
+      assert_equal File.size(task_sheet), last_response.length
+    end
   end
 
   def test_post_task_pdfs_extracts_task_sheet_into_unit_directory
