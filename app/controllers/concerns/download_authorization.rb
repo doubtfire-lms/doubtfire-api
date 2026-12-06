@@ -51,7 +51,7 @@ module DownloadAuthorization
   def ensure_world_readable(file_path)
     return if file_path.blank? || !File.file?(file_path) || File.world_readable?(file_path)
 
-    FileUtils.chmod(0o644, file_path)
+    FileUtils.chmod('go+r', file_path)
   rescue SystemCallError => e
     Rails.logger.warn("Unable to make #{file_path} readable: #{e.message}")
   end
