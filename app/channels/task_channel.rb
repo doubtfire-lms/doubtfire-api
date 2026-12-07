@@ -8,6 +8,8 @@ class TaskChannel < ApplicationCable::Channel
 
   # A failed broadcast must not fail the request or job that changed the task
   def self.broadcast_event(task, event)
+    return unless Doubtfire::Application.config.cable_live_updates
+
     ActionCable.server.broadcast(stream_name(task.project_id, task.task_definition_id), { event: event })
     ActionCable.server.broadcast(
       ProjectChannel.stream_name(task.project_id),

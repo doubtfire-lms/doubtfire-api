@@ -66,6 +66,8 @@ module AuthenticationHelpers
   end
 
   def set_cable_cookie_in_response(token = nil)
+    token = nil unless Doubtfire::Application.config.cable_live_updates
+
     options = {
       path: '/cable',
       secure: request.ssl? || Rails.env.production?,

@@ -5,6 +5,8 @@ class NotificationChannel < ApplicationCable::Channel
 
   # Tells each recipient's open tabs to refetch their unread count
   def self.broadcast_unread_count_changed(recipient_ids)
+    return unless Doubtfire::Application.config.cable_live_updates
+
     ids = Array(recipient_ids).compact.uniq
     return if ids.empty?
 

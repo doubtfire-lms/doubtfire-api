@@ -42,6 +42,18 @@ may override that default with an empty string.
 | `DF_REDIS_CACHE_URL`        | Redis connection used by the Rails cache. | `redis://localhost:6379/0` |
 | `DF_REDIS_SIDEKIQ_URL`      | Redis connection used by Sidekiq.         | `redis://localhost:6379/1` |
 
+### Live updates
+
+| Variable                     | Purpose                                                         | Default                                       |
+| ---------------------------- | --------------------------------------------------------------- | --------------------------------------------- |
+| `ONTRACK_CABLE_LIVE_UPDATES` | Enable Action Cable and report `liveUpdates: true` in settings. | `true` in development/test; `false` otherwise |
+
+Set `ONTRACK_CABLE_LIVE_UPDATES=true` on the API to enable live updates in
+production. Cable uses the Redis URL from `DF_REDIS_SIDEKIQ_URL`, and the web
+proxy must forward WebSocket requests to `/cable`. When disabled, the web app
+polls unread notification counts every five minutes while the tab is visible
+and refreshes when a hidden tab becomes visible again.
+
 ### Storage and processing
 
 | Variable                              | Purpose                                                          | Default                         |
