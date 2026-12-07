@@ -120,4 +120,20 @@ class TaskPresenceChannelTest < ActionCable::Channel::TestCase
 
     assert_broadcasts(@stream, 1) { unsubscribe }
   end
+
+  def test_each_subscription_keeps_its_own_presence_id
+    stub_connection current_user: @tutor
+    subscribe project_id: @project.id, task_definition_id: @task_definition.id
+
+    perform :viewing
+    first_presence_id = JSON.parse(broadcasts(@stream).last)['presence_id']
+    assert first_presence_id.present?
+
+    unsubscribe
+    assert_equal first_presence_id, JSON.parse(broadcasts(@stream).last)['presence_id']
+
+    subscribe project_id: @project.id, task_definition_id: @task_definition.id
+    perform :viewing
+    assert_not_equal first_presence_id, JSON.parse(broadcasts(@stream).last)['presence_id']
+  end
 end

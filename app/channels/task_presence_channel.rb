@@ -18,6 +18,7 @@ class TaskPresenceChannel < ApplicationCable::Channel
 
     return reject unless @task_definition && authorise?(current_user, @project, :get)
 
+    @presence_id = SecureRandom.uuid
     stream_from self.class.stream_name(@project.id, @task_definition.id) if watcher?
   end
 
@@ -65,10 +66,10 @@ class TaskPresenceChannel < ApplicationCable::Channel
   end
 
   def announce(type, limited: true)
-    return unless @project && announcer?
+    return unless @presence_id && @project && announcer?
     return if limited && !within_rate_limit?
 
-    message = { type: type, user: presence_user }
+    message = { type: type, presence_id: @presence_id, user: presence_user }
     stream_names.each { |stream| ActionCable.server.broadcast(stream, message) }
   end
 
