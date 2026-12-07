@@ -34,6 +34,44 @@ class RoomLayoutsApi < Grape::API
   namespace :campuses do
     route_param :campus_id, type: Integer do
       resource :rooms do
+        desc 'Validate a temporary room and layout'
+        params do
+          requires :building, type: String, allow_blank: false
+          requires :level, type: String, allow_blank: false
+          requires :room_code, type: String, allow_blank: false
+          optional :mask_points, type: Array do
+            requires :x, type: Float
+            requires :y, type: Float
+          end
+          optional :tables, type: Array do
+            requires :label, type: String
+            use :marker_position
+          end
+        end
+        post :preview do
+          building = current_campus.buildings.find_or_initialize_by(code: params[:building].strip)
+          building.full_name = building.code if building.new_record?
+          building.validate!
+          floor = building.building_floors.find_or_initialize_by(code: params[:level].strip)
+          floor.display_name = floor.code if floor.new_record?
+          floor.validate!
+          room = floor.rooms.build(room_code: params[:room_code])
+          room.validate!
+          geometry = declared(params, include_missing: false).slice(:mask_points)
+          layout = room.build_room_layout(created_by: current_user, geometry: geometry)
+          layout.validate!
+          markers = Array(params[:tables]).map do |attrs|
+            marker = layout.room_tables.build(attrs.slice(:label, :x, :y))
+            marker.validate!
+            marker
+          end
+          labels = markers.map { |marker| marker.label.downcase }
+          error!({ error: 'Table labels must be unique within a room.' }, 400) unless labels.uniq == labels
+
+          status 200
+          { building: building.code, level: floor.code, room_code: room.room_code, geometry: layout.geometry }
+        end
+
         desc 'List physical rooms on a campus'
         get do
           rooms = campus_rooms.preload(building_floor: :building).order('buildings.code', 'building_floors.code', :room_code)
@@ -45,9 +83,23 @@ class RoomLayoutsApi < Grape::API
           requires :building, type: String, allow_blank: false
           requires :level, type: String, allow_blank: false
           requires :room_code, type: String, allow_blank: false
+          optional :image, type: File
+          given :image do
+            optional :tables, type: Array do
+              requires :label, type: String, allow_blank: false
+              use :marker_position
+            end
+          end
         end
         post do
           campus = current_campus
+          stored_path = nil
+          upload = params.dig(:image, :tempfile)
+          if upload
+            extension = { 'image/png' => 'png', 'image/jpeg' => 'jpg' }[MimeCheckHelpers.mime_type(upload.path).split(';').first]
+            error!({ error: 'Choose a PNG or JPEG floor plan.' }, 400) unless extension
+            file_key = File.join('room-layouts', "#{SecureRandom.uuid}.#{extension}")
+          end
           room = campus.with_lock do
             building = campus.buildings.find_or_create_by!(code: params[:building].strip) do |record|
               record.full_name = record.code
@@ -55,11 +107,24 @@ class RoomLayoutsApi < Grape::API
             floor = building.building_floors.find_or_create_by!(code: params[:level].strip) do |record|
               record.display_name = record.code
             end
-            floor.rooms.create!(room_code: params[:room_code])
+            record = floor.rooms.create!(room_code: params[:room_code])
+            if upload
+              layout = record.create_room_layout!(created_by: current_user, geometry: { image_file_key: file_key })
+              Array(params[:tables]).each do |marker|
+                layout.room_tables.create!(marker.slice(:label, :x, :y))
+              end
+              stored_path = File.join(FileHelper.student_work_dir, file_key)
+              FileUtils.mkdir_p(File.dirname(stored_path))
+              FileUtils.copy_file(upload.path, stored_path)
+            end
+            record
           end
+          committed = true
           present room, with: Entities::RoomEntity
         rescue ActiveRecord::RecordNotUnique
           error!({ error: 'That room code already exists on this building level.' }, 409)
+        ensure
+          FileUtils.rm_f(stored_path) if stored_path && !committed
         end
 
         route_param :room_id, type: Integer do
