@@ -33,6 +33,21 @@ class RoomLayoutsApi < Grape::API
 
   namespace :campuses do
     route_param :campus_id, type: Integer do
+      desc 'List buildings and their floors for the selected campus'
+      get :buildings do
+        current_campus.buildings.order(:code).preload(:building_floors).map do |building|
+          {
+            code: building.code,
+            full_name: building.full_name,
+            address_line_1: building.address_line_1,
+            address_line_2: building.address_line_2,
+            floors: building.building_floors.sort_by(&:code).map do |floor|
+              { code: floor.code, display_name: floor.display_name }
+            end
+          }
+        end
+      end
+
       resource :rooms do
         desc 'Validate a temporary room and layout'
         params do
