@@ -29,6 +29,22 @@ class RoomLayoutsApi < Grape::API
       rooms.joins(:room_layout).where("JSON_VALUE(room_layouts.geometry, '$.image_file_key') IS NOT NULL")
     end
 
+    def update_room_details!(room, details)
+      campus = Campus.find(details[:campus_id])
+      building = campus.buildings.find_or_initialize_by(code: details[:building].strip)
+      name = details[:building_name].strip
+      if building.new_record? || building.id == room.building.id || building.full_name == building.code
+        building.update!(full_name: name)
+      elsif building.full_name != name
+        error!({ error: "Use the saved building name: #{building.full_name}." }, 400)
+      end
+
+      floor = building.building_floors.find_or_create_by!(code: details[:level].strip) do |record|
+        record.display_name = record.code
+      end
+      room.update!(building_floor: floor, room_code: details[:room_code])
+    end
+
     params :marker_position do
       requires :x, type: BigDecimal
       requires :y, type: BigDecimal
@@ -142,15 +158,24 @@ class RoomLayoutsApi < Grape::API
             floor = building.building_floors.find_or_create_by!(code: params[:level].strip) do |record|
               record.display_name = record.code
             end
-            record = floor.rooms.create!(room_code: params[:room_code])
+            record = floor.rooms.find_or_initialize_by(room_code: params[:room_code].strip)
+            if record.new_record?
+              record.save!
+            elsif !upload
+              raise ActiveRecord::RecordNotUnique
+            end
+
             if upload
-              layout = record.create_room_layout!(created_by: current_user, geometry: { image_file_key: file_key })
-              Array(params[:tables]).each do |marker|
-                layout.room_tables.create!(marker.slice(:label, :x, :y))
+              record.with_lock do
+                raise ActiveRecord::RecordNotUnique if record.room_layout
+                layout = record.create_room_layout!(created_by: current_user, geometry: { image_file_key: file_key })
+                Array(params[:tables]).each do |marker|
+                  layout.room_tables.create!(marker.slice(:label, :x, :y))
+                end
+                stored_path = File.join(FileHelper.student_work_dir, file_key)
+                FileUtils.mkdir_p(File.dirname(stored_path))
+                FileUtils.copy_file(upload.path, stored_path)
               end
-              stored_path = File.join(FileHelper.student_work_dir, file_key)
-              FileUtils.mkdir_p(File.dirname(stored_path))
-              FileUtils.copy_file(upload.path, stored_path)
             end
             record
           end
@@ -185,6 +210,39 @@ class RoomLayoutsApi < Grape::API
               sendfile path
             end
 
+            desc 'Delete a saved image layout and its tables'
+            params do
+              requires :layout_id, type: Integer
+              requires :tables_revision, type: String, allow_blank: false
+            end
+            delete do
+              room = current_room
+              key = room.with_lock do
+                layout = RoomLayout.find_by!(room: room, id: params[:layout_id])
+                layout.with_lock do
+                  image_key = layout.image_file_key.to_s
+                  error!({ error: 'This room has no saved image layout.' }, 404) if image_key.blank?
+                  if layout.tables_revision != params[:tables_revision]
+                    error!({ error: 'The saved tables changed. Reopen the layout before deleting it.' }, 409)
+                  end
+
+                  layout.destroy!
+                  image_key
+                end
+              end
+              if RoomPlanImage::FILE_KEY.match?(key)
+                begin
+                  File.delete(File.join(FileHelper.student_work_dir, key))
+                rescue Errno::ENOENT
+                  # The image was already absent.
+                rescue SystemCallError => e
+                  Rails.logger.warn("Unable to remove deleted room layout image: #{e.class}")
+                end
+              end
+              status 204
+              body false
+            end
+
             desc 'Create or update the geometry of the room layout'
             params { requires :geometry, type: Hash }
             put do
@@ -200,6 +258,66 @@ class RoomLayoutsApi < Grape::API
             end
 
             resource :tables do
+              desc 'Save room details and tables for an existing image layout'
+              params do
+                requires :tables_revision, type: String, allow_blank: false
+                optional :room_details, type: Hash do
+                  requires :campus_id, type: Integer
+                  requires :building, type: String, allow_blank: false
+                  requires :building_name, type: String, allow_blank: false
+                  requires :level, type: String, allow_blank: false
+                  requires :room_code, type: String, allow_blank: false
+                end
+                requires :tables, type: Array do
+                  optional :id, type: Integer
+                  requires :label, type: String, allow_blank: false
+                  use :marker_position
+                end
+              end
+              put do
+                room = current_room
+                layout = room.with_lock do
+                  if room.campus.id != params[:campus_id]
+                    error!({ error: 'The room moved to another campus. Reopen it before editing again.' }, 409)
+                  end
+
+                  drawing = RoomLayout.find_by!(room: room)
+                  drawing.with_lock do
+                    error!({ error: 'This room has no saved image layout.' }, 404) if drawing.image_file_key.blank?
+
+                    existing = drawing.room_tables.index_by(&:id)
+                    if drawing.tables_revision != params[:tables_revision]
+                      error!({ error: 'The saved tables changed. Cancel and reopen the layout before editing again.' }, 409)
+                    end
+
+                    tables = declared(params, include_missing: false)[:tables]
+                    ids = tables.filter_map { |table| table[:id] }
+                    unless ids.uniq == ids && (ids - existing.keys).empty?
+                      error!({ error: 'Each existing table must belong to this layout and appear only once.' }, 400)
+                    end
+
+                    details = params[:room_details]
+                    update_room_details!(room, details) if details
+
+                    (existing.keys - ids).each { |id| existing.fetch(id).destroy! }
+                    # Release the old labels first so two retained tables can swap labels.
+                    tables.each do |table|
+                      marker = existing[table[:id]]
+                      marker.update!(label: SecureRandom.uuid) if marker && marker.label != table[:label].strip
+                    end
+                    tables.each do |table|
+                      marker = existing[table[:id]] || drawing.room_tables.build
+                      marker.update!(table.slice(:label, :x, :y))
+                    end
+                    drawing.room_tables.reload
+                  end
+                  drawing
+                end
+                present layout, with: Entities::RoomLayoutEntity
+              rescue ActiveRecord::RecordNotUnique
+                error!({ error: 'The room code or a table label is already in use.' }, 400)
+              end
+
               desc 'Place a table on the room layout'
               params do
                 use :marker_position

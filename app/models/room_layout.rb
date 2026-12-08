@@ -19,6 +19,11 @@ class RoomLayout < ApplicationRecord
     number.to_s
   end
 
+  def tables_revision
+    values = room_tables.map { |table| [table.id, table.label, table.x, table.y] }
+    Digest::SHA256.hexdigest([id, values].to_json)
+  end
+
   private
 
   def validate_geometry
