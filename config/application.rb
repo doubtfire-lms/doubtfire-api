@@ -6,6 +6,7 @@ require 'csv'
 require 'yaml'
 require 'bunny-pub-sub/services_manager'
 require_relative '../app/middleware/sentry_tunnel_middleware'
+require_relative '../app/middleware/slow_request_watchdog'
 
 # Precompile assets before deploying to production
 if defined?(Bundler)
@@ -374,6 +375,9 @@ module Doubtfire
                               .uniq
 
     config.middleware.insert_before Rack::MethodOverride, SentryTunnelMiddleware
+    if Integer(ENV.fetch('DF_SLOW_REQUEST_WATCHDOG_SECONDS', '0')).positive?
+      config.middleware.insert_before Rack::MethodOverride, SlowRequestWatchdog
+    end
 
     config.middleware.insert_before Warden::Manager, Rack::Cors do
       allow do
