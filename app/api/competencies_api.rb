@@ -104,6 +104,16 @@ class CompetenciesApi < Grape::API
       }
     end
 
+    def unit_definition_assignment_data(unit)
+      {
+        unit_id: unit.id,
+        unit_definition_id: unit.unit_definition_id,
+        code: unit.code,
+        name: unit.name,
+        description: unit.description
+      }
+    end
+
     def replace_requirements!(owner, association_name, level_ids)
       levels = SkillLevel.includes(skill: :skill_framework).where(id: level_ids).index_by(&:id)
       error!({ error: 'An unknown skill level was selected' }, 422) unless levels.length == level_ids.uniq.length
@@ -423,12 +433,11 @@ class CompetenciesApi < Grape::API
     unit = Unit.find(params[:unit_id])
     error!({ error: 'Not authorised to view this unit' }, 403) unless authorise?(current_user, unit, :get_unit)
 
-    {
-      unit_definition_id: unit.unit_definition_id,
+    unit_definition_assignment_data(unit).merge(
       options: UnitDefinition.where(code: unit.code).includes(:unit_definition_skill_requirements).order(:version).map do |definition|
         { id: definition.id, name: definition.name, version: definition.version, required_skill_count: definition.unit_definition_skill_requirements.size }
       end
-    }
+    )
   end
 
   desc 'Assign a unit offering to a unit definition version'
@@ -445,7 +454,7 @@ class CompetenciesApi < Grape::API
     unit.reload
     error!({ error: 'The unit definition update did not persist' }, 409) unless unit.unit_definition_id == definition.id
 
-    { unit_id: unit.id, unit_definition_id: unit.unit_definition_id }
+    unit_definition_assignment_data(unit)
   end
 
   desc 'Unlink a unit offering from its unit definition version'
@@ -456,7 +465,7 @@ class CompetenciesApi < Grape::API
     unit.reload
     error!({ error: 'The unit definition unlink did not persist' }, 409) unless unit.unit_definition_id.nil?
 
-    { unit_id: unit.id, unit_definition_id: nil }
+    unit_definition_assignment_data(unit)
   end
 
   desc 'Suggest skills for a unit from its definition and courses'

@@ -253,7 +253,7 @@ class Unit < ApplicationRecord
 
   before_validation :default_last_teaching_date, on: :create
   before_validation :sync_last_teaching_date_with_end_date, on: :update
-  before_validation :detach_mismatched_unit_definition, if: -> { will_save_change_to_code? || will_save_change_to_unit_definition_id? }
+  before_validation :sync_details_from_unit_definition, if: :unit_definition
 
   validate :validate_end_date_after_start_date
   validate :validate_last_teaching_date
@@ -665,8 +665,10 @@ class Unit < ApplicationRecord
     self.last_teaching_date ||= teaching_period&.last_teaching_date || end_date&.to_date
   end
 
-  def detach_mismatched_unit_definition
-    self.unit_definition = nil if unit_definition && unit_definition.code != code
+  def sync_details_from_unit_definition
+    self.code = unit_definition.code
+    self.name = unit_definition.name
+    self.description = unit_definition.description.presence || unit_definition.name
   end
 
   def sync_last_teaching_date_with_end_date

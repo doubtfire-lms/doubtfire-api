@@ -52,10 +52,42 @@ class CompetenciesApiTest < ActiveSupport::TestCase
 
     assert_equal 200, last_response.status, last_response_body
     assert_equal target.id, last_response_body.fetch('unit_definition_id')
+    assert_equal target.name, last_response_body.fetch('name')
+    assert_equal target.name, last_response_body.fetch('description')
     assert_equal target.id, unit.reload.unit_definition_id
+    assert_equal target.name, unit.name
+    assert_equal target.name, unit.description
     assert_equal target.id, another_offering.reload.unit_definition_id
 
     get "/api/units/#{unit.id}/unit_definition"
     assert_equal target.id, last_response_body.fetch('unit_definition_id')
+  end
+
+  def test_linked_unit_details_follow_definition_edits_and_remain_after_unlinking
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, outcome_count: 0)
+    definition = UnitDefinition.create!(code: unit.code, name: 'Original name',
+                                        description: 'Original description', version: '2027-S1')
+    unit.update!(unit_definition: definition)
+    add_auth_header_for(user: FactoryBot.create(:user, :admin))
+
+    put_json "/api/unit_definitions/#{definition.id}", {
+      unit_definition: { name: 'Updated name', description: 'Updated description' }
+    }
+
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal 'Updated name', unit.reload.name
+    assert_equal 'Updated description', unit.description
+
+    unit.update!(code: 'STALE100', name: 'Stale name', description: 'Stale description')
+    assert_equal definition.code, unit.reload.code
+    assert_equal 'Updated name', unit.reload.name
+    assert_equal 'Updated description', unit.description
+
+    delete "/api/units/#{unit.id}/unit_definition"
+
+    assert_equal 200, last_response.status, last_response_body
+    assert_nil unit.reload.unit_definition_id
+    assert_equal 'Updated name', unit.name
+    assert_equal 'Updated description', unit.description
   end
 end
