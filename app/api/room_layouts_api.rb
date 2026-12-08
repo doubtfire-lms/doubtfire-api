@@ -25,10 +25,21 @@ class RoomLayoutsApi < Grape::API
       RoomLayout.find_by!(room: current_room)
     end
 
+    def rooms_with_images(rooms)
+      rooms.joins(:room_layout).where("JSON_VALUE(room_layouts.geometry, '$.image_file_key') IS NOT NULL")
+    end
+
     params :marker_position do
       requires :x, type: BigDecimal
       requires :y, type: BigDecimal
     end
+  end
+
+  desc 'List rooms with saved image layouts across campuses'
+  get '/rooms/image_layouts' do
+    rooms = Room.joins(building_floor: :building).preload(building_floor: :building)
+                .order('buildings.campus_id', 'buildings.code', 'building_floors.code', :room_code)
+    present rooms_with_images(rooms), with: Entities::RoomEntity
   end
 
   namespace :campuses do
@@ -88,8 +99,10 @@ class RoomLayoutsApi < Grape::API
         end
 
         desc 'List physical rooms on a campus'
+        params { optional :image_only, type: Boolean }
         get do
           rooms = campus_rooms.preload(building_floor: :building).order('buildings.code', 'building_floors.code', :room_code)
+          rooms = rooms_with_images(rooms) if params[:image_only]
           present rooms, with: Entities::RoomEntity
         end
 
@@ -111,8 +124,9 @@ class RoomLayoutsApi < Grape::API
           stored_path = nil
           upload = params.dig(:image, :tempfile)
           if upload
-            extension = { 'image/png' => 'png', 'image/jpeg' => 'jpg' }[MimeCheckHelpers.mime_type(upload.path).split(';').first]
-            error!({ error: 'Choose a PNG or JPEG floor plan.' }, 400) unless extension
+            error!({ error: 'Room plans must be 10 MB or smaller.' }, 400) if upload.size > 10.megabytes
+            extension = RoomPlanImage.upload_extension(upload.path)
+            error!({ error: 'Choose a PNG, JPEG, or self-contained SVG with basic shapes and presentation attributes.' }, 400) unless extension
             file_key = File.join('room-layouts', "#{SecureRandom.uuid}.#{extension}")
           end
           room = campus.with_lock do
@@ -149,12 +163,30 @@ class RoomLayoutsApi < Grape::API
               present current_layout, with: Entities::RoomLayoutEntity
             end
 
+            desc 'Download the image attached to the room layout'
+            get :image do
+              key = current_layout.image_file_key.to_s
+              match = RoomPlanImage::FILE_KEY.match(key)
+              error!({ error: 'Room image unavailable.' }, 404) unless match
+              path = File.join(FileHelper.student_work_dir, key)
+              error!({ error: 'Room image unavailable.' }, 404) unless File.file?(path)
+
+              content_type RoomPlanImage::TYPES.fetch(match[1])
+              header 'Cache-Control', 'private, no-store'
+              header 'Content-Security-Policy', "sandbox; default-src 'none'"
+              header 'X-Content-Type-Options', 'nosniff'
+              env['api.format'] = :binary
+              sendfile path
+            end
+
             desc 'Create or update the geometry of the room layout'
             params { requires :geometry, type: Hash }
             put do
               room = current_room
               layout = room.with_lock do
                 drawing = room.room_layout || room.build_room_layout(created_by: current_user)
+                key = params[:geometry]['image_file_key']
+                error!({ error: 'Upload a room plan to set its file reference.' }, 400) if key && key != drawing.image_file_key
                 drawing.update!(geometry: params[:geometry])
                 drawing
               end

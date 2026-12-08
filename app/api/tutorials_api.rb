@@ -63,7 +63,7 @@ class TutorialsApi < Grape::API
     requires :tutorial, type: Hash do
       requires :unit_id,              type: Integer,  desc: 'Id of the unit'
       requires :tutor_id,             type: Integer,  desc: 'Id of the tutor'
-      optional :campus_id,            type: Integer,  desc: 'Id of the campus',                               allow_blank: true
+      optional :campus_id,            type: Integer,  desc: 'Id of the campus', allow_blank: true
       optional :room_id,              type: Integer,  desc: 'Id of the physical room'
       requires :capacity,             type: Integer,  desc: 'Capacity of the tutorial',                       allow_blank: false
       requires :abbreviation,         type: String,   desc: 'The tutorials code',                             allow_blank: false
