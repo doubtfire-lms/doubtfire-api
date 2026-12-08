@@ -1,0 +1,25 @@
+class NotificationChannel < ApplicationCable::Channel
+  def self.stream_name(user_id)
+    "notifications:#{user_id}"
+  end
+
+  # Tells each recipient's open tabs to refetch their unread count
+  def self.broadcast_unread_count_changed(recipient_ids)
+    return unless Doubtfire::Application.config.cable_live_updates
+
+    ids = Array(recipient_ids).compact.uniq
+    return if ids.empty?
+
+    # Wait for any open transaction so the refetch sees the committed count
+    ActiveRecord.after_all_transactions_commit do
+      ids.each { |id| ActionCable.server.broadcast(stream_name(id), { event: 'unread_count_changed' }) }
+    rescue StandardError => e
+      # A failed broadcast must not fail the request or job that changed the notifications
+      Rails.logger.error("NotificationChannel broadcast failed for users #{ids.join(',')}: #{e.message}")
+    end
+  end
+
+  def subscribed
+    stream_from self.class.stream_name(current_user.id)
+  end
+end
