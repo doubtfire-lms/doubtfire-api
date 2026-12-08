@@ -46,7 +46,8 @@ class TaskComment < ApplicationRecord
     Notification.create_for_task_comment(self)
   end
 
-  after_commit :broadcast_comment_created, on: :create
+  # Attachment comments are saved before their files are written; they broadcast once ready.
+  after_commit :broadcast_comment_created, on: :create, unless: -> { %w[audio image pdf].include?(content_type) }
 
   # Delete action - before dependent association
   before_destroy :rewind_comment_read_cursors, prepend: true
@@ -140,9 +141,12 @@ class TaskComment < ApplicationRecord
       FileUtils.mv file_upload["tempfile"].path, attachment_path
     end
 
-    FileUtils.chmod(0o644, attachment_path) if File.file?(attachment_path)
+    return false unless File.file?(attachment_path)
+
+    FileUtils.chmod(0o644, attachment_path)
     file_upload["tempfile"].unlink
 
+    ActiveRecord.after_all_transactions_commit { broadcast_comment_created }
     true
   end
 

@@ -56,6 +56,27 @@ class TaskChannelTest < ActionCable::Channel::TestCase
     end
   end
 
+  def test_attachment_comment_broadcasts_after_file_is_ready
+    task = @project.task_for_task_definition(@task_definition)
+    upload = Tempfile.new(['task-comment', '.pdf'])
+    FileUtils.cp(Rails.root.join('test_files/submissions/00_question.pdf'), upload.path)
+    events = []
+
+    TaskChannel.stub(:broadcast_event, lambda { |broadcast_task, event|
+      events << [broadcast_task.id, event, File.file?(TaskComment.last.attachment_path)]
+    }) do
+      comment = task.add_comment_with_attachment(
+        @unit.main_convenor_user,
+        { filename: 'comment.pdf', 'tempfile' => upload }
+      )
+    end
+
+    assert_equal [[task.id, 'comment_created', true]], events
+  ensure
+    comment&.destroy!
+    upload&.close!
+  end
+
   def test_submission_processed_broadcasts_to_task_stream
     task = @project.task_for_task_definition(@task_definition)
 
