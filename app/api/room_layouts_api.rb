@@ -66,8 +66,8 @@ class RoomLayoutsApi < Grape::API
           {
             code: building.code,
             full_name: building.full_name,
-            address_line_1: building.address_line_1,
-            address_line_2: building.address_line_2,
+            address_line1: building.address_line1,
+            address_line2: building.address_line2,
             floors: building.building_floors.sort_by(&:code).map do |floor|
               { code: floor.code, display_name: floor.display_name }
             end

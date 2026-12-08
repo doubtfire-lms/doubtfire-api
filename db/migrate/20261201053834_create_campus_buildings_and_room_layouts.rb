@@ -4,8 +4,8 @@ class CreateCampusBuildingsAndRoomLayouts < ActiveRecord::Migration[8.0]
       t.references :campus, null: false, foreign_key: true, index: false
       t.string :code, null: false, limit: 100
       t.string :full_name, null: false
-      t.string :address_line_1
-      t.string :address_line_2
+      t.string :address_line1
+      t.string :address_line2
 
       t.timestamps
       t.index [:campus_id, :code], unique: true

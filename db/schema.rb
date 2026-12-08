@@ -57,8 +57,8 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.bigint "campus_id", null: false
     t.string "code", limit: 100, null: false
     t.string "full_name", null: false
-    t.string "address_line_1"
-    t.string "address_line_2"
+    t.string "address_line1"
+    t.string "address_line2"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["campus_id", "code"], name: "index_buildings_on_campus_id_and_code", unique: true
