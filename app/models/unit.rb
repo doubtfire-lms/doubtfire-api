@@ -1898,7 +1898,8 @@ class Unit < ApplicationRecord
   #   end
   # end
 
-  def add_tutorial(day, time, location, tutor, campus, capacity, abbrev, tutorial_stream = nil, room: nil)
+  # Keep the existing positional arguments for tutorial creation callers.
+  def add_tutorial(day, time, location, tutor, campus, capacity, abbrev, tutorial_stream = nil, room: nil) # rubocop:disable Metrics/ParameterLists
     tutor_role = unit_roles.where('user_id=:user_id', user_id: tutor.id).first
     return nil if tutor_role.nil? || tutor_role.role == Role.student
 

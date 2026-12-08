@@ -1,7 +1,7 @@
 class RoomLayout < ApplicationRecord
   belongs_to :room
   belongs_to :created_by, class_name: 'User'
-  has_many :room_tables, -> { order(:id) }, dependent: :destroy
+  has_many :room_tables, -> { order(:id) }, inverse_of: :room_layout, dependent: :destroy
 
   attribute :geometry, :json
 
