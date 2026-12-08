@@ -182,6 +182,89 @@ class RoomLayoutsApi < Grape::API
     present rooms, with: Entities::RoomEntity, include_layout_kind: true
   end
 
+  desc 'Open the floor plan containing a saved room mask'
+  params do
+    requires :campus_id, :room_id, type: Integer
+  end
+  get '/campuses/:campus_id/rooms/:room_id/floor_plan' do
+    layout = current_layout
+    plan_id = layout.geometry['plan_id']
+    error!({ error: 'This room has no saved floor plan.' }, 404) if plan_id.blank?
+    plan = FloorPlanSnapshot.new(layout.room.building_floor, plan_id)
+    error!({ error: 'This floor plan has no saved layers.' }, 404) if plan.layers.empty?
+    plan.document.merge(selectedRoomId: layout.geometry.fetch('id'), revision: plan.revision)
+  end
+
+  desc 'Download a protected floor drawing layer'
+  params do
+    requires :campus_id, :room_id, :layer_id, type: Integer
+  end
+  get '/campuses/:campus_id/rooms/:room_id/floor_plan/layers/:layer_id' do
+    layout = current_layout
+    layer = layout.room.building_floor.floor_plan_layers.find(params[:layer_id])
+    plan_id = layout.geometry['plan_id']
+    key = layer.file_key
+    unless plan_id.present? && layer.alignment&.fetch('plan_id', nil) == plan_id &&
+           key.match?(%r{\Afloor-plans/[0-9a-f-]{36}\.(?:png|jpg|svg|img)\z})
+      error!({ error: 'Floor layer unavailable.' }, 404)
+    end
+    path = File.join(FileHelper.student_work_dir, key)
+    error!({ error: 'Floor layer unavailable.' }, 404) unless File.file?(path)
+    content_type RoomPlanImage::TYPES.fetch(File.extname(key).delete_prefix('.')) { MimeCheckHelpers.mime_type(path).split(';').first }
+    header 'Content-Disposition', 'attachment'
+    header 'Cache-Control', 'private, no-store'
+    header 'Content-Security-Policy', "sandbox; default-src 'none'"
+    header 'X-Content-Type-Options', 'nosniff'
+    env['api.format'] = :binary
+    sendfile path
+  end
+
+  desc 'Save a floor drawing and its room masks'
+  params do
+    requires :campus_id, type: Integer
+    requires :plan, type: Hash, coerce_with: ->(value) { JSON.parse(value).with_indifferent_access } do
+      requires :id, type: String, allow_blank: false
+      requires :building, type: String, allow_blank: false
+      requires :level, type: String, allow_blank: false
+      optional :revision, type: String, allow_blank: false
+      optional :fullName, type: String
+      optional :addressLine1, type: String
+      optional :addressLine2, type: String
+      requires :layers, type: Array, allow_blank: false do
+        requires :id, type: String, allow_blank: false
+        requires :name, type: String, allow_blank: false
+        requires :width, :height, :rotation, :scale, :offsetX, :offsetY, :opacity, type: Float
+        requires :visible, type: Boolean
+      end
+      requires :rooms, type: Array, allow_blank: false do
+        requires :id, :name, type: String, allow_blank: false
+        requires :points, type: Array, allow_blank: false do
+          requires :x, :y, type: Float
+        end
+        optional :tables, type: Array do
+          requires :number, type: Integer
+          optional :label, type: String
+          requires :layerId, type: String
+          requires :edges, type: Array[Integer], allow_blank: false
+          requires :anchor, type: Hash do
+            requires :x, :y, type: Float
+          end
+        end
+      end
+    end
+    optional :uploads, type: Hash
+  end
+  put '/campuses/:campus_id/floor_plan' do
+    plan = declared(params, include_missing: false)[:plan]
+    { revision: FloorPlanSave.new(current_campus, current_user, plan, params[:uploads] || {}).save! }
+  rescue FloorPlanSave::Stale => e
+    error!({ error: e.message }, 409)
+  rescue FloorPlanSave::Invalid => e
+    error!({ error: e.message }, 400)
+  rescue FloorPlanSave::Conflict, ActiveRecord::RecordNotUnique
+    error!({ error: 'A different floor plan or room layout already exists at this location.' }, 409)
+  end
+
   namespace :campuses do
     route_param :campus_id, type: Integer do
       desc 'List buildings and their floors for the selected campus'
@@ -190,44 +273,6 @@ class RoomLayoutsApi < Grape::API
       end
 
       resource :rooms do
-        desc 'Validate a temporary room and layout'
-        params do
-          requires :building, type: String, allow_blank: false
-          requires :level, type: String, allow_blank: false
-          requires :room_code, type: String, allow_blank: false
-          optional :mask_points, type: Array do
-            requires :x, type: Float
-            requires :y, type: Float
-          end
-          optional :tables, type: Array do
-            requires :label, type: String
-            use :marker_position
-          end
-        end
-        post :preview do
-          building = current_campus.buildings.find_or_initialize_by(code: params[:building].strip)
-          building.full_name = building.code if building.new_record?
-          building.validate!
-          floor = building.building_floors.find_or_initialize_by(code: params[:level].strip)
-          floor.display_name = floor.code if floor.new_record?
-          floor.validate!
-          room = floor.rooms.build(room_code: params[:room_code])
-          room.validate!
-          geometry = declared(params, include_missing: false).slice(:mask_points)
-          layout = room.build_room_layout(created_by: current_user, geometry: geometry)
-          layout.validate!
-          markers = Array(params[:tables]).map do |attrs|
-            marker = layout.room_tables.build(attrs.slice(:label, :x, :y))
-            marker.validate!
-            marker
-          end
-          labels = markers.map { |marker| marker.label.downcase }
-          error!({ error: 'Table labels must be unique within a room.' }, 400) unless labels.uniq == labels
-
-          status 200
-          { building: building.code, level: floor.code, room_code: room.room_code, geometry: layout.geometry }
-        end
-
         desc 'List physical rooms on a campus'
         params { optional :image_only, type: Boolean }
         get do
