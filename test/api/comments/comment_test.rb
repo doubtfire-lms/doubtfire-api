@@ -2,6 +2,7 @@ require 'test_helper'
 require 'tmpdir'
 
 class CommentTest < ActiveSupport::TestCase
+  include ActionCable::TestHelper
   include Rack::Test::Methods
   include ActiveSupport::Testing::TimeHelpers
   include TestHelpers::AuthHelper
@@ -233,14 +234,33 @@ class CommentTest < ActiveSupport::TestCase
     assert_equal 201, last_response.status
 
     comment_id = last_response_body['id']
+    stream_name = TaskChannel.stream_name(project.id, task_definition.id)
 
     travel_to 9.minutes.from_now do
-      put_json "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments/#{comment_id}", comment: 'Edited comment'
-      assert_equal 200, last_response.status, last_response.body
+      assert_broadcast_on(stream_name, { event: 'comment_created' }) do
+        put_json "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments/#{comment_id}", comment: 'Edited comment'
+        assert_equal 200, last_response.status, last_response.body
+      end
     end
 
     assert_equal 'Edited comment', TaskComment.find(comment_id).read_attribute(:comment)
     assert_equal 'Edited comment', last_response_body['comment']
+  end
+
+  def test_deleting_comment_broadcasts_to_task_stream
+    project = Project.first
+    task_definition = project.unit.task_definitions.first
+    task = project.task_for_task_definition(task_definition)
+    comment = task.add_text_comment(project.student, 'Delete me')
+    stream_name = TaskChannel.stream_name(project.id, task_definition.id)
+    add_auth_header_for(user: project.student)
+
+    assert_broadcast_on(stream_name, { event: 'comment_created' }) do
+      delete_json "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments/#{comment.id}"
+      assert_equal 200, last_response.status, last_response.body
+    end
+
+    assert_not TaskComment.exists?(comment.id)
   end
 
   def test_student_cannot_edit_own_comment_after_10_minutes
