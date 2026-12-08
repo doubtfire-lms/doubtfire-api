@@ -271,7 +271,7 @@ class Project < ApplicationRecord
 
   def user_role(user)
     if user.present? && unit.tutors.where(id: user.id).count != 0 then :tutor
-    elsif user == student then :student
+    elsif enrolled && user == student then :student
     elsif user.present? && user.role.id == Role.admin_id then :admin
     elsif user.present? && user.role.id == Role.auditor_id then :auditor
     else nil
