@@ -2,6 +2,143 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-42](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-41...v11.1.0-42) (2026-12-07)
+
+## [11.1.0-41](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-40...v11.1.0-41) (2026-12-06)
+
+
+### Features
+
+* expose the submission file size limit in settings ([e28b2a9](https://github.com/b0ink/doubtfire-deploy/commit/e28b2a97d6e03446ce1be782026b467463d0e0e6))
+
+## [11.1.0-40](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-39...v11.1.0-40) (2026-12-06)
+
+
+### Bug Fixes
+
+* keep existing permissions when making served files readable ([6d1e037](https://github.com/b0ink/doubtfire-deploy/commit/6d1e037e2aaeea77737adb7999892792eb1e6626))
+* make files readable before serving them through Caddy ([e016bef](https://github.com/b0ink/doubtfire-deploy/commit/e016bef86a08ec3ebaa016760797593112ccc502))
+
+## [11.1.0-39](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-38...v11.1.0-39) (2026-12-06)
+
+
+### Bug Fixes
+
+* default unit roles to active units and teaching periods ([#815](https://github.com/b0ink/doubtfire-deploy/issues/815)) ([f500110](https://github.com/b0ink/doubtfire-deploy/commit/f500110cd14ada694616f7413891686e0145ccfe))
+* set readable permissions for imported files ([#814](https://github.com/b0ink/doubtfire-deploy/issues/814)) ([68ba5cd](https://github.com/b0ink/doubtfire-deploy/commit/68ba5cdd3a0f12c759b4e5d2531d88f74067f12a))
+
+## [11.1.0-38](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-37...v11.1.0-38) (2026-12-04)
+
+
+### Features
+
+* add admin timetable endpoint for tutorials in active units ([#813](https://github.com/b0ink/doubtfire-deploy/issues/813)) ([1e63021](https://github.com/b0ink/doubtfire-deploy/commit/1e63021c236bc5ed66ae59ee395a07c4d8c9997c))
+* pagination helper ([#812](https://github.com/b0ink/doubtfire-deploy/issues/812)) ([ea93dda](https://github.com/b0ink/doubtfire-deploy/commit/ea93dda195a0d02a630b837b2bd7aab593be17e5))
+
+
+### Bug Fixes
+
+* cap tii action log on every save ([54be575](https://github.com/b0ink/doubtfire-deploy/commit/54be575e1bd3f1e79f8b23d9941e53c2ccb5fa7d))
+* prevent impossible assess in portfolio-only prerequisites ([#809](https://github.com/b0ink/doubtfire-deploy/issues/809)) ([5f82ff8](https://github.com/b0ink/doubtfire-deploy/commit/5f82ff895d339c24e2c59aebb2f8a02a285eacf7))
+* search displayed Turnitin action descriptions ([3e5a764](https://github.com/b0ink/doubtfire-deploy/commit/3e5a76429ca5995c02dec7d57f563aab12815f1a))
+* speed up loading a unit's student list ([3692b80](https://github.com/b0ink/doubtfire-deploy/commit/3692b80ef2a05cc8316a5035f6ffef2b6261245f))
+* speed up loading the tutor task inbox ([b45ba25](https://github.com/b0ink/doubtfire-deploy/commit/b45ba25ee0bf7e2195b66adae3eee0b8ae7906be))
+
+## [11.1.0-37](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-36...v11.1.0-37) (2026-12-03)
+
+
+### Features
+
+* add optional puma stats logging ([888ae6b](https://github.com/b0ink/doubtfire-deploy/commit/888ae6b0212f82bfd5a03e85c270aeb6dd746c53))
+
+## [11.1.0-36](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-35...v11.1.0-36) (2026-12-03)
+
+
+### Features
+
+* log puma thread usage and request backlog every minute ([ae2a3bf](https://github.com/b0ink/doubtfire-deploy/commit/ae2a3bfaff72d66bdf4bcb6dfd4c6af344b2622b))
+
+## [11.1.0-35](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-34...v11.1.0-35) (2026-12-03)
+
+
+### Bug Fixes
+
+* resend turnitin eula acceptance after a username change ([6d53c56](https://github.com/b0ink/doubtfire-deploy/commit/6d53c5662851ac1b3d9ed2d1f1a91f6c8aff47f9))
+* sign users out when their username changes ([91d9388](https://github.com/b0ink/doubtfire-deploy/commit/91d9388ef094cfc7b89e75fd9020165daaf99fee))
+* speed up user responses by reading the cached Turnitin EULA version first ([e3d5486](https://github.com/b0ink/doubtfire-deploy/commit/e3d5486b9e65e2c04a7ef3f91b50d181058e8cdd))
+
+## [11.1.0-34](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-33...v11.1.0-34) (2026-12-03)
+
+## [11.1.0-33](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-32...v11.1.0-33) (2026-12-03)
+
+
+### Bug Fixes
+
+* correct typo in tii eula error handling ([bbcb19e](https://github.com/b0ink/doubtfire-deploy/commit/bbcb19ea40e1285c0d40c322d5d3016a8b728f7f))
+
+## [11.1.0-32](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-31...v11.1.0-32) (2026-12-03)
+
+
+### Bug Fixes
+
+* avoid reading content site archives when loading unit details ([0d854b1](https://github.com/b0ink/doubtfire-deploy/commit/0d854b179e981e88102a88ad5646acaecd7ca94f))
+* create content site archive directory before replacing an upload ([57925ed](https://github.com/b0ink/doubtfire-deploy/commit/57925ed09030625e9f65f12c132a371386defe60))
+
+## [11.1.0-31](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-30...v11.1.0-31) (2026-12-03)
+
+
+### Bug Fixes
+
+* add Grape entity parser for Swagger docs ([03f638c](https://github.com/b0ink/doubtfire-deploy/commit/03f638cbbb6cd8f5c674eae3129ed6ce6e519d76))
+* remove N+1 queries when loading unit details ([#808](https://github.com/b0ink/doubtfire-deploy/issues/808)) ([482e010](https://github.com/b0ink/doubtfire-deploy/commit/482e0105e933cd6fc2ce80c759ac2b956cafa431))
+
+## [11.1.0-30](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-29...v11.1.0-30) (2026-12-02)
+
+
+### Bug Fixes
+
+* count all task statuses in project task stats ([#806](https://github.com/b0ink/doubtfire-deploy/issues/806)) ([25e1a98](https://github.com/b0ink/doubtfire-deploy/commit/25e1a989e64a68aa77046f237083f845630a89a7))
+
+## [11.1.0-29](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-28...v11.1.0-29) (2026-12-02)
+
+
+### Bug Fixes
+
+* send username change alerts through Sidekiq ([526494d](https://github.com/b0ink/doubtfire-deploy/commit/526494d68ead8b18b6f9a1c9cf6942c1c2ee0985))
+
+## [11.1.0-28](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-27...v11.1.0-28) (2026-12-02)
+
+
+### Features
+
+* staff grant extension ([#801](https://github.com/b0ink/doubtfire-deploy/issues/801)) ([e40befe](https://github.com/b0ink/doubtfire-deploy/commit/e40befe42bf09a2fcbc391c3c39def91fb3a515c)), closes [#565](https://github.com/b0ink/doubtfire-deploy/issues/565) [#565](https://github.com/b0ink/doubtfire-deploy/issues/565) [#565](https://github.com/b0ink/doubtfire-deploy/issues/565) [#565](https://github.com/b0ink/doubtfire-deploy/issues/565)
+
+
+### Bug Fixes
+
+* include student details in staff project responses ([#805](https://github.com/b0ink/doubtfire-deploy/issues/805)) ([1ba5bc9](https://github.com/b0ink/doubtfire-deploy/commit/1ba5bc9a3052eb158072eaa136443c3354cb1a9c))
+* prevent observer convenors from managing unit staff ([#797](https://github.com/b0ink/doubtfire-deploy/issues/797)) ([9d0cf73](https://github.com/b0ink/doubtfire-deploy/commit/9d0cf730ec011c223a13e7d6d92f49346ff5a20c))
+
+## [11.1.0-27](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-26...v11.1.0-27) (2026-11-30)
+
+
+### Features
+
+* add enrolled column to task assessment counts csv ([e2cd4fc](https://github.com/b0ink/doubtfire-deploy/commit/e2cd4fc3b3430fe3476a5be4a120f01be416f8ee))
+
+## [11.1.0-26](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-25...v11.1.0-26) (2026-11-30)
+
+
+### Features
+
+* add audit logs for bulk unenrolment and CSV export ([#692](https://github.com/b0ink/doubtfire-deploy/issues/692)) ([fbb15ef](https://github.com/b0ink/doubtfire-deploy/commit/fbb15ef3c36963a3063c38972f5631764ac63700))
+* split task assessment counts csv status columns into manual and automated ([aa0fd9e](https://github.com/b0ink/doubtfire-deploy/commit/aa0fd9e603ce5447d64fd8b1c8b49d63a9ce8eeb))
+
+
+### Bug Fixes
+
+* stop queueing student work usage on statistics refresh ([cf2d2cc](https://github.com/b0ink/doubtfire-deploy/commit/cf2d2ccf2aed15f25165375d061f11757c3e7c90))
+
 ## [11.1.0-25](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-24...v11.1.0-25) (2026-11-30)
 
 

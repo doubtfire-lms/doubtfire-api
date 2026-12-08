@@ -1,6 +1,8 @@
 require 'test_helper'
+require 'tmpdir'
 
 class CommentTest < ActiveSupport::TestCase
+  include ActionCable::TestHelper
   include Rack::Test::Methods
   include ActiveSupport::Testing::TimeHelpers
   include TestHelpers::AuthHelper
@@ -232,14 +234,33 @@ class CommentTest < ActiveSupport::TestCase
     assert_equal 201, last_response.status
 
     comment_id = last_response_body['id']
+    stream_name = TaskChannel.stream_name(project.id, task_definition.id)
 
     travel_to 9.minutes.from_now do
-      put_json "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments/#{comment_id}", comment: 'Edited comment'
-      assert_equal 200, last_response.status, last_response.body
+      assert_broadcast_on(stream_name, { event: 'comment_created' }) do
+        put_json "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments/#{comment_id}", comment: 'Edited comment'
+        assert_equal 200, last_response.status, last_response.body
+      end
     end
 
     assert_equal 'Edited comment', TaskComment.find(comment_id).read_attribute(:comment)
     assert_equal 'Edited comment', last_response_body['comment']
+  end
+
+  def test_deleting_comment_broadcasts_to_task_stream
+    project = Project.first
+    task_definition = project.unit.task_definitions.first
+    task = project.task_for_task_definition(task_definition)
+    comment = task.add_text_comment(project.student, 'Delete me')
+    stream_name = TaskChannel.stream_name(project.id, task_definition.id)
+    add_auth_header_for(user: project.student)
+
+    assert_broadcast_on(stream_name, { event: 'comment_created' }) do
+      delete_json "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments/#{comment.id}"
+      assert_equal 204, last_response.status, last_response.body
+    end
+
+    assert_not TaskComment.exists?(comment.id)
   end
 
   def test_student_cannot_edit_own_comment_after_10_minutes
@@ -505,21 +526,32 @@ class CommentTest < ActiveSupport::TestCase
     # Add auth_token and username to header
     add_auth_header_for(user: user)
 
-    comment_data = { attachment: upload_file('test_files/submissions/00_question.pdf', 'application/pdf') }
+    Dir.mktmpdir('private-comment-pdf') do |dir|
+      upload_path = File.join(dir, 'comment.pdf')
+      FileUtils.cp(Rails.root.join('test_files/submissions/00_question.pdf'), upload_path)
+      FileUtils.chmod(0o600, upload_path)
+      assert_equal 0o600, File.stat(upload_path).mode & 0o777
 
-    post "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments", comment_data
+      post "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments",
+           attachment: Rack::Test::UploadedFile.new(upload_path, 'application/pdf')
 
-    assert_equal 201, last_response.status
+      assert_equal 201, last_response.status
 
-    assert_equal pre_count + 1, TaskComment.count, 'one comment added'
+      assert_equal pre_count + 1, TaskComment.count, 'one comment added'
 
-    new_comment = TaskComment.last
+      new_comment = TaskComment.last
 
-    assert_equal 'pdf document', new_comment.comment, 'last comment has message'
-    assert File.exist?(new_comment.attachment_path)
-    assert_equal '.pdf', new_comment.attachment_extension, 'attachment is a pdf'
+      assert_equal 'pdf document', new_comment.comment, 'last comment has message'
+      assert File.exist?(new_comment.attachment_path)
+      assert_equal 0o644, File.stat(new_comment.attachment_path).mode & 0o777
+      assert_equal '.pdf', new_comment.attachment_extension, 'attachment is a pdf'
 
-    new_comment.destroy
+      get "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments/#{new_comment.id}"
+      assert_equal 200, last_response.status
+      assert_equal File.size(new_comment.attachment_path), last_response.length
+
+      new_comment.destroy
+    end
   end
 
   def test_comment_attachments_deleted

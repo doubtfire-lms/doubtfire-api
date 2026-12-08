@@ -14,7 +14,9 @@ class SettingsApi < Grape::API
       overseerEnabled: Doubtfire::Application.config.overseer_enabled,
       tiiEnabled: TurnItIn.enabled?,
       d2lEnabled: D2lIntegration.enabled?,
-      ltiEnabled: Doubtfire::Application.config.lti_enabled == true
+      ltiEnabled: Doubtfire::Application.config.lti_enabled == true,
+      liveUpdates: Doubtfire::Application.config.cable_live_updates,
+      maxSubmissionFileSize: Task.max_submission_file_size
     }
 
     present response, with: Grape::Presenters::Presenter

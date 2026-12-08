@@ -11,7 +11,11 @@ module Entities
     expose :tutorial_stream_abbr, expose_nil: false do |tutorial, options|
       tutorial.tutorial_stream.abbreviation unless tutorial.tutorial_stream.nil?
     end
-    expose :num_students # TODO: remove this and request it dynamically when needed
+    # TODO: remove this and request it dynamically when needed
+    expose :num_students do |tutorial, options|
+      counts = options[:tutorial_student_counts]
+      counts ? counts.fetch(tutorial.id, 0) : tutorial.num_students
+    end
     expose :tutor_id, expose_nil: false do |tutorial, options|
       tutorial.tutor.id unless tutorial.tutor.nil?
     end

@@ -271,7 +271,7 @@ class Project < ApplicationRecord
 
   def user_role(user)
     if user.present? && unit.tutors.where(id: user.id).count != 0 then :tutor
-    elsif user == student then :student
+    elsif enrolled && user == student then :student
     elsif user.present? && user.role.id == Role.admin_id then :admin
     elsif user.present? && user.role.id == Role.auditor_id then :auditor
     else nil
@@ -293,15 +293,16 @@ class Project < ApplicationRecord
     [application_reference_date, unit.end_date].min
   end
 
-  def task_details_for_shallow_serializer(user)
+  def task_details_for_shallow_serializer(user, task_definition_id: nil)
     teaching_breaks = unit.teaching_period&.breaks_for(campus) || []
     attention_audience = TaskComment.attention_audiences.fetch(user == student ? 'student' : 'staff')
     similarity_stats = TaskSimilarity
                        .select('task_id', 'COUNT(*) AS similarity_count', 'SUM(flagged) AS flagged_count')
                        .group(:task_id)
                        .to_sql
+    scope = task_definition_id ? tasks.where(task_definition_id: task_definition_id) : tasks
 
-    tasks
+    scope
       .joins(:task_status)
       .joins('LEFT JOIN tasks group_comment_tasks ON tasks.group_submission_id IS NOT NULL ' \
              'AND group_comment_tasks.group_submission_id = tasks.group_submission_id')
@@ -520,7 +521,9 @@ class Project < ApplicationRecord
   DEFAULT_TASK_STATS = {
     red_pct: 0,
     grey_pct: 1,
+    aip_pct: 0,
     orange_pct: 0,
+    dark_orange_pct: 0,
     blue_pct: 0,
     green_pct: 0,
     order_scale: 0
@@ -538,17 +541,21 @@ class Project < ApplicationRecord
       end
 
       red_pct = ((project_task_counts.fail_count + project_task_counts.feedback_exceeded_count + project_task_counts.time_exceeded_count) / total_task_counts[target_grade]).signif(2)
-      orange_pct = ((project_task_counts.redo_count + project_task_counts.need_help_count + project_task_counts.fix_and_resubmit_count) / total_task_counts[target_grade]).signif(2)
-      green_pct = ((project_task_counts.discuss_count + project_task_counts.rediscuss_count + project_task_counts.demonstrate_count + project_task_counts.complete_count) / total_task_counts[target_grade]).signif(2)
+      orange_pct = (project_task_counts.working_on_it_count / total_task_counts[target_grade]).signif(2)
+      dark_orange_pct = ((project_task_counts.redo_count + project_task_counts.need_help_count + project_task_counts.fix_and_resubmit_count) / total_task_counts[target_grade]).signif(2)
+      green_pct = ((project_task_counts.discuss_count + project_task_counts.rediscuss_count + project_task_counts.attention_required_count + project_task_counts.demonstrate_count + project_task_counts.complete_count) / total_task_counts[target_grade]).signif(2)
       blue_pct = (project_task_counts.ready_for_feedback_count / total_task_counts[target_grade]).signif(2)
-      grey_pct = (1 - red_pct - orange_pct - green_pct - blue_pct).signif(2)
+      aip_pct = (project_task_counts.assess_in_portfolio_count / total_task_counts[target_grade]).signif(2)
+      grey_pct = (1 - red_pct - orange_pct - dark_orange_pct - green_pct - blue_pct - aip_pct).signif(2)
 
-      order_scale = (green_pct * 100) + (blue_pct * 100) + (orange_pct * 10) - red_pct
+      order_scale = (green_pct * 100) + (blue_pct * 100) + ((orange_pct + dark_orange_pct) * 10) - red_pct
     else
       red_pct = 0
       orange_pct = 0
+      dark_orange_pct = 0
       green_pct = 0
       blue_pct = 0
+      aip_pct = 0
       grey_pct = 1
       order_scale = 0
     end
@@ -556,7 +563,9 @@ class Project < ApplicationRecord
     {
       red_pct: red_pct,
       grey_pct: grey_pct,
+      aip_pct: aip_pct,
       orange_pct: orange_pct,
+      dark_orange_pct: dark_orange_pct,
       blue_pct: blue_pct,
       green_pct: green_pct,
       order_scale: order_scale

@@ -24,7 +24,13 @@ module Entities
       expose :start_date
     end
 
-    expose :grade_due_date_overrides, as: :grade_due_dates, expose_nil: false
+    expose :grade_due_date_overrides, as: :grade_due_dates, expose_nil: false do |task_definition, options|
+      # The original per-task query has no ORDER BY; bulk preloading can return a different array order.
+      if options[:preloaded_unit] && task_definition.grade_due_dates.size > 1
+        task_definition.grade_due_dates.reload
+      end
+      task_definition.grade_due_date_overrides
+    end
 
     expose :upload_requirements, expose_nil: false do |task_definition, options|
       if staff?(options[:my_role])

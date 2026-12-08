@@ -44,15 +44,13 @@ class UnitsApi < Grape::API
   get '/units/:id' do
     unit = Unit.includes(
       { unit_roles: [:role, :user] },
-      { task_definitions: :tutorial_stream },
-      :learning_outcomes,
+      { task_definitions: [:tutorial_stream, :overseer_steps, :discussion_prompts, :grade_due_dates, { learning_outcomes: :linked_outcomes }] },
+      { learning_outcomes: :linked_outcomes },
       { unit_content_links: :unit_content_site },
       { tutorial_streams: :activity_type },
-      { tutorials: [:tutor, :tutorial_stream] },
-      :tutorial_enrolments,
+      { tutorials: [{ unit_role: :user }, :tutorial_stream] },
       :group_sets,
-      :groups,
-      :group_memberships
+      :groups
     ).find(params[:id])
 
     unless (authorise? current_user, unit, :get_unit) || (authorise? current_user, User, :admin_units)
@@ -62,9 +60,28 @@ class UnitsApi < Grape::API
     #
     # Unit uses user from thread to limit exposure
     #
+    my_unit_role = unit.unit_roles.find { |unit_role| unit_role.user_id == current_user.id }
     my_role = unit.role_for(current_user)
-    my_role = Role.convenor if current_user.observe_all_units? && unit.unit_role_for(current_user).nil?
-    present unit, with: Entities::UnitEntity, user: current_user, my_role: my_role, in_unit: true
+    my_role = Role.convenor if current_user.observe_all_units? && my_unit_role.nil?
+    ordered_task_definition_ids = unit.ordered_task_definitions.pluck(:id)
+    task_content_links = {}
+    if unit.task_definitions.any? && unit.unit_content_links.any?
+      links_by_id = unit.unit_content_links.index_by(&:id)
+      # Match with MySQL's collation, as the original find_by fallback did.
+      UnitContentLink
+        .joins('INNER JOIN task_definitions ON task_definitions.unit_id = unit_content_links.unit_id AND task_definitions.abbreviation = unit_content_links.context_key')
+        .where(task_definitions: { unit_id: unit.id }, context_type: %w[task_definition task_definition_resource])
+        .pluck('task_definitions.id', 'unit_content_links.id', 'unit_content_links.context_type')
+        .each do |task_definition_id, link_id, context_type|
+          (task_content_links[task_definition_id] ||= {})[context_type] = links_by_id.fetch(link_id)
+        end
+    end
+    tutorial_student_counts = TutorialEnrolment.joins(:project).where(tutorial_id: unit.tutorials.map(&:id), projects: { enrolled: true }).group(:tutorial_id).count
+    group_student_counts = GroupMembership.joins(:project).where(group_id: unit.groups.map(&:id), active: true, projects: { enrolled: true }).group(:group_id).count
+    present unit, with: Entities::UnitEntity, user: current_user, my_role: my_role, in_unit: true,
+                  preloaded_unit: true, my_unit_role_id: my_unit_role&.id,
+                  tutorial_student_counts: tutorial_student_counts, group_student_counts: group_student_counts,
+                  ordered_task_definition_ids: ordered_task_definition_ids, task_content_links: task_content_links
   end
 
   desc 'Update unit'

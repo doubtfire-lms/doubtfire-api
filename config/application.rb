@@ -6,6 +6,7 @@ require 'csv'
 require 'yaml'
 require 'bunny-pub-sub/services_manager'
 require_relative '../app/middleware/sentry_tunnel_middleware'
+require_relative '../app/middleware/slow_request_watchdog'
 
 # Precompile assets before deploying to production
 if defined?(Bundler)
@@ -100,6 +101,11 @@ module Doubtfire
     def self.fetch_boolean_env(name)
       %w'true 1'.include?(ENV.fetch(name, 'false').downcase)
     end
+
+    # Production enables Cable explicitly; development and test retain their local streams.
+    config.cable_live_updates = %w[true 1].include?(
+      ENV.fetch('ONTRACK_CABLE_LIVE_UPDATES', (Rails.env.development? || Rails.env.test?).to_s).downcase
+    )
 
     def self.fetch_credential_or_env(*credential_path, env_key:, default: nil)
       credential_value =
@@ -369,6 +375,9 @@ module Doubtfire
                               .uniq
 
     config.middleware.insert_before Rack::MethodOverride, SentryTunnelMiddleware
+    if Integer(ENV.fetch('DF_SLOW_REQUEST_WATCHDOG_SECONDS', '0')).positive?
+      config.middleware.insert_before Rack::MethodOverride, SlowRequestWatchdog
+    end
 
     config.middleware.insert_before Warden::Manager, Rack::Cors do
       allow do
