@@ -101,6 +101,11 @@ module Doubtfire
       %w'true 1'.include?(ENV.fetch(name, 'false').downcase)
     end
 
+    # Production enables Cable explicitly; development and test retain their local streams.
+    config.cable_live_updates = %w[true 1].include?(
+      ENV.fetch('ONTRACK_CABLE_LIVE_UPDATES', (Rails.env.development? || Rails.env.test?).to_s).downcase
+    )
+
     def self.fetch_credential_or_env(*credential_path, env_key:, default: nil)
       credential_value =
         if credential_path.length == 1 && credentials.respond_to?(credential_path.first)
