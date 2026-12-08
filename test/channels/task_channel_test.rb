@@ -61,6 +61,7 @@ class TaskChannelTest < ActionCable::Channel::TestCase
     upload = Tempfile.new(['task-comment', '.pdf'])
     FileUtils.cp(Rails.root.join('test_files/submissions/00_question.pdf'), upload.path)
     events = []
+    comment = nil
 
     TaskChannel.stub(:broadcast_event, lambda { |broadcast_task, event|
       events << [broadcast_task.id, event, File.file?(TaskComment.last.attachment_path)]

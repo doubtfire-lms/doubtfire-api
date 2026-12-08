@@ -257,7 +257,7 @@ class CommentTest < ActiveSupport::TestCase
 
     assert_broadcast_on(stream_name, { event: 'comment_created' }) do
       delete_json "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/comments/#{comment.id}"
-      assert_equal 200, last_response.status, last_response.body
+      assert_equal 204, last_response.status, last_response.body
     end
 
     assert_not TaskComment.exists?(comment.id)
