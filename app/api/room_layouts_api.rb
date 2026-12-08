@@ -219,6 +219,38 @@ class RoomLayoutsApi < Grape::API
     sendfile path
   end
 
+  desc 'Delete a saved room mask and its table assignments'
+  params do
+    requires :campus_id, type: Integer
+    requires :building, :level, :plan_id, :mask_id, :revision, type: String, allow_blank: false
+  end
+  delete '/campuses/:campus_id/floor_plan/rooms/:mask_id' do
+    campus = current_campus
+    removed_keys = []
+    revision = campus.with_lock do
+      floor = campus.buildings.find_by!(code: params[:building]).building_floors.find_by!(code: params[:level])
+      plan = FloorPlanSnapshot.new(floor, params[:plan_id])
+      layout = plan.rooms.find { |item| item.geometry['id'] == params[:mask_id] }
+      error!({ error: 'Room layout unavailable.' }, 404) unless layout
+      error!({ error: 'The floor plan changed. Reopen it before deleting.' }, 409) unless plan.revision == params[:revision]
+
+      layout.destroy!
+      if plan.rooms.one?
+        plan.layers.each do |layer|
+          removed_keys << layer.file_key
+          layer.destroy!
+        end
+        nil
+      else
+        FloorPlanSnapshot.new(floor, params[:plan_id]).revision
+      end
+    end
+    removed_keys.each do |key|
+      FileUtils.rm_f(File.join(FileHelper.student_work_dir, key)) if key.match?(%r{\Afloor-plans/[0-9a-f-]{36}\.(?:png|jpg|svg|img)\z})
+    end
+    { revision: revision }
+  end
+
   desc 'Save a floor drawing and its room masks'
   params do
     requires :campus_id, type: Integer
@@ -238,6 +270,7 @@ class RoomLayoutsApi < Grape::API
       end
       requires :rooms, type: Array, allow_blank: false do
         requires :id, :name, type: String, allow_blank: false
+        optional :target_room_id, type: Integer
         requires :points, type: Array, allow_blank: false do
           requires :x, :y, type: Float
         end
@@ -274,10 +307,14 @@ class RoomLayoutsApi < Grape::API
 
       resource :rooms do
         desc 'List physical rooms on a campus'
-        params { optional :image_only, type: Boolean }
+        params do
+          optional :image_only, type: Boolean
+          optional :without_layout, type: Boolean
+        end
         get do
           rooms = campus_rooms.preload(building_floor: :building).order('buildings.code', 'building_floors.code', :room_code)
           rooms = rooms_with_images(rooms) if params[:image_only]
+          rooms = rooms.where.missing(:room_layout) if params[:without_layout]
           present rooms, with: Entities::RoomEntity
         end
 

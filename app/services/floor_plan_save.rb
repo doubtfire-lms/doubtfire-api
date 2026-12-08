@@ -105,11 +105,18 @@ class FloorPlanSave
     existing = FloorPlanSnapshot.new(@floor, @plan[:id]).rooms.index_by { |layout| layout.geometry['id'] }
     @plan[:rooms].each do |attrs|
       layout = existing.delete(attrs[:id])
-      room = layout&.room || @floor.rooms.find_or_initialize_by(room_code: attrs[:name].strip)
-      raise Conflict if !layout && room.room_layout
+      if attrs[:target_room_id]
+        room = @floor.rooms.lock.find(attrs[:target_room_id])
+        raise Invalid, 'The selected room already has a layout.' if room.room_layout && room.room_layout != layout
+        raise Invalid, 'The selected room code changed. Reopen the floor plan.' unless room.room_code == attrs[:name]
+      else
+        room = layout&.room || @floor.rooms.find_or_initialize_by(room_code: attrs[:name].strip)
+        raise Conflict if !layout && room.room_layout
 
-      room.update!(room_code: attrs[:name])
-      layout ||= room.build_room_layout(created_by: @user)
+        room.update!(room_code: attrs[:name])
+      end
+      layout ||= RoomLayout.new(created_by: @user)
+      layout.room = room
       tables = attrs.fetch(:tables, [])
       unless tables.all? { |table| @svg_ids.include?(table[:layerId]) }
         raise Invalid, 'Each table must reference an SVG layer on this floor.'
