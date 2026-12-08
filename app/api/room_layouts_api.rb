@@ -113,6 +113,7 @@ class RoomLayoutsApi < Grape::API
           requires :room_code, type: String, allow_blank: false
           optional :image, type: File
           given :image do
+            requires :building_name, type: String, allow_blank: false
             optional :tables, type: Array do
               requires :label, type: String, allow_blank: false
               use :marker_position
@@ -123,15 +124,20 @@ class RoomLayoutsApi < Grape::API
           campus = current_campus
           stored_path = nil
           upload = params.dig(:image, :tempfile)
+          building_name = params[:building_name]&.strip
           if upload
+            error!({ error: 'Enter a building name.' }, 400) if building_name.blank?
             error!({ error: 'Room plans must be 10 MB or smaller.' }, 400) if upload.size > 10.megabytes
             extension = RoomPlanImage.upload_extension(upload.path)
             error!({ error: 'Choose a PNG, JPEG, or self-contained SVG with basic shapes and presentation attributes.' }, 400) unless extension
             file_key = File.join('room-layouts', "#{SecureRandom.uuid}.#{extension}")
           end
           room = campus.with_lock do
-            building = campus.buildings.find_or_create_by!(code: params[:building].strip) do |record|
-              record.full_name = record.code
+            building = campus.buildings.find_or_initialize_by(code: params[:building].strip)
+            if building.new_record? || (building.full_name == building.code && building_name.present?)
+              building.update!(full_name: building_name.presence || building.code)
+            elsif building_name.present? && building.full_name != building_name
+              error!({ error: 'Use the saved name for this building code.' }, 400)
             end
             floor = building.building_floors.find_or_create_by!(code: params[:level].strip) do |record|
               record.display_name = record.code
