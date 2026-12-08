@@ -39,6 +39,11 @@ class RoomLayoutsApi < Grape::API
       RoomLayout.find_by!(room: current_room)
     end
 
+    def ordered_rooms
+      Room.joins(building_floor: :building).preload(building_floor: :building)
+          .order('buildings.campus_id', 'buildings.code', 'building_floors.code', :room_code)
+    end
+
     def rooms_with_images(rooms)
       rooms.joins(:room_layout).where("JSON_VALUE(room_layouts.geometry, '$.image_file_key') IS NOT NULL")
     end
@@ -165,9 +170,16 @@ class RoomLayoutsApi < Grape::API
 
   desc 'List rooms with saved image layouts across campuses'
   get '/rooms/image_layouts' do
-    rooms = Room.joins(building_floor: :building).preload(building_floor: :building)
-                .order('buildings.campus_id', 'buildings.code', 'building_floors.code', :room_code)
-    present rooms_with_images(rooms), with: Entities::RoomEntity
+    present rooms_with_images(ordered_rooms), with: Entities::RoomEntity
+  end
+
+  desc 'List rooms with saved floor masks or standalone images across campuses'
+  get '/rooms/layouts' do
+    layouts = ordered_rooms.joins(:room_layout)
+    floor_mask = "JSON_VALUE(room_layouts.geometry, '$.mask_points[0].x') IS NOT NULL"
+    rooms = layouts.where(floor_mask).or(rooms_with_images(ordered_rooms))
+                   .select("rooms.*, CASE WHEN #{floor_mask} THEN 'floor' ELSE 'image' END AS layout_kind")
+    present rooms, with: Entities::RoomEntity, include_layout_kind: true
   end
 
   namespace :campuses do
