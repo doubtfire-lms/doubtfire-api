@@ -45,6 +45,17 @@ class TaskPresenceChannelTest < ActionCable::Channel::TestCase
     assert subscription.rejected?
   end
 
+  def test_rejected_subscription_without_project_ignores_presence_actions
+    stub_connection current_user: @tutor
+    subscribe project_id: -1, task_definition_id: @task_definition.id
+
+    assert subscription.rejected?
+    assert_no_broadcasts(TaskPresenceChannel.stream_name(-1, @task_definition.id)) do
+      subscription.viewing
+      subscription.hello
+    end
+  end
+
   def test_student_typing_is_announced
     stub_connection current_user: @project.student
     subscribe project_id: @project.id, task_definition_id: @task_definition.id

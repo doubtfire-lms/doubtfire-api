@@ -29,7 +29,7 @@ class TaskPresenceChannel < ApplicationCable::Channel
 
   # Students only show up while typing; staff don't track students viewing their own task
   def viewing
-    announce('viewing') if unit_staff?
+    announce('viewing') if presence_ready? && unit_staff?
   end
 
   def typing
@@ -42,12 +42,16 @@ class TaskPresenceChannel < ApplicationCable::Channel
 
   # A staff member who just arrived asks everyone else to announce themselves now
   def hello
-    return unless watcher? && within_rate_limit?
+    return unless presence_ready? && watcher? && within_rate_limit?
 
     stream_names.each { |stream| ActionCable.server.broadcast(stream, { type: 'hello' }) }
   end
 
   private
+
+  def presence_ready?
+    @presence_id && @project && @task_definition
+  end
 
   def unit_role
     @unit_role ||= @project.unit.role_for(current_user)
@@ -66,7 +70,7 @@ class TaskPresenceChannel < ApplicationCable::Channel
   end
 
   def announce(type, limited: true)
-    return unless @presence_id && @project && announcer?
+    return unless presence_ready? && announcer?
     return if limited && !within_rate_limit?
 
     message = { type: type, presence_id: @presence_id, user: presence_user }
