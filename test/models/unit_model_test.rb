@@ -197,9 +197,11 @@ class UnitModelTest < ActiveSupport::TestCase
 
     @unit.task_definitions.each do |td|
       assert File.exist?(td.task_sheet), "#{td.abbreviation} task sheet missing"
+      assert_equal 0o644, File.stat(td.task_sheet).mode & 0o777
     end
 
     assert File.exist? @unit.task_definitions.first.task_resources
+    assert_equal 0o644, File.stat(@unit.task_definitions.first.task_resources).mode & 0o777
 
     # extra checks to ensure the filename matching behavior is correct (longest match)
     td = @unit.task_definitions.find_by(abbreviation: "T1")
@@ -219,9 +221,11 @@ class UnitModelTest < ActiveSupport::TestCase
 
     unit2.task_definitions.each do |td|
       assert File.exist?(td.task_sheet), 'task sheet is absent'
+      assert_equal 0o644, File.stat(td.task_sheet).mode & 0o777
     end
 
     assert File.exist?(unit2.task_definitions.first.task_resources), 'task resource is absent'
+    assert_equal 0o644, File.stat(unit2.task_definitions.first.task_resources).mode & 0o777
 
     unit2.destroy
   end
@@ -231,7 +235,7 @@ class UnitModelTest < ActiveSupport::TestCase
     FactoryBot.create(:task_definition, unit: unit, abbreviation: 'P1', outcome_count: 0)
 
     Tempfile.create(['unit-content', '.zip']) do |archive|
-      Zip::File.open(archive.path, Zip::File::CREATE) do |zip|
+      Zip::File.open(archive.path, create: true) do |zip|
         zip.get_output_stream('dist/index.html') { |s| s.write('<html><head></head></html>') }
         zip.get_output_stream('dist/P1.docx') { |s| s.write('worksheet') }
       end

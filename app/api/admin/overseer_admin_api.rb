@@ -166,6 +166,8 @@ module Admin
       end
 
       disk_space_gb = nil
+      student_work_storage = nil
+      student_work_usage = nil
       if Doubtfire::Application.config.disk_space_endpoint_enabled
         begin
           stat = Sys::Filesystem.stat('/')
@@ -173,6 +175,19 @@ module Admin
         rescue Sys::Filesystem::Error
           disk_space_gb = nil
         end
+
+        begin
+          stat = Sys::Filesystem.stat(Doubtfire::Application.config.student_work_dir)
+          # Filesystem block counts use the fragment size, which can differ from the I/O block size.
+          student_work_storage = {
+            usedGb: ((stat.blocks - stat.blocks_free) * stat.fragment_size).to_f / 1024 / 1024 / 1024,
+            totalGb: (stat.blocks * stat.fragment_size).to_f / 1024 / 1024 / 1024
+          }.transform_values { |gb| gb.round(2) }
+        rescue Sys::Filesystem::Error
+          student_work_storage = nil
+        end
+
+        student_work_usage = CalculateStudentWorkUsageJob.cached
       end
 
       sidekiq_stats = begin
@@ -196,6 +211,8 @@ module Admin
                 activeUsers: active_users,
                 totalUsers: User.count,
                 diskSpaceGb: disk_space_gb&.round(2),
+                studentWorkStorage: student_work_storage,
+                studentWorkUsage: student_work_usage,
                 sidekiq: sidekiq_stats,
                 portfolioCompilation: {
                   queuedProjects: queued_projects,
@@ -203,6 +220,57 @@ module Admin
                   claimedProjects: claimed_projects
                 }
               }, with: Grape::Presenters::Presenter)
+    end
+
+    desc 'Get tutorials of active units in a current teaching period, placed in the given week'
+    params do
+      optional :week_start, type: Date, desc: 'Any date in the week to place the tutorials in'
+    end
+    get '/admin/timetable' do
+      unless authorise? current_user, User, :admin_units
+        error!({ error: 'Not authorised to view the tutorial timetable' }, 403)
+      end
+
+      now = Time.current
+      week_start = (params[:week_start] || Date.current).beginning_of_week
+
+      tutorials = Tutorial.joins(unit: :teaching_period)
+                          .where(units: { active: true })
+                          .where('teaching_periods.start_date <= :now AND teaching_periods.end_date >= :now', now: now)
+                          .includes(:campus, unit: :teaching_period, unit_role: :user)
+
+      timetable = tutorials.map do |tutorial|
+        timezone = tutorial.campus&.timezone.present? ? ActiveSupport::TimeZone[tutorial.campus.timezone] : Time.zone
+        wday = Date::DAYNAMES.index { |day| day[0, 3].casecmp?(tutorial.meeting_day.to_s.strip[0, 3]) }
+
+        # Meeting times are free text in the campus's zone, so some may not parse
+        start_at = begin
+          timezone.parse("#{week_start + ((wday - 1) % 7)} #{tutorial.meeting_time}") if wday && tutorial.meeting_time.present?
+        rescue ArgumentError
+          nil
+        end
+
+        {
+          id: tutorial.id,
+          unitId: tutorial.unit_id,
+          unitCode: tutorial.unit.code,
+          unitName: tutorial.unit.name,
+          teachingPeriod: "#{tutorial.unit.teaching_period.period} #{tutorial.unit.teaching_period.year}",
+          abbreviation: tutorial.abbreviation,
+          meetingDay: tutorial.meeting_day,
+          meetingTime: tutorial.meeting_time,
+          meetingLocation: tutorial.meeting_location,
+          durationMinutes: tutorial.duration_minutes,
+          campus: tutorial.campus&.abbreviation,
+          campusName: tutorial.campus&.name,
+          timezone: timezone.tzinfo.name,
+          tutorName: tutorial.unit_role&.user&.name,
+          startAt: start_at&.iso8601,
+          endAt: start_at && (start_at + tutorial.duration_minutes.minutes).iso8601
+        }
+      end
+
+      present timetable, with: Grape::Presenters::Presenter
     end
   end
 end

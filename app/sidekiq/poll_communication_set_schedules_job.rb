@@ -9,10 +9,10 @@ class PollCommunicationSetSchedulesJob
 
   def perform
     CommunicationSetSchedule
-      .includes(:communication_set)
       .active
       .with_active_unit
       .due(Time.zone.now)
+      .select(:id)
       .find_each do |schedule|
         ExecuteCommunicationSetScheduleJob.perform_async(schedule.id)
       end

@@ -84,6 +84,43 @@ class UnitContentSiteTest < ActiveSupport::TestCase
     end
   end
 
+  def test_file_checks_extracted_files_when_served
+    Tempfile.create(['unit-content-files', '.zip']) do |archive|
+      write_zip(
+        archive.path,
+        'site/index.html' => '<html><head></head><body>Content</body></html>',
+        'site/docs/guide.pdf' => 'guide',
+        'site/.DS_Store' => 'ignored'
+      )
+
+      site = create_site(archive.path)
+      site.update!(root_dir: '/site')
+      site.extract_for_serving!
+
+      assert site.file?('/docs/guide.pdf')
+      assert site.file?('index.html')
+      assert_not site.file?('/docs')
+      assert_not site.file?('/.DS_Store')
+      assert_not site.file?('/docs/../index.html')
+      assert_not site.file?('/missing.pdf')
+    ensure
+      FileUtils.rm_rf(site.served_dir) if site
+    end
+  end
+
+  def test_file_falls_back_to_archive_when_not_extracted
+    Tempfile.create(['unit-content-files', '.zip']) do |archive|
+      write_zip(archive.path, 'site/docs/guide.pdf' => 'guide')
+
+      site = create_site(archive.path)
+      site.update!(root_dir: '/site')
+      FileUtils.rm_rf(site.served_dir)
+
+      assert site.file?('/docs/guide.pdf')
+      assert_not site.file?('/missing.pdf')
+    end
+  end
+
   private
 
   def create_site(archive_path)
@@ -97,7 +134,7 @@ class UnitContentSiteTest < ActiveSupport::TestCase
   end
 
   def write_zip(path, entries)
-    Zip::File.open(path, Zip::File::CREATE) do |zip|
+    Zip::File.open(path, create: true) do |zip|
       entries.each do |entry_name, contents|
         zip.get_output_stream(entry_name) { |stream| stream.write(contents) }
       end

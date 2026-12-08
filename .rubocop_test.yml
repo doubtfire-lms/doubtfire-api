@@ -1,0 +1,36 @@
+# The main RuboCop config excludes test files. Enable layout and selected
+# convention cops here so CI can check tests without unrelated offenses.
+AllCops:
+  TargetRubyVersion: 3.1
+  NewCops: disable
+  DisabledByDefault: true
+  SuggestExtensions: false
+
+plugins:
+  - rubocop-rails
+
+Layout:
+  Enabled: true
+
+# Match the layout exceptions in .rubocop_todo.yml.
+Layout/EmptyLineAfterGuardClause:
+  Enabled: false
+Layout/EmptyLinesAroundClassBody:
+  Enabled: false
+Layout/LineLength:
+  Max: 369
+
+Layout/LineContinuationLeadingSpace:
+  Enabled: true
+Layout/LineContinuationSpacing:
+  Enabled: true
+Layout/LineEndStringConcatenationIndentation:
+  Enabled: true
+Layout/SpaceBeforeBrackets:
+  Enabled: true
+
+Rails/RefuteMethods:
+  Enabled: true
+
+Style/PercentLiteralDelimiters:
+  Enabled: true

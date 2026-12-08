@@ -125,6 +125,23 @@ class UnitsApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status, last_response_body
   end
 
+  def test_global_observer_convenor_can_create_unit_and_employ_self
+    observer = FactoryBot.create(:user, :convenor, observe_all_units: true)
+    unit_count = Unit.count
+    staff_count = UnitRole.count
+
+    add_auth_header_for(user: observer)
+    post_json '/api/units', { unit: create_unit }
+
+    assert_equal 201, last_response.status, last_response_body
+    assert_equal unit_count + 1, Unit.count
+    assert_equal staff_count + 1, UnitRole.count
+
+    unit = Unit.find(last_response_body['id'])
+    assert_equal observer, unit.main_convenor_user
+    assert_equal Role.convenor, unit.unit_role_for(observer).role
+  end
+
   def test_rollover_employs_requesting_convenor_without_copying_other_staff
     unit = FactoryBot.create(:unit, with_students: false, task_count: 0, outcome_count: 0, tutorials: 0, staff_count: 0)
     main_convenor = unit.main_convenor_user
@@ -496,6 +513,102 @@ class UnitsApiTest < ActiveSupport::TestCase
     end
   end
 
+  def test_unit_details_match_model_queries
+    unit = FactoryBot.create :unit, staff_count: 2, tutorials: 2, task_count: 4, group_sets: 1, groups: [{ gs: 0, students: 2 }]
+
+    # Shared start date so order falls to abbreviation, which MySQL compares case-insensitively
+    start_date = unit.start_date + 2.weeks
+    third_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'C-UPPER', start_date: start_date
+    first_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'b-lower', start_date: start_date
+    second_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'A-UPPER', start_date: start_date
+    accented_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'é-LOWER', start_date: start_date
+    z_td = FactoryBot.create :task_definition, unit: unit, abbreviation: 'z-UPPER', start_date: start_date
+    TaskDefinitionGradeDueDate.create!(task_definition: first_td, target_grade: 3, target_due_date: first_td.target_date)
+    TaskDefinitionGradeDueDate.create!(task_definition: first_td, target_grade: 1, target_due_date: first_td.target_date)
+
+    convenor = unit.main_convenor_user
+    add_auth_header_for(user: convenor)
+    get "/api/units/#{unit.id}"
+    assert_equal 200, last_response.status, last_response.body
+    actual_unit = last_response_body
+
+    expected_order = unit.ordered_task_definitions.map(&:id)
+    assert_equal(expected_order, actual_unit['task_definitions'].map { |td| td['id'] })
+    assert_equal [second_td.id, first_td.id, third_td.id, accented_td.id, z_td.id],
+                 expected_order & [first_td.id, second_td.id, third_td.id, accented_td.id, z_td.id]
+
+    first_td_json = actual_unit['task_definitions'].find { |td| td['id'] == first_td.id }
+    assert_equal(first_td.reload.grade_due_date_overrides.map { |due| due[:target_grade] },
+                 first_td_json['grade_due_dates'].map { |due| due['target_grade'] })
+
+    assert_equal unit.staff.map(&:id).sort, actual_unit['staff'].map { |staff| staff['id'] }.sort
+    my_unit_role = unit.unit_role_for(convenor)
+    actual_unit['staff'].each do |staff|
+      assert_equal UnitRole.find(staff['id']).role.name, staff['role']
+      assert_equal staff['id'] == my_unit_role.id, staff.key?('tutor_note_count'), staff.inspect
+    end
+
+    assert_equal unit.tutorials.count, actual_unit['tutorials'].count
+    actual_unit['tutorials'].each do |tutorial|
+      assert_equal Tutorial.find(tutorial['id']).num_students, tutorial['num_students'], tutorial.inspect
+    end
+    assert(actual_unit['tutorials'].any? { |tutorial| tutorial['num_students'].positive? })
+
+    assert_equal unit.groups.count, actual_unit['groups'].count
+    actual_unit['groups'].each do |group|
+      assert_equal Group.find(group['id']).student_count, group['student_count'], group.inspect
+    end
+    assert(actual_unit['groups'].any? { |group| group['student_count'].positive? })
+
+    assert_ilos_match unit.learning_outcomes, actual_unit['ilos']
+    actual_unit['task_definitions'].each do |td|
+      assert_ilos_match TaskDefinition.find(td['id']).learning_outcomes, td['ilos']
+    end
+    assert(actual_unit['task_definitions'].flat_map { |td| td['ilos'] }.any? { |ilo| ilo['linked_outcome_ids'].any? })
+
+    add_auth_header_for(user: unit.active_projects.first.student)
+    get "/api/units/#{unit.id}"
+    assert_equal 200, last_response.status, last_response.body
+    assert(last_response_body['staff'].none? { |staff| staff.key?('tutor_note_count') })
+  end
+
+  def test_unit_details_match_content_links_using_database_collation
+    unit = FactoryBot.create :unit, with_students: false, task_count: 0
+    task_definition = FactoryBot.create :task_definition, unit: unit, abbreviation: 'café'
+
+    Tempfile.create(['unit-content-links', '.zip']) do |archive|
+      Zip::File.open(archive.path, create: true) do |zip|
+        zip.get_output_stream('index.html') { |stream| stream.write('<h1>Unit content</h1>') }
+      end
+      site = unit.unit_content_sites.create!(
+        name: 'Course site', original_filename: 'course site.zip', archive_path: archive.path, root_dir: '/'
+      )
+      content_link = unit.unit_content_links.create!(
+        unit_content_site: site, context_type: 'task_definition', context_key: 'cafe', route: '/index.html'
+      )
+      resource_link = unit.unit_content_links.create!(
+        unit_content_site: site, context_type: 'task_definition_resource', context_key: 'cafe', route: '/index.html'
+      )
+
+      add_auth_header_for(user: unit.main_convenor_user)
+      get "/api/units/#{unit.id}"
+      assert_equal 200, last_response.status, last_response.body
+
+      actual_task = last_response_body['task_definitions'].find { |task| task['id'] == task_definition.id }
+      assert actual_task['has_content_link']
+      assert_equal content_link.id, actual_task['content_link']['id']
+      assert actual_task['has_task_resource_link']
+      assert_equal resource_link.id, actual_task['task_resource_link']['id']
+    end
+  end
+
+  def assert_ilos_match(outcomes, actual_ilos)
+    assert_equal outcomes.map(&:id).sort, actual_ilos.map { |ilo| ilo['id'] }.sort
+    actual_ilos.each do |ilo|
+      assert_equal LearningOutcome.find(ilo['id']).linked_outcomes.pluck(:id).sort, ilo['linked_outcome_ids'].sort
+    end
+  end
+
   def test_units_get_has_streams
     expected_unit = FactoryBot.create(:unit, with_students: false, stream_count: 2)
 
@@ -810,62 +923,82 @@ class UnitsApiTest < ActiveSupport::TestCase
     older_snapshot.store_stats!(build_task_completion_snapshot_csv(tutorial, task_definition, [TaskStatus.not_started.id]))
     mid_snapshot.store_stats!(build_task_completion_snapshot_csv(tutorial, task_definition, [TaskStatus.complete.id, TaskStatus.complete.id]))
     latest_snapshot.store_stats!(build_task_completion_snapshot_csv(tutorial, task_definition, [TaskStatus.complete.id, TaskStatus.complete.id, TaskStatus.complete.id]))
+    unit.refresh_task_completion_snapshot_stats!
 
     add_auth_header_for(user: unit.main_convenor_user)
     header 'Host', 'localhost'
-    get "/api/units/#{unit.id}/stats/task_completion_snapshots", { limit: 2 }
+    get "/api/units/#{unit.id}/stats/task_completion_snapshots"
 
-    assert_equal 200, last_response.status, last_response_body
-    assert_equal 2, last_response_body.length
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 'gzip', last_response.headers['Content-Encoding']
+    body = JSON.parse(Zlib.gunzip(last_response.body))
+    assert_equal 3, body.length
 
-    assert_equal latest_snapshot.snapshot_date.to_s, last_response_body[0]['snapshot_date'].to_date.to_s
-    assert_equal mid_snapshot.snapshot_date.to_s, last_response_body[1]['snapshot_date'].to_date.to_s
+    assert_equal latest_snapshot.snapshot_date.to_s, body[0]['snapshot_date'].to_date.to_s
+    assert_equal mid_snapshot.snapshot_date.to_s, body[1]['snapshot_date'].to_date.to_s
+    assert_equal older_snapshot.snapshot_date.to_s, body[2]['snapshot_date'].to_date.to_s
 
-    latest_stats = last_response_body[0]['stats']
-    assert_equal 3, latest_stats[tutorial.campus.name][tutorial.abbreviation][task_definition.abbreviation]['complete']
-    assert_equal 3, last_response_body[0]['student_count']
-    assert_equal 3, last_response_body[0]['campus_student_counts'][tutorial.campus.name]
-    assert_equal 3, last_response_body[0]['target_grade_student_counts']['0']
-    assert_equal 3, last_response_body[0]['target_grade_campus_student_counts']['0'][tutorial.campus.name]
-    assert_equal 3, last_response_body[0]['status_population_stats']['all'][tutorial.campus.name]['__all__'][task_definition.abbreviation]['complete']
-
-    assert_not_equal older_snapshot.snapshot_date.to_s, last_response_body[1]['snapshot_date'].to_date.to_s
+    assert_equal %w[campus_student_counts snapshot_date snapshot_timestamp status_population_stats student_count
+                    submitted_task_count_student_counts target_grade_campus_student_counts target_grade_student_counts],
+                 body[0].keys.sort
+    latest_population = body[0]['status_population_stats']['target_grades']['0'][tutorial.campus.name]
+    assert_equal 3, latest_population[tutorial.abbreviation][task_definition.abbreviation]['complete']
+    assert_equal 3, latest_population['__all__'][task_definition.abbreviation]['complete']
+    assert_equal 3, body[0]['student_count']
+    assert_equal 3, body[0]['campus_student_counts'][tutorial.campus.name]
+    assert_equal 3, body[0]['target_grade_student_counts']['0']
+    assert_equal 3, body[0]['target_grade_campus_student_counts']['0'][tutorial.campus.name]
+    submitted_key = unit.grade_values.map { |grade| grade == task_definition.target_grade ? 1 : 0 }.join(',')
+    assert_equal({ submitted_key => 3 }, body[0]['submitted_task_count_student_counts']['target_grades']['0'][tutorial.campus.name]['__all__'])
   end
 
-  def test_get_task_completion_snapshots_filters_by_date
+  def test_get_task_completion_snapshots_queues_rebuild_when_snapshot_added
     unit = FactoryBot.create :unit, with_students: false, task_count: 1, stream_count: 0, tutorials: 1, campus_count: 1
-    tutorial = unit.tutorials.first
-    task_definition = unit.task_definitions_by_grade.first
-
-    TaskCompletionSnapshot.create!(
-      unit: unit,
-      snapshot_timestamp: Time.zone.parse('2026-03-30 10:00:00').to_i.to_s
-    )
-
-    included_snapshot = TaskCompletionSnapshot.create!(
-      unit: unit,
-      snapshot_timestamp: Time.zone.parse('2026-04-02 10:00:00').to_i.to_s
-    )
-
-    TaskCompletionSnapshot.create!(
-      unit: unit,
-      snapshot_timestamp: Time.zone.parse('2026-04-05 10:00:00').to_i.to_s
-    )
-
-    unit.task_completion_snapshots.find_each do |snapshot|
-      snapshot.store_stats!(build_task_completion_snapshot_csv(tutorial, task_definition, [TaskStatus.complete.id]))
-    end
+    snapshot = TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: 1.day.ago.to_i.to_s)
+    snapshot.store_stats!(build_task_completion_snapshot_csv(unit.tutorials.first, unit.task_definitions_by_grade.first, [TaskStatus.complete.id]))
+    unit.refresh_task_completion_snapshot_stats!
+    TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: Time.zone.now.to_i.to_s)
 
     add_auth_header_for(user: unit.main_convenor_user)
     header 'Host', 'localhost'
-    get "/api/units/#{unit.id}/stats/task_completion_snapshots", {
-      start_date: Date.new(2026, 4, 1),
-      end_date: Date.new(2026, 4, 3)
-    }
+    get "/api/units/#{unit.id}/stats/task_completion_snapshots"
 
-    assert_equal 200, last_response.status, last_response_body
-    assert_equal 1, last_response_body.length
-    assert_equal included_snapshot.snapshot_date.to_s, last_response_body[0]['snapshot_date'].to_date.to_s
+    assert_equal 202, last_response.status, last_response.body
+  end
+
+  def test_refresh_task_completion_snapshot_stats_rebuilds_outdated_file
+    unit = FactoryBot.create :unit, with_students: false, task_count: 1, stream_count: 0, tutorials: 1, campus_count: 1
+    old_snapshot = TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: 1.day.ago.to_i.to_s)
+    new_snapshot = TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: Time.zone.now.to_i.to_s)
+    [old_snapshot, new_snapshot].each do |snapshot|
+      snapshot.store_stats!(build_task_completion_snapshot_csv(unit.tutorials.first, unit.task_definitions_by_grade.first, [TaskStatus.complete.id]))
+    end
+    path = FileHelper.unit_task_status_snapshot_stats_path(unit)
+    Zlib::GzipWriter.open(path) { |gz| gz.write(JSON.generate([{ 'snapshot_timestamp' => old_snapshot.snapshot_timestamp, 'stats' => {} }])) }
+    File.write(FileHelper.unit_task_status_snapshot_stats_meta_path(unit), JSON.generate({ 'version' => 1 }))
+
+    entries = unit.refresh_task_completion_snapshot_stats!(new_snapshot)
+
+    assert_equal 2, entries.length
+    assert(entries.none? { |entry| entry.key?('stats') })
+  end
+
+  def test_refresh_task_completion_snapshot_stats_rebuilds_file_for_other_grade_values
+    unit = FactoryBot.create :unit, with_students: false, task_count: 1, stream_count: 0, tutorials: 1, campus_count: 1
+    old_snapshot = TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: 1.day.ago.to_i.to_s)
+    new_snapshot = TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: Time.zone.now.to_i.to_s)
+    [old_snapshot, new_snapshot].each do |snapshot|
+      snapshot.store_stats!(build_task_completion_snapshot_csv(unit.tutorials.first, unit.task_definitions_by_grade.first, [TaskStatus.complete.id]))
+    end
+    path = FileHelper.unit_task_status_snapshot_stats_path(unit)
+    Zlib::GzipWriter.open(path) { |gz| gz.write(JSON.generate([{ 'snapshot_timestamp' => old_snapshot.snapshot_timestamp, 'stale' => true }])) }
+    meta = { 'version' => Unit::TASK_COMPLETION_SNAPSHOT_STATS_VERSION, 'grade_values' => [*unit.grade_values, 99] }
+    File.write(FileHelper.unit_task_status_snapshot_stats_meta_path(unit), JSON.generate(meta))
+
+    entries = unit.refresh_task_completion_snapshot_stats!(new_snapshot)
+
+    assert_equal 2, entries.length
+    assert(entries.none? { |entry| entry.key?('stale') })
   end
 
   def test_get_task_completion_snapshots_not_authorised
@@ -880,6 +1013,23 @@ class UnitsApiTest < ActiveSupport::TestCase
     get "/api/units/#{unit.id}/stats/task_completion_snapshots"
 
     assert_equal 403, last_response.status
+  end
+
+  def test_get_task_completion_snapshots_queues_rebuild_when_cache_missing
+    unit = FactoryBot.create :unit, with_students: false, task_count: 1, stream_count: 0, tutorials: 1, campus_count: 1
+    snapshot = TaskCompletionSnapshot.create!(unit: unit, snapshot_timestamp: Time.zone.now.to_i.to_s)
+    snapshot.store_stats!(build_task_completion_snapshot_csv(unit.tutorials.first, unit.task_definitions_by_grade.first, [TaskStatus.complete.id]))
+    path = FileHelper.unit_task_status_snapshot_stats_path(unit, create: false)
+    FileUtils.rm_f(path)
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    header 'Host', 'localhost'
+    get "/api/units/#{unit.id}/stats/task_completion_snapshots"
+
+    assert_equal 202, last_response.status, last_response_body
+    assert_not_nil last_response_body['id']
+    assert_equal unit.id, RefreshTaskCompletionSnapshotStatsJob.jobs.last['args'].first
+    assert_not File.exist?(path)
   end
 
   def test_post_capture_task_completion_snapshot

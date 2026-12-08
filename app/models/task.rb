@@ -34,6 +34,7 @@ class Task < ApplicationRecord
       :get_discussion,
       :make_discussion_reply,
       :request_scorm_extension,
+      :request_submission_access,
       # :request_extension -- depends on settings in unit. See specific_permission_hash method
       # :make_scorm_attempt -- depends on task def settings. See specific_permission_hash method
     ]
@@ -51,6 +52,7 @@ class Task < ApplicationRecord
       :delete_discussion,
       :get_discussion,
       :assess_extension,
+      :assess_submission_access,
       :assess_scorm_extension,
       :request_extension,
       :request_scorm_extension
@@ -66,6 +68,7 @@ class Task < ApplicationRecord
       :delete_plagiarism,
       :get_discussion,
       :assess_extension,
+      :assess_submission_access,
       :assess_scorm_extension,
       :request_extension,
       :request_scorm_extension
@@ -74,6 +77,8 @@ class Task < ApplicationRecord
     admin_role_permissions = [
       :get,
       :get_submission,
+      :make_submission,
+      :delete_own_comment,
       :view_plagiarism,
       :delete_plagiarism,
       :get_discussion
@@ -314,6 +319,12 @@ class Task < ApplicationRecord
     Task.joins(:project).where('projects.user_id = ?', user.id)
   end
 
+  # Per-file limit in bytes, from DF_MAX_FILE_SIZE.
+  def self.max_submission_file_size
+    size = Doubtfire::Application.config.max_file_size.to_i
+    size.positive? ? size : 10_000_000
+  end
+
   def folder_exists_in_new?
     if group_task? && group_submission
       File.exist? File.join(FileHelper.student_work_dir(:new), group_submission.submitter_task.id.to_s)
@@ -443,6 +454,56 @@ class Task < ApplicationRecord
     else
       return false
     end
+  end
+
+  # Submission access is granted once a tutor has approved a request.
+  def submission_access_granted?
+    comments.where(type: 'SubmissionComment', submission_granted: true)
+            .where.not(submission_assessed_at: nil).exists?
+  end
+
+  # Submissions open on the configured date, or earlier with tutor approval.
+  def submission_open?
+    opens_on = task_definition.submission_opens_on
+    opens_on.nil? || Date.current >= opens_on || submission_access_granted?
+  end
+
+  # Check eligibility before creating a request.
+  def can_apply_for_submission_access?
+    submission_access_request_error.nil?
+  end
+
+  def submission_not_open_error
+    return nil if submission_open?
+
+    opens_on = task_definition.submission_opens_on
+    "Submissions open on #{opens_on.strftime('%d %b %Y')}. Request submission access to submit early."
+  end
+
+  # Explain why the student cannot apply for early submission access.
+  def submission_access_request_error
+    return 'Only teaching staff can submit this task.' if task_definition.staff_managed_task
+    prerequisite_error = unmet_prerequisite_error
+    return prerequisite_error if prerequisite_error
+    return 'Submissions are already open for this task.' if submission_open?
+    if comments.where(type: 'SubmissionComment', submission_assessed_at: nil).exists?
+      return 'A submission access request is already awaiting assessment.'
+    end
+
+    nil
+  end
+
+  # Applying for submission access will create a submission comment
+  def apply_for_submission_access(user, text)
+    submission = SubmissionComment.create
+    submission.task = self
+    submission.user = user
+    submission.content_type = :submission
+    submission.comment = text
+    submission.recipient = tutor
+    submission.save!
+
+    submission
   end
 
   def due_date
@@ -1297,11 +1358,13 @@ class Task < ApplicationRecord
         # Extract to file/directory/symlink
         logger.debug "Extracting file from done: #{entry.name}"
         if entry.name_is_directory?
-          entry.extract(name_fn.call(self, to_path, entry.name)) { true }
+          dest = name_fn.call(self, to_path, entry.name)
+          entry.extract(File.basename(dest), destination_directory: File.dirname(dest)) { true }
         end
       end
       zip.glob("**/#{pattern}").each do |entry|
-        entry.extract(name_fn.call(self, to_path, entry.name)) { true }
+        dest = name_fn.call(self, to_path, entry.name)
+        entry.extract(File.basename(dest), destination_directory: File.dirname(dest)) { true }
       end
     end
   end
@@ -1359,7 +1422,7 @@ class Task < ApplicationRecord
       zip_dir = File.dirname(zip_file)
       FileUtils.mkdir_p zip_dir
 
-      Zip::File.open(zip_file, Zip::File::CREATE) do |zip|
+      Zip::File.open(zip_file, create: true) do |zip|
         zip.mkdir id.to_s
         input_files.each do |in_file|
           final_name = in_file
@@ -1863,8 +1926,7 @@ class Task < ApplicationRecord
         ui.error!({ 'error' => "'#{file[:name]}' is invalid: #{file_result[:msg]}" }, 403)
       end
 
-      max_file_size = Doubtfire::Application.config.max_file_size.to_i
-      max_file_size = 10_000_000 if max_file_size <= 0
+      max_file_size = Task.max_submission_file_size
       size_in_mb = max_file_size / 1_000_000
 
       if File.size(file["tempfile"].path) > max_file_size

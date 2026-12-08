@@ -63,8 +63,10 @@ class UnitContentSite < ApplicationRecord
     original_filename_before_replace = original_filename
     original_root_dir = self.root_dir
     replacement_original_filename = file[:filename] || file[:name] || original_filename
+    archive_dir = self.class.archive_dir_for(unit)
+    FileUtils.mkdir_p archive_dir
     replacement_archive_path = File.join(
-      self.class.archive_dir_for(unit),
+      archive_dir,
       "#{SecureRandom.hex(8)}-#{FileHelper.sanitized_filename(replacement_original_filename)}"
     )
 
@@ -179,6 +181,11 @@ class UnitContentSite < ApplicationRecord
   end
 
   def file?(path)
+    relative_path = path.to_s.gsub(%r{\A/+|/+\z}, '')
+    return false if relative_path.blank?
+    # Sites extracted for serving answer from disk; older sites fall back to the archive
+    return served_file?(relative_path) if File.directory?(served_dir)
+
     entry_name = archive_entry_name(path)
     return false if entry_name.blank? || !File.exist?(archive_path)
 
@@ -206,7 +213,7 @@ class UnitContentSite < ApplicationRecord
 
       unless File.exist?(extracted_path) && File.size(extracted_path) == entry.size
         temporary_path = "#{extracted_path}.#{SecureRandom.hex(6)}.tmp"
-        entry.extract(temporary_path) { true }
+        entry.extract(File.basename(temporary_path), destination_directory: File.dirname(temporary_path)) { true }
         FileUtils.mv(temporary_path, extracted_path)
       end
 
@@ -423,6 +430,12 @@ class UnitContentSite < ApplicationRecord
     parts.join('/').presence || 'index.html'
   rescue ArgumentError
     nil
+  end
+
+  def served_file?(relative_path)
+    return false if relative_path.split('/').intersect?(['.', '..'])
+
+    File.file?(File.join(served_dir, relative_path))
   end
 
   def archive_entry_name(path)

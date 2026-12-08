@@ -75,11 +75,32 @@ module Entities
     expose :tutorial_streams, using: TutorialStreamEntity, unless: :summary_only
 
     # Expose staff before tutorials, so that their details are available
-    expose :staff, using: UnitRoleEntity, unless: :summary_only
+    expose :staff, using: UnitRoleEntity, unless: :summary_only do |unit, options|
+      if options[:preloaded_unit]
+        unit.unit_roles.select { |unit_role| [Role.convenor_id, Role.tutor_id].include?(unit_role.role_id) }
+      else
+        unit.staff
+      end
+    end
     expose :tutorials, using: TutorialEntity, unless: :summary_only
     # expose :tutorial_enrolments, using: TutorialEnrolmentEntity, unless: :summary_only, if: lambda { |unit, options| is_staff?(options[:my_role]) }
 
-    expose :ordered_task_definitions, as: :task_definitions, using: TaskDefinitionEntity, unless: :summary_only
+    expose :task_definitions, using: TaskDefinitionEntity, unless: :summary_only do |unit, options|
+      if options[:preloaded_unit]
+        task_definitions_by_id = unit.task_definitions.index_by(&:id)
+        options[:ordered_task_definition_ids].map do |id|
+          task_definition = task_definitions_by_id.fetch(id)
+          links = options[:task_content_links].fetch(id, {})
+          task_definition.use_loaded_content_links(
+            content_link: links['task_definition'],
+            task_resource_link: links['task_definition_resource']
+          )
+          task_definition
+        end
+      else
+        unit.ordered_task_definitions
+      end
+    end
     expose :group_sets, using: GroupSetEntity, unless: :summary_only
     expose :groups, using: GroupEntity, unless: :summary_only
     # expose :group_memberships, using: GroupMembershipEntity, unless: :summary_only do |unit, options|

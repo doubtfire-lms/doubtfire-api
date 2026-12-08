@@ -1,4 +1,5 @@
 require 'test_helper'
+require 'tmpdir'
 
 class TaskDefinitionsTest < ActiveSupport::TestCase
   include Rack::Test::Methods
@@ -133,19 +134,55 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
     test_unit = Unit.first
     test_task_definition = TaskDefinition.first
 
-    data_to_post = {
-      file: upload_file('test_files/submissions/00_question.pdf', 'application/pdf')
-    }
+    Dir.mktmpdir('private-task-sheet') do |dir|
+      source = Rails.root.join('test_files/submissions/00_question.pdf')
+      upload_path = File.join(dir, 'task-sheet.pdf')
+      FileUtils.cp(source, upload_path)
+      FileUtils.chmod(0o600, upload_path)
+      assert_equal 0o600, File.stat(upload_path).mode & 0o777
 
-    # Add auth_token and username to header
-    add_auth_header_for(user: Unit.first.main_convenor_user)
+      # Add auth_token and username to header
+      add_auth_header_for(user: test_unit.main_convenor_user)
 
-    post "/api/units/#{test_unit.id}/task_definitions/#{test_task_definition.id}/task_sheet", data_to_post
+      post "/api/units/#{test_unit.id}/task_definitions/#{test_task_definition.id}/task_sheet",
+           file: Rack::Test::UploadedFile.new(upload_path, 'application/pdf')
 
-    assert_equal 201, last_response.status
-    assert test_task_definition.task_sheet
+      assert_equal 201, last_response.status
+      task_sheet = test_task_definition.task_sheet
+      assert File.file?(task_sheet)
+      assert_equal File.size(source), File.size(task_sheet)
+      assert_equal 0o644, File.stat(task_sheet).mode & 0o777
 
-    assert_equal File.size(data_to_post[:file]), File.size(TaskDefinition.first.task_sheet)
+      get "/api/units/#{test_unit.id}/task_definitions/#{test_task_definition.id}/task_pdf.json"
+      assert_equal 200, last_response.status
+      assert_equal File.size(task_sheet), last_response.length
+    end
+  end
+
+  def test_post_task_pdfs_extracts_task_sheet_into_unit_directory
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1)
+    task_definition = unit.task_definitions.first
+    source_pdf = Rails.root.join('test_files/submissions/00_question.pdf')
+    entry_name = "#{task_definition.abbreviation}-sample.pdf"
+
+    Dir.mktmpdir('task-pdfs') do |task_dir|
+      FileHelper.stub(:task_file_dir_for_unit, "#{task_dir}/") do
+        Tempfile.create(['task-pdfs', '.zip']) do |archive|
+          Zip::File.open(archive.path, create: true) do |zip|
+            zip.add(entry_name, source_pdf.to_s)
+          end
+
+          add_auth_header_for(user: unit.main_convenor_user)
+          post "/api/units/#{unit.id}/task_definitions/task_pdfs",
+               file: Rack::Test::UploadedFile.new(archive.path, 'application/zip')
+
+          assert_equal 201, last_response.status, last_response.body
+          assert_equal [{ 'row' => entry_name, 'message' => "Added as task #{task_definition.abbreviation}" }], last_response_body['success']
+          assert_equal File.binread(source_pdf), File.binread(task_definition.task_sheet(false))
+          assert_equal 0o644, File.stat(task_definition.task_sheet(false)).mode & 0o777
+        end
+      end
+    end
   end
 
   def test_post_task_resources
@@ -177,6 +214,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
     post "/api/units/#{test_unit_id}/task_definitions/#{test_task_definition_id}/task_resources", data_to_post
 
     assert_equal 201, last_response.status, last_response_body
+    assert_equal 0o644, File.stat(td.task_resources).mode & 0o777
 
     # No tii check in task def, so no job should be created
     assert_equal start_count, TiiActionUploadTaskResources.count
@@ -249,6 +287,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
     assert test_task_definition.task_scorm_data
 
     assert_equal File.size(data_to_post[:file]), File.size(TaskDefinition.first.task_scorm_data)
+    assert_equal 0o644, File.stat(test_task_definition.task_scorm_data).mode & 0o777
   end
 
   def test_submission_creates_folders

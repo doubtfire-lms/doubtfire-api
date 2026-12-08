@@ -2,6 +2,8 @@ name: RuboCop
 
 on:
   push:
+    branches-ignore:
+      - "dependabot/**"
     paths-ignore:
       - "*.md"
       - "docs/**"
@@ -30,3 +32,6 @@ jobs:
 
       - name: Run RuboCop
         run: bundle exec rubocop --parallel
+
+      - name: Check test formatting
+        run: bundle exec rubocop --config .rubocop_test.yml test

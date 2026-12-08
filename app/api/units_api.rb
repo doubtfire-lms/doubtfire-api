@@ -44,15 +44,13 @@ class UnitsApi < Grape::API
   get '/units/:id' do
     unit = Unit.includes(
       { unit_roles: [:role, :user] },
-      { task_definitions: :tutorial_stream },
-      :learning_outcomes,
+      { task_definitions: [:tutorial_stream, :overseer_steps, :discussion_prompts, :grade_due_dates, { learning_outcomes: :linked_outcomes }] },
+      { learning_outcomes: :linked_outcomes },
       { unit_content_links: :unit_content_site },
       { tutorial_streams: :activity_type },
-      { tutorials: [:tutor, :tutorial_stream] },
-      :tutorial_enrolments,
+      { tutorials: [{ unit_role: :user }, :tutorial_stream] },
       :group_sets,
-      :groups,
-      :group_memberships
+      :groups
     ).find(params[:id])
 
     unless (authorise? current_user, unit, :get_unit) || (authorise? current_user, User, :admin_units)
@@ -62,9 +60,28 @@ class UnitsApi < Grape::API
     #
     # Unit uses user from thread to limit exposure
     #
+    my_unit_role = unit.unit_roles.find { |unit_role| unit_role.user_id == current_user.id }
     my_role = unit.role_for(current_user)
-    my_role = Role.convenor if current_user.observe_all_units? && unit.unit_role_for(current_user).nil?
-    present unit, with: Entities::UnitEntity, user: current_user, my_role: my_role, in_unit: true
+    my_role = Role.convenor if current_user.observe_all_units? && my_unit_role.nil?
+    ordered_task_definition_ids = unit.ordered_task_definitions.pluck(:id)
+    task_content_links = {}
+    if unit.task_definitions.any? && unit.unit_content_links.any?
+      links_by_id = unit.unit_content_links.index_by(&:id)
+      # Match with MySQL's collation, as the original find_by fallback did.
+      UnitContentLink
+        .joins('INNER JOIN task_definitions ON task_definitions.unit_id = unit_content_links.unit_id AND task_definitions.abbreviation = unit_content_links.context_key')
+        .where(task_definitions: { unit_id: unit.id }, context_type: %w[task_definition task_definition_resource])
+        .pluck('task_definitions.id', 'unit_content_links.id', 'unit_content_links.context_type')
+        .each do |task_definition_id, link_id, context_type|
+          (task_content_links[task_definition_id] ||= {})[context_type] = links_by_id.fetch(link_id)
+        end
+    end
+    tutorial_student_counts = TutorialEnrolment.joins(:project).where(tutorial_id: unit.tutorials.map(&:id), projects: { enrolled: true }).group(:tutorial_id).count
+    group_student_counts = GroupMembership.joins(:project).where(group_id: unit.groups.map(&:id), active: true, projects: { enrolled: true }).group(:group_id).count
+    present unit, with: Entities::UnitEntity, user: current_user, my_role: my_role, in_unit: true,
+                  preloaded_unit: true, my_unit_role_id: my_unit_role&.id,
+                  tutorial_student_counts: tutorial_student_counts, group_student_counts: group_student_counts,
+                  ordered_task_definition_ids: ordered_task_definition_ids, task_content_links: task_content_links
   end
 
   desc 'Update unit'
@@ -524,6 +541,9 @@ class UnitsApi < Grape::API
 
     # Actually withdraw...
     response = unit.unenrol_users_from_csv(File.new(path))
+    usernames = response[:success].map { |result| result[:row]['username'] }
+    user_ids = User.where(username: usernames).pluck(:id)
+    logger.info "Bulk withdraw: user=#{current_user.username} unit_id=#{unit.id} count=#{user_ids.count} ids=#{user_ids.inspect}"
     present response, with: Grape::Presenters::Presenter
   end
 
@@ -538,6 +558,7 @@ class UnitsApi < Grape::API
     header['Content-Disposition'] = "attachment; filename=#{unit.code}-Students.csv"
     header['Access-Control-Expose-Headers'] = 'Content-Disposition'
     env['api.format'] = :binary
+    logger.info "Unit CSV download: user=#{current_user.username} unit_id=#{unit.id}"
     unit.export_users_to_csv
   end
 
@@ -581,15 +602,17 @@ class UnitsApi < Grape::API
     end
 
     unit_role = unit.unit_role_for(current_user)
-    unless unit_role
+    unless unit_role || current_user.has_admin_capability?
       error!({ error: "Not authorised to download CSV of marking sessions for #{unit.code}" }, 403)
     end
 
     job_id = DownloadMarkingSessionsJob.perform_async(
-      unit_role.id,
+      unit_role&.id,
       params[:start_date]&.to_s,
       params[:end_date]&.to_s,
       params[:timezone]&.to_s,
+      current_user.id,
+      unit.id,
     )
 
     job = setup_job(job_id)
@@ -675,30 +698,28 @@ class UnitsApi < Grape::API
   end
 
   desc 'Get historical task completion snapshots'
-  params do
-    optional :start_date, type: Date, desc: 'Include snapshots captured on or after this date'
-    optional :end_date, type: Date, desc: 'Include snapshots captured on or before this date'
-    optional :limit, type: Integer, desc: 'Maximum number of snapshots to return', default: 365
-  end
   get '/units/:id/stats/task_completion_snapshots' do
     unit = Unit.find(params[:id])
     unless authorise? current_user, unit, :download_stats
       error!({ error: "Not authorised to download stats of student tasks in #{unit.code}" }, 403)
     end
 
-    # Already aggregated and ordered newest first, so this only has to filter.
-    snapshots = unit.task_completion_snapshot_stats
-    if params[:start_date].present?
-      start_timestamp = params[:start_date].in_time_zone.beginning_of_day.to_i
-      snapshots = snapshots.select { |snapshot| snapshot['snapshot_timestamp'].to_i >= start_timestamp }
-    end
-    if params[:end_date].present?
-      end_timestamp = params[:end_date].in_time_zone.end_of_day.to_i
-      snapshots = snapshots.select { |snapshot| snapshot['snapshot_timestamp'].to_i <= end_timestamp }
-    end
-    snapshots = snapshots.first([params[:limit].to_i, 365].min)
+    path = unit.task_completion_snapshot_stats_path
+    if path.nil?
+      job_id = RefreshTaskCompletionSnapshotStatsJob.perform_async(unit.id)
+      if job_id.nil?
+        error!({ error: 'Analytics are rebuilding for this unit. Please try again later.' }, 409)
+      end
 
-    present snapshots, with: Grape::Presenters::Presenter
+      status 202
+      present setup_job(job_id), with: Entities::SidekiqJobEntity
+    else
+      # The file is already gzipped JSON, newest first; the browser inflates it.
+      content_type 'application/json'
+      header 'Content-Encoding', 'gzip'
+      env['api.format'] = :binary
+      sendfile path
+    end
   end
 
   desc 'Capture task completion snapshot immediately for this unit'
