@@ -15,6 +15,7 @@ class SettingsApi < Grape::API
       tiiEnabled: TurnItIn.enabled?,
       d2lEnabled: D2lIntegration.enabled?,
       ltiEnabled: Doubtfire::Application.config.lti_enabled == true,
+      liveUpdates: Doubtfire::Application.config.cable_live_updates,
       maxSubmissionFileSize: Task.max_submission_file_size
     }
 

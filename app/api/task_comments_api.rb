@@ -196,6 +196,8 @@ class TaskCommentsApi < Grape::API
     end
 
     task_comment.destroy
+    # Clients treat this event as a signal to refetch the full comment list.
+    ActiveRecord.after_all_transactions_commit { task.broadcast_group_event('comment_created') } if task_comment.destroyed?
 
     SessionTracker.record_assessment_activity(
       action: 'delete-comment',
@@ -244,6 +246,7 @@ class TaskCommentsApi < Grape::API
     unless task_comment.save
       error!({ error: task_comment.errors.full_messages.to_sentence.presence || 'Unable to update comment' }, 403)
     end
+    ActiveRecord.after_all_transactions_commit { task.broadcast_group_event('comment_created') } if task_comment.saved_change_to_comment?
 
     SessionTracker.record_assessment_activity(
       action: 'edit-comment',
