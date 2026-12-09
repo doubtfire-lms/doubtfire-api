@@ -24,6 +24,8 @@ class StudentWorkUsageScannerTest < ActiveSupport::TestCase
         assert_operator usage[:categories]['comment_attachments'], :>, 0
         assert_operator usage[:categories]['unit_content_sites'], :>, 0
         assert_equal 6, usage[:fileCount]
+        assert_equal 6, usage[:currentFileCount]
+        assert_equal 0, usage[:checkpointBytes]
         assert_equal usage[:usedBytes], usage[:categories].values.sum
         assert_equal usage[:usedBytes], usage[:fileTypes].values.sum
       end
@@ -63,6 +65,26 @@ class StudentWorkUsageScannerTest < ActiveSupport::TestCase
         assert_operator usage[:categories]['other'], :>=, File.lstat(html).blocks * 512
         assert_equal usage[:usedBytes], usage[:categories].values.sum
       end
+    end
+  end
+
+  def test_scan_keeps_checkpoint_copies_out_of_current_file_breakdowns
+    Dir.mktmpdir('student-work-usage') do |root|
+      current_pdf = write_file(root, 'FIT1000-20/student/pdf/T1-1.pdf', 'current pdf' * 1024)
+      checkpoint_zip = write_file(root, '.ckpt_2026-12-01/FIT1000-20/student/done/1.zip', 'old submission')
+      linked_pdf = File.join(root, '.ckpt_2026-12-01/FIT1000-20/student/pdf/T1-1.pdf')
+      FileUtils.mkdir_p(File.dirname(linked_pdf))
+      File.link(current_pdf, linked_pdf)
+
+      usage = StudentWorkUsageScanner.new(root: root).scan
+
+      assert_operator usage[:categories]['task_pdfs'], :>=, File.lstat(current_pdf).blocks * 512
+      assert_operator usage[:checkpointBytes], :>=, File.lstat(checkpoint_zip).blocks * 512
+      assert_equal 1, usage[:currentFileCount]
+      assert_equal 1, usage[:checkpointFileCount]
+      assert_equal usage[:currentBytes], usage[:categories].values.sum
+      assert_equal usage[:currentBytes], usage[:fileTypes].values.sum
+      assert_equal usage[:usedBytes], usage[:currentBytes] + usage[:checkpointBytes]
     end
   end
 
