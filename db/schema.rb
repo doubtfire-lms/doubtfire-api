@@ -736,6 +736,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_08_050605) do
     t.string "name", null: false
     t.integer "rank", null: false
     t.text "description"
+    t.boolean "official", default: false, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["skill_id", "rank"], name: "index_skill_levels_on_skill_id_and_rank", unique: true

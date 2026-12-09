@@ -18,7 +18,7 @@ namespace :db do
 
         data['levels'].each do |level_data|
           level = skill.skill_levels.find_or_initialize_by(rank: level_data['rank'])
-          level.update!(name: level_data['name'], description: level_data['description'])
+          level.update!(name: level_data['name'], description: level_data['description'], official: true)
         end
       end
 

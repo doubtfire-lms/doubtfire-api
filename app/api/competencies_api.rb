@@ -23,7 +23,8 @@ class CompetenciesApi < Grape::API
         skill_id: level.skill_id,
         name: level.name,
         rank: level.rank,
-        description: level.description
+        description: level.description,
+        official: level.official
       }
     end
 
@@ -211,12 +212,13 @@ class CompetenciesApi < Grape::API
       requires :name, type: String
       requires :rank, type: Integer
       optional :description, type: String
+      optional :official, type: Boolean
     end
   end
   post '/skills/:skill_id/levels' do
     require_competency_admin!
     skill = Skill.find(params[:skill_id])
-    level = save_catalog_record!(skill.skill_levels.build, params[:skill_level].slice(:name, :rank, :description))
+    level = save_catalog_record!(skill.skill_levels.build, params[:skill_level].slice(:name, :rank, :description, :official))
     level_data(level)
   end
 
@@ -226,11 +228,12 @@ class CompetenciesApi < Grape::API
       optional :name, type: String
       optional :rank, type: Integer
       optional :description, type: String
+      optional :official, type: Boolean
     end
   end
   put '/skill_levels/:id' do
     require_competency_admin!
-    level = save_catalog_record!(SkillLevel.find(params[:id]), params[:skill_level].slice(:name, :rank, :description))
+    level = save_catalog_record!(SkillLevel.find(params[:id]), params[:skill_level].slice(:name, :rank, :description, :official))
     level_data(level)
   end
 

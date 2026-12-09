@@ -23,6 +23,13 @@ class CompetenciesApiTest < ActiveSupport::TestCase
     post_json "/api/skills/#{skill_id}/levels", { skill_level: { name: 'Level 2', rank: 2, description: 'Applies programming skills' } }
     assert_equal 201, last_response.status, last_response_body
     assert_equal skill_id, last_response_body.fetch('skill_id')
+    assert_equal false, last_response_body.fetch('official')
+    level_id = last_response_body.fetch('id')
+
+    put_json "/api/skill_levels/#{level_id}", { skill_level: { official: true } }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal true, last_response_body.fetch('official')
+    assert SkillLevel.find(level_id).official?
 
     get '/api/skill_frameworks'
     framework = last_response_body.find { |item| item.fetch('id') == framework_id }

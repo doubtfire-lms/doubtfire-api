@@ -25,6 +25,7 @@ class CreateCompetencyFrameworkFoundation < ActiveRecord::Migration[8.0]
       t.string :name, null: false
       t.integer :rank, null: false
       t.text :description
+      t.boolean :official, null: false, default: false
       t.timestamps
       t.index [:skill_id, :rank], unique: true
     end
