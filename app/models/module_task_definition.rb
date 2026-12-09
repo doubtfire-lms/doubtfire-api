@@ -54,6 +54,9 @@ class ModuleTaskDefinition < ApplicationRecord
       errors.add(:upload_requirements, 'must contain named document, image, code or zip files')
       return
     end
+    if upload_requirements.any? { |item| !TaskDefinition.valid_upload_requirement_filename?(item['name']) }
+      errors.add(:upload_requirements, 'must use valid filenames')
+    end
     if assessment_enabled? && upload_requirements.none? { |item| item['submission_history'] == true }
       errors.add(:upload_requirements, 'must retain submission history when Overseer is enabled')
     end

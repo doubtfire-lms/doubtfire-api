@@ -402,6 +402,12 @@ class TaskDefinition < ApplicationRecord
     "#{idx.to_s.rjust(3, '0')}-#{upload_requirements[idx]['type']}.*"
   end
 
+  def self.valid_upload_requirement_filename?(name)
+    return false unless name.is_a?(String) && name.ascii_only?
+
+    name.match?(/\A[a-zA-Z0-9_\- .]+\z/) && !['', '.', '..'].include?(name.strip)
+  end
+
   # Validate the format of the upload requirements
   def check_upload_requirements_format
     json_data = self.upload_requirements
@@ -436,7 +442,7 @@ class TaskDefinition < ApplicationRecord
       end
 
       # Check the name matches a valid filename format
-      unless req['name'].match?(/^[a-zA-Z0-9_\- .]+$/)
+      unless self.class.valid_upload_requirement_filename?(req['name'])
         errors.add(:upload_requirements, "the name for item #{i + 1} does not seem to be a valid filename --> #{req['name']}.")
       end
 

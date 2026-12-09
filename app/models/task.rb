@@ -1569,6 +1569,19 @@ class Task < ApplicationRecord
         return false
       end
 
+      identifier = module_task&.storage_identifier || id.to_s
+      archive_names = input_files.to_h do |in_file|
+        final_name = in_file
+        if rename_files
+          index = in_file.to_i
+          final_name = upload_requirements&.dig(index, 'name')
+          unless TaskDefinition.valid_upload_requirement_filename?(final_name)
+            raise ArgumentError, "Invalid upload requirement filename at index #{index}"
+          end
+        end
+        [in_file, "#{identifier}/#{final_name}"]
+      end
+
       logger.info "Creating new zip file for task #{id} in #{zip_file}"
 
       # We have what looks like a good submission, remove old zip
@@ -1579,16 +1592,9 @@ class Task < ApplicationRecord
       FileUtils.mkdir_p zip_dir
 
       Zip::File.open(zip_file, create: true) do |zip|
-        zip.mkdir(module_task ? module_task.storage_identifier : id.to_s)
-        input_files.each do |in_file|
-          final_name = in_file
-
-          if rename_files
-            index = in_file.to_i
-            file = upload_requirements[index]
-            final_name = file['name']
-          end
-          zip.add "#{module_task ? module_task.storage_identifier : id}/#{final_name}", "#{task_dir}#{in_file}"
+        zip.mkdir identifier
+        archive_names.each do |in_file, archive_name|
+          zip.add archive_name, "#{task_dir}#{in_file}"
         end
       end
     ensure

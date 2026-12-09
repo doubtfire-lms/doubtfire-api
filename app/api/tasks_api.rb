@@ -532,6 +532,10 @@ class TasksApi < Grape::API
       error!({ error: "Not a part of this unit" }, 400)
     end
 
+    if my_unit_role.observer_only?
+      error!({ error: 'Observer-only staff cannot claim overflow tasks' }, 403)
+    end
+
     unless my_unit_role.can_mark_overflow_tasks?
       error!({ error: "Not allowed to claim task" }, 400)
     end
