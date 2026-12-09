@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-46](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-45...v11.1.0-46) (2026-12-09)
+
+
+### Bug Fixes
+
+* exclude checkpoint snapshots from student work scan ([e95cbbf](https://github.com/b0ink/doubtfire-deploy/commit/e95cbbf46a9e0424787d6dcd72a2491ce887b009))
+
 ## [11.1.0-45](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-44...v11.1.0-45) (2026-12-09)
 
 
