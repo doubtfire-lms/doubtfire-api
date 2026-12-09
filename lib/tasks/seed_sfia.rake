@@ -2,7 +2,7 @@
 
 namespace :db do
   desc 'Seed (or refresh) the SFIA 9 skills and generic attributes from lib/assets/skill_frameworks/sfia_9.json'
-  task seed_sfia: [:skip_prod, :environment] do
+  task seed_sfia: :environment do
     skills = JSON.parse(Rails.root.join('lib/assets/skill_frameworks/sfia_9.json').read)
 
     ActiveRecord::Base.transaction do
