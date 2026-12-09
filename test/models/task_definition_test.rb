@@ -196,6 +196,19 @@ class TaskDefinitionTest < ActiveSupport::TestCase
     assert_empty task_definition.errors[:upload_requirements]
   end
 
+  def test_upload_requirement_names_must_be_single_filenames
+    task_definition = FactoryBot.build(:task_definition)
+
+    [nil, 42, '', ' ', '.', '..', "main.rb\nnotes.rb", 'folder/main.rb'].each do |name|
+      task_definition.upload_requirements = [{ 'key' => 'file0', 'name' => name, 'type' => 'code' }]
+
+      task_definition.validate
+
+      assert_includes task_definition.errors[:upload_requirements],
+                      "the name for item 1 does not seem to be a valid filename --> #{name}."
+    end
+  end
+
   def test_normalizes_duplicate_and_out_of_order_upload_requirement_keys
     task_definition = FactoryBot.build(
       :task_definition,
