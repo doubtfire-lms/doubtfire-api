@@ -156,14 +156,18 @@ class UnitRolesApi < Grape::API
     unit_role = UnitRole.find(params[:id])
     unit = unit_role.unit
 
-    task = Task.find(params[:task_id])
+    task = unit.tasks.where(task_definition: unit.task_definitions).find(params[:task_id])
     tutor_user = task.project.tutor_for(task.task_definition)
     tutor = unit.unit_role_for(tutor_user)
-    unless tutor.id == unit_role.id
+    unless tutor&.id == unit_role.id
       error!("Invalid unit role", 400)
     end
 
     current_unit_role = unit.unit_role_for(current_user)
+    if current_unit_role&.observer_only? && !current_user.has_admin_capability?
+      error!({ error: 'Observer-only staff cannot moderate feedback' }, 403)
+    end
+
     unless current_user.has_admin_capability? ||
            (current_unit_role.present? && (tutor.mentor_id == current_unit_role.id || current_unit_role.role == Role.convenor))
       error!({ error: 'You do not have permission to moderate this feedback' }, 400)
@@ -174,7 +178,8 @@ class UnitRolesApi < Grape::API
       error!({ error: 'Invalid moderation action' }, 400)
     end
 
-    moderated_task = ModeratedTask.find_by(task: task)
+    moderated_task = task.moderated_task
+    error!({ error: 'This task is no longer in the moderation queue' }, 404) unless moderated_task
 
     if moderated_task.escalation?
       unless %w[upheld overturn].include?(action)

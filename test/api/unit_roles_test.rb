@@ -358,6 +358,8 @@ class UnitRolesTest < ActiveSupport::TestCase
 
     task = project.task_for_task_definition(td)
     comment = task.add_text_comment(convenor_user, "Test 1")
+    task_tutor_role = unit.unit_role_for(project.tutor_for(td))
+    moderated_task = ModeratedTask.create!(task: task, task_definition: td, state: :open, moderation_type: :first_feedback)
 
     # GET routes
     allowed_routes = [
@@ -393,6 +395,11 @@ class UnitRolesTest < ActiveSupport::TestCase
         body: {
           comment: "Test"
         }
+      },
+      {
+        method: 'post',
+        path: "api/unit_roles/#{task_tutor_role.id}/moderation/#{task.id}",
+        body: { action: 'dismiss_ok' }
       },
       {
         method: 'delete',
@@ -454,12 +461,29 @@ class UnitRolesTest < ActiveSupport::TestCase
       send(route[:method], route[:path], route[:body])
       assert_equal 403, last_response.status, "#{route[:method]}: #{route[:path]} (#{last_response_body})"
     end
+    assert moderated_task.reload.open?
 
     allowed_routes.each do |route|
       add_auth_header_for(user: convenor_user)
       get route
       assert_not_equal 403, last_response.status, "#{route}: (#{last_response_body})"
     end
+  end
+
+  def test_moderation_requires_a_task_in_the_unit_and_a_queue_record
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1, tutorials: 0, staff_count: 0)
+    other_unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, staff_count: 0)
+    project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
+    task = project.task_for_task_definition(unit.task_definitions.first)
+
+    add_auth_header_for(user: other_unit.main_convenor_user)
+    post "/api/unit_roles/#{other_unit.main_convenor.id}/moderation/#{task.id}", { action: 'dismiss_ok' }
+    assert_equal 404, last_response.status, last_response_body
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    post "/api/unit_roles/#{unit.main_convenor.id}/moderation/#{task.id}", { action: 'dismiss_ok' }
+    assert_equal 404, last_response.status, last_response_body
+    assert_equal 'This task is no longer in the moderation queue', last_response_body['error']
   end
 
   def test_student_cannot_moderate_feedback

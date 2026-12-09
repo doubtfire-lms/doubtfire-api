@@ -1312,7 +1312,7 @@ class TasksApiTest < ActiveSupport::TestCase
     unit.update!(allow_flexible_dates: false)
   end
 
-  def test_claim_overflow_task_creates_analytics_log
+  def test_claim_overflow_task_requires_write_access_and_creates_analytics_log
     travel_to Time.zone.parse('2026-04-15 10:30:00 UTC') do
       unit = create(
         :unit,
@@ -1330,7 +1330,7 @@ class TasksApiTest < ActiveSupport::TestCase
 
       claiming_tutor = create(:user, :tutor)
       claiming_role = unit.employ_staff(claiming_tutor, Role.tutor)
-      claiming_role.update!(can_mark_overflow_tasks: true)
+      claiming_role.update!(can_mark_overflow_tasks: true, observer_only: true)
 
       project = unit.active_projects.first
       task_definition = unit.task_definitions.first
@@ -1339,9 +1339,16 @@ class TasksApiTest < ActiveSupport::TestCase
 
       add_auth_header_for(user: claiming_tutor)
 
+      endpoint = "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/claim_overflow_task"
+      assert_no_difference ['OverflowTaskClaim.count', 'OverflowTaskClaimLog.count'] do
+        post endpoint
+        assert_equal 403, last_response.status, last_response_body
+      end
+
+      claiming_role.update!(observer_only: false)
       assert_difference('OverflowTaskClaim.count', 1) do
         assert_difference('OverflowTaskClaimLog.count', 1) do
-          post "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/claim_overflow_task"
+          post endpoint
         end
       end
 
