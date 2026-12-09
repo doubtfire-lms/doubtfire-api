@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.1.0-44](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-43...v11.1.0-44) (2026-12-09)
+
+
+### Features
+
+* calculate student work storage by resource and file type ([#821](https://github.com/b0ink/doubtfire-deploy/issues/821)) ([7e68f52](https://github.com/b0ink/doubtfire-deploy/commit/7e68f52258e0ab1bd04c7cf0803f9fab3195c236))
+
 ## [11.1.0-43](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-42...v11.1.0-43) (2026-12-08)
 
 
