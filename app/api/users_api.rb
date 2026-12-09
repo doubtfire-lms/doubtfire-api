@@ -164,6 +164,9 @@ class UsersApi < Grape::API
                                                       :auto_timezone,
                                                       :observe_all_units
                                                     )
+      unless change_self || current_user.has_admin_capability?
+        user_parameters = user_parameters.except(:first_name, :last_name, :nickname, :email)
+      end
 
       user.role = Role.student if user.role.nil?
       old_role = user.role
