@@ -1016,24 +1016,15 @@ class Unit < ApplicationRecord
 
   # Adds a user to this project.
   def enrol_student(user, campus)
-    # Validates that a student is not already assigned to the unit
-    existing_project = projects.where('user_id=:user_id', user_id: user.id).first
-    if existing_project
-      if existing_project.enrolled == false
-        existing_project.enrolled = true
-        existing_project.campus = campus
-        existing_project.save!
+    with_lock do
+      existing_project = projects.find_by(user: user)
+      if existing_project
+        existing_project.update!(enrolled: true, campus: campus) unless existing_project.enrolled?
+        next existing_project
       end
 
-      return existing_project
+      projects.create!(user: user, task_stats: Project::DEFAULT_TASK_STATS, campus: campus)
     end
-
-    Project.create!(
-      user_id: user.id,
-      unit_id: id,
-      task_stats: Project::DEFAULT_TASK_STATS,
-      campus: campus
-    )
   end
 
   def tutorial_with_abbr(abbr)
@@ -1963,7 +1954,7 @@ class Unit < ApplicationRecord
 
         existing_task_definition = task_definitions.find_by(abbreviation: row[:abbreviation]&.strip)
         existing_task_definition ||= task_definitions.find_by(name: row[:name]&.strip)
-        existing_task_definition&.task_prerequisites&.destroy_all
+        existing_task_definition&.task_prerequisites&.destroy_all unless existing_task_definition&.module_task_definition_id
 
         task_definition, new_task, message = TaskDefinition.task_def_for_csv_row(self, row)
 
@@ -1972,7 +1963,9 @@ class Unit < ApplicationRecord
           next
         end
 
-        prerequisites_by_task[task_definition.abbreviation] = JSON.parse(row[:task_prerequisites]) unless row[:task_prerequisites].nil?
+        unless task_definition.module_task_definition_id || row[:task_prerequisites].nil?
+          prerequisites_by_task[task_definition.abbreviation] = JSON.parse(row[:task_prerequisites])
+        end
 
         success << { row: row, message: message }
       rescue Exception => e
@@ -1983,7 +1976,7 @@ class Unit < ApplicationRecord
     # Parse task prerequisites once all task definitions have been imported
     prerequisites_by_task.each do |task_abbreviation, prerequisites_list|
       td = task_definitions.find_by(abbreviation: task_abbreviation)
-      next if td.nil?
+      next if td.nil? || td.module_task_definition_id.present?
 
       begin
         td.task_prerequisites.destroy_all

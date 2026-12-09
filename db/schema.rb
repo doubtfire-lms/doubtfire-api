@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_09_053902) do
   create_table "activity_types", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "abbreviation", null: false
@@ -201,11 +201,13 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
   end
 
   create_table "discussion_prompts", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "task_definition_id", null: false
+    t.bigint "task_definition_id"
     t.text "content", null: false
     t.integer "priority", default: 0
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "module_task_definition_id"
+    t.index ["module_task_definition_id"], name: "index_discussion_prompts_on_module_task_definition_id"
     t.index ["task_definition_id"], name: "index_discussion_prompts_on_task_definition_id"
   end
 
@@ -309,6 +311,14 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.index ["group_set_id"], name: "index_groups_on_group_set_id"
     t.index ["name", "group_set_id"], name: "index_groups_on_name_and_group_set_id", unique: true
     t.index ["tutorial_id"], name: "index_groups_on_tutorial_id"
+  end
+
+  create_table "learning_modules", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.string "name", null: false
+    t.string "description", limit: 4096
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["name"], name: "index_learning_modules_on_name", unique: true
   end
 
   create_table "learning_outcome_links", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -415,6 +425,60 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.index ["task_definition_id"], name: "index_moderated_tasks_on_task_definition_id"
     t.index ["task_id", "moderation_type"], name: "uniq_mod_tasks_task_type", unique: true
     t.index ["task_id"], name: "index_moderated_tasks_on_task_id"
+  end
+
+  create_table "module_task_definitions", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "learning_module_id", null: false
+    t.string "name", null: false
+    t.string "abbreviation", null: false
+    t.string "description", limit: 4096
+    t.string "upload_requirements", limit: 4096
+    t.boolean "restrict_status_updates", default: false, null: false
+    t.boolean "staff_managed_task", default: false, null: false
+    t.boolean "requires_discussion", default: false, null: false
+    t.boolean "assess_in_portfolio_only", default: false, null: false
+    t.integer "max_quality_pts", default: 0, null: false
+    t.boolean "assessment_enabled", default: false, null: false
+    t.bigint "overseer_image_id"
+    t.integer "plagiarism_warn_pct", default: 50, null: false
+    t.string "similarity_language"
+    t.boolean "use_resources_for_jplag_base_code", default: false, null: false
+    t.boolean "lock_assessments_to_tutorial_stream", default: false, null: false
+    t.boolean "scorm_enabled", default: false, null: false
+    t.boolean "scorm_allow_review", default: false, null: false
+    t.boolean "scorm_bypass_test", default: false, null: false
+    t.boolean "scorm_time_delay_enabled", default: false, null: false
+    t.integer "scorm_attempt_limit", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["learning_module_id", "abbreviation"], name: "idx_module_definitions_on_module_and_abbr", unique: true
+    t.index ["learning_module_id", "name"], name: "idx_module_definitions_on_module_and_name", unique: true
+    t.index ["learning_module_id"], name: "index_module_task_definitions_on_learning_module_id"
+    t.index ["overseer_image_id"], name: "index_module_task_definitions_on_overseer_image_id"
+  end
+
+  create_table "module_task_prerequisites", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "module_task_definition_id", null: false
+    t.bigint "prerequisite_id", null: false
+    t.string "required_state", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["module_task_definition_id", "prerequisite_id"], name: "idx_module_prerequisites_on_definition_and_prerequisite", unique: true
+    t.index ["prerequisite_id"], name: "index_module_task_prerequisites_on_prerequisite_id"
+  end
+
+  create_table "module_tasks", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.bigint "module_task_definition_id", null: false
+    t.bigint "task_status_id", default: 1, null: false
+    t.datetime "submission_date"
+    t.date "completion_date"
+    t.integer "quality_pts", default: -1, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["module_task_definition_id"], name: "index_module_tasks_on_module_task_definition_id"
+    t.index ["task_status_id"], name: "index_module_tasks_on_task_status_id"
+    t.index ["user_id", "module_task_definition_id"], name: "idx_module_tasks_on_student_and_definition", unique: true
   end
 
   create_table "notification_settings", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -556,7 +620,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
   end
 
   create_table "overseer_steps", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "task_definition_id", null: false
+    t.bigint "task_definition_id"
     t.string "name", null: false
     t.text "description"
     t.string "display_name", null: false
@@ -579,6 +643,8 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.boolean "enabled", default: true
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "module_task_definition_id"
+    t.index ["module_task_definition_id"], name: "index_overseer_steps_on_module_task_definition_id"
     t.index ["status_on_failure_id"], name: "index_overseer_steps_on_status_on_failure_id"
     t.index ["status_on_success_id"], name: "index_overseer_steps_on_status_on_success_id"
     t.index ["task_definition_id"], name: "index_overseer_steps_on_task_definition_id"
@@ -655,16 +721,19 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
   end
 
   create_table "submission_histories", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "task_id", null: false
+    t.bigint "task_id"
     t.string "submission_timestamp", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "module_task_id"
+    t.index ["module_task_id", "submission_timestamp"], name: "idx_module_submission_histories_on_task_and_time", unique: true
+    t.index ["module_task_id"], name: "index_submission_histories_on_module_task_id"
     t.index ["task_id", "submission_timestamp"], name: "index_submission_histories_on_task_and_timestamp", unique: true
     t.index ["task_id"], name: "index_submission_histories_on_task_id"
   end
 
   create_table "task_comments", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "task_id", null: false
+    t.bigint "task_id"
     t.bigint "user_id", null: false
     t.string "comment", limit: 4096
     t.datetime "created_at", null: false
@@ -688,11 +757,15 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.integer "attention_audience"
     t.datetime "submission_assessed_at"
     t.boolean "submission_granted"
+    t.bigint "module_task_id"
+    t.bigint "source_unit_id"
     t.index ["assessor_id"], name: "index_task_comments_on_assessor_id"
     t.index ["commentable_type", "commentable_id"], name: "index_task_comments_on_commentable_type_and_commentable_id"
     t.index ["discussion_comment_id"], name: "index_task_comments_on_discussion_comment_id"
+    t.index ["module_task_id"], name: "index_task_comments_on_module_task_id"
     t.index ["recipient_id"], name: "fk_rails_1dbb49165b"
     t.index ["reply_to_id"], name: "index_task_comments_on_reply_to_id"
+    t.index ["source_unit_id"], name: "index_task_comments_on_source_unit_id"
     t.index ["task_id"], name: "index_task_comments_on_task_id"
     t.index ["task_status_id"], name: "index_task_comments_on_task_status_id"
     t.index ["user_id"], name: "index_task_comments_on_user_id"
@@ -754,11 +827,13 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.boolean "requires_discussion", default: false, null: false
     t.boolean "staff_managed_task", default: false, null: false
     t.date "submission_opens_on"
+    t.bigint "module_task_definition_id"
     t.index ["abbreviation", "unit_id"], name: "index_task_definitions_on_abbreviation_and_unit_id", unique: true
     t.index ["group_set_id"], name: "index_task_definitions_on_group_set_id"
     t.index ["name", "unit_id"], name: "index_task_definitions_on_name_and_unit_id", unique: true
     t.index ["overseer_image_id"], name: "index_task_definitions_on_overseer_image_id"
     t.index ["tutorial_stream_id"], name: "index_task_definitions_on_tutorial_stream_id"
+    t.index ["unit_id", "module_task_definition_id"], name: "idx_task_definitions_on_unit_and_module_definition", unique: true
     t.index ["unit_id"], name: "index_task_definitions_on_unit_id"
   end
 
@@ -823,7 +898,11 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.bigint "assessor_id"
+    t.bigint "module_task_id"
+    t.bigint "source_unit_id"
     t.index ["assessor_id"], name: "index_task_submissions_on_assessor_id"
+    t.index ["module_task_id", "submission_time"], name: "idx_task_submissions_on_module_task_and_time"
+    t.index ["source_unit_id"], name: "index_task_submissions_on_source_unit_id"
     t.index ["task_id"], name: "index_task_submissions_on_task_id"
   end
 
@@ -853,7 +932,9 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.datetime "moved_to_discuss_at"
     t.datetime "notified_discuss_warning_at"
     t.datetime "notified_discuss_expiry_at"
+    t.bigint "module_task_id"
     t.index ["group_submission_id"], name: "index_tasks_on_group_submission_id"
+    t.index ["module_task_id", "project_id"], name: "idx_tasks_on_module_task_and_project", unique: true
     t.index ["project_id", "task_definition_id"], name: "tasks_uniq_proj_task_def", unique: true
     t.index ["project_id"], name: "index_tasks_on_project_id"
     t.index ["task_definition_id"], name: "index_tasks_on_task_definition_id"

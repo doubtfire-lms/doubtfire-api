@@ -7,6 +7,8 @@ module Entities
     expose :id
     expose :project_id, unless: :in_project, expose_nil: false
     expose :task_definition_id
+    expose :module_task_id, expose_nil: false
+    expose :module_unit_statuses, if: ->(task, options) { options[:student_view] && (task.respond_to?(:module_task_id) ? task.module_task_id.present? : task[:module_task_id].present?) }
 
     expose :status
 
@@ -23,7 +25,9 @@ module Entities
     expose :discuss_timeout_expiry_at, expose_nil: false
 
     expose :extensions
-    expose :scorm_extensions
+    expose :scorm_extensions do |task|
+      task.respond_to?(:effective_scorm_extensions) ? task.effective_scorm_extensions : task[:scorm_extensions]
+    end
 
     expose :submission_access_granted?, as: :submission_access_granted
     expose :submission_access_request_error

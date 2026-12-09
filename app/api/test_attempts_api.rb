@@ -25,8 +25,7 @@ class TestAttemptsApi < Grape::API
 
     task = project.task_for_task_definition(task_definition)
 
-    attempts = TestAttempt.where(task_id: task.id)
-    tests = attempts.order(id: :desc)
+    tests = task.related_test_attempts.order(id: :desc)
     present tests, with: Entities::TestAttemptEntity
   end
 
@@ -46,7 +45,7 @@ class TestAttemptsApi < Grape::API
 
     task = project.task_for_task_definition(task_definition)
 
-    attempts = TestAttempt.where("task_id = ?", task.id)
+    attempts = task.related_test_attempts
 
     test = if params[:completed]
              attempts.where(completion_status: true).order(id: :desc).first
@@ -106,30 +105,19 @@ class TestAttemptsApi < Grape::API
       error!({ error: 'Not authorised to make a scorm attempt for this task' }, 403)
     end
 
-    attempts = TestAttempt.where("task_id = ?", task.id)
-    test_count = attempts.count
+    test = (task.module_task || task).with_lock do
+      attempts = task.related_test_attempts
+      last_attempt = attempts.order(id: :desc).first
+      if last_attempt
+        error!({ message: 'An attempt is still ongoing. Cannot initiate new attempt.' }, 400) unless last_attempt.terminated
+        error!({ message: 'User has passed the SCORM test. Cannot initiate more attempts.' }, 400) if last_attempt.success_status
+      end
 
-    # check if last attempt is complete
-    last_attempt = attempts.order(id: :desc).first
-    if test_count > 0 && last_attempt.terminated == false
-      error!({ message: 'An attempt is still ongoing. Cannot initiate new attempt.' }, 400)
-      return
+      limit = task.task_definition.scorm_attempt_limit + task.effective_scorm_extensions
+      error!({ message: 'Attempt limit has been reached' }, 400) if limit.positive? && attempts.count >= limit
+
+      TestAttempt.create!(task_id: task.id)
     end
-
-    # check if last attempt is a pass
-    if test_count > 0 && last_attempt.success_status == true
-      error!({ message: 'User has passed the SCORM test. Cannot initiate more attempts.' }, 400)
-      return
-    end
-
-    # check attempt limit
-    limit = task.task_definition.scorm_attempt_limit + task.scorm_extensions
-    if limit != 0 && test_count >= limit
-      error!({ message: 'Attempt limit has been reached' }, 400)
-      return
-    end
-
-    test = TestAttempt.create!({ task_id: task.id })
     present test, with: Entities::TestAttemptEntity
   end
 

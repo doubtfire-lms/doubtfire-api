@@ -124,6 +124,12 @@ class PortfolioEvidence
   end
 
   def self.recreate_task_pdf(task)
-    task.move_done_to_new
+    return task.move_done_to_new unless task.module_task
+
+    task.module_task.with_lock do
+      next false if task.processing_pdf? || SubmissionHistory.pending?(task)
+
+      task.move_done_to_new
+    end
   end
 end

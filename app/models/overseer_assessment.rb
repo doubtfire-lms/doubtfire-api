@@ -24,6 +24,7 @@ class OverseerAssessment < ApplicationRecord
 
   def submission_history_matches_task
     return if submission_history.nil? || task.nil? || submission_history.task_id == task_id
+    return if task.module_task_id.present? && submission_history.module_task_id == task.module_task_id
 
     errors.add(:submission_history, 'must belong to the same task')
   end
@@ -84,14 +85,13 @@ class OverseerAssessment < ApplicationRecord
   # TODO: we might not have an overseerStepResult because a new test was added later
 
   # Creates an OverseerAssessment object for a new submission
-  def self.create_for(submission_history, test_submission)
+  def self.create_for(submission_history, test_submission, task: submission_history.task)
     # Create only if:
     # unit's assessment is enabled &&
     # task's assessment is enabled &&
     # task definition has an assessment resources zip file &&
     # task has a student submission
 
-    task = submission_history.task
     task_definition = task.task_definition
     unit = task_definition.unit
 

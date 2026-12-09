@@ -10,7 +10,9 @@ class TaskComment < ApplicationRecord
 
   enum :attention_audience, { none: 0, student: 1, staff: 2 }, prefix: :attention
 
-  belongs_to :task, optional: false # Foreign key
+  belongs_to :task, optional: true # Shared module comments can outlive a unit task.
+  belongs_to :module_task, optional: true
+  belongs_to :source_unit, class_name: 'Unit', optional: true
   belongs_to :user, optional: false
   has_one :unit, through: :task
   has_one :project, through: :task
@@ -30,13 +32,14 @@ class TaskComment < ApplicationRecord
   # Can be a comment for different types of entities e.g. Test Attempt, Overseer Assessment
   belongs_to :commentable, polymorphic: true, optional: true
 
-  validates :task, presence: true
+  validates :task, presence: true, unless: :module_task
   validates :user, presence: true
   validates :recipient, presence: true
   validates :comment, length: { minimum: 0, maximum: 4095, allow_blank: true }
   validate :valid_reply_to?, on: :create
 
   before_validation :set_default_attention_audience, on: :create
+  before_validation :attach_module_task, if: -> { task&.module_task }
 
   # After create, mark as read by user creating
   after_create do
@@ -57,13 +60,31 @@ class TaskComment < ApplicationRecord
     task.broadcast_group_event('comment_created')
   end
 
+  def attach_module_task
+    self.module_task = task.module_task
+    self.source_unit = task.unit
+  end
+
+  def task
+    association(:task).reader || module_task&.tasks&.first
+  end
+
+  def project
+    task&.project
+  end
+
+  def unit
+    project&.unit
+  end
+
   def valid_reply_to?
     if reply_to_id.present?
       originalTaskComment = TaskComment.find(reply_to_id)
       replyProject = originalTaskComment.project
       errors.add(:task_comment, "Not a reply to a valid task comment") if originalTaskComment.blank?
       errors.add(:task_comment, "Original comment is not in this task") if task.all_comments.find(reply_to_id).blank?
-      errors.add(:task_comment, "Not authorised to reply to comment") unless authorise?(user, originalTaskComment.project, :get) || (task.group_task? && task.group.role_for(user) != nil)
+      same_module = module_task && originalTaskComment.module_task_id == module_task.id
+      errors.add(:task_comment, "Not authorised to reply to comment") unless same_module || authorise?(user, originalTaskComment.project, :get) || (task.group_task? && task.group.role_for(user) != nil)
     end
   end
 

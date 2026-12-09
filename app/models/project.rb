@@ -50,6 +50,16 @@ class Project < ApplicationRecord
   after_update :clear_notifications_on_withdrawal, if: :saved_change_to_enrolled?
   after_update :update_task_stats, if: :saved_change_to_target_grade? # TODO: consider making this an async task!
   after_update :revert_overdue_tasks, if: :saved_change_to_spec_con_days?
+  after_create :initialize_module_tasks, if: :enrolled?
+  after_update :initialize_module_tasks, if: -> { saved_change_to_enrolled? && enrolled? }
+
+  def initialize_module_tasks
+    unit.task_definitions.where.not(module_task_definition_id: nil).find_each do |definition|
+      tasks.find_or_create_by!(task_definition: definition)
+    end
+    update_task_stats if tasks.where.not(module_task_id: nil).exists?
+  end
+  private :initialize_module_tasks
 
   # Don't create project if one already exists for user_id in this unit_id
   validates :user_id, uniqueness: { scope: :unit_id }
@@ -307,7 +317,11 @@ class Project < ApplicationRecord
       .joins('LEFT JOIN tasks group_comment_tasks ON tasks.group_submission_id IS NOT NULL ' \
              'AND group_comment_tasks.group_submission_id = tasks.group_submission_id')
       .joins("LEFT JOIN comment_read_cursors crc ON crc.task_id = COALESCE(group_comment_tasks.id, tasks.id) AND crc.user_id = #{user.id.to_i}")
-      .joins("LEFT JOIN task_comments ON task_comments.task_id = COALESCE(group_comment_tasks.id, tasks.id) AND (task_comments.attention_audience IS NULL OR task_comments.attention_audience = #{attention_audience}) AND (task_comments.type IS NULL OR task_comments.type <> 'TaskStatusComment')")
+      .joins("LEFT JOIN task_comments ON " \
+             "((tasks.module_task_id IS NOT NULL AND task_comments.module_task_id = tasks.module_task_id) OR " \
+             "(tasks.module_task_id IS NULL AND task_comments.task_id = COALESCE(group_comment_tasks.id, tasks.id))) " \
+             "AND (task_comments.attention_audience IS NULL OR task_comments.attention_audience = #{attention_audience}) " \
+             "AND (task_comments.type IS NULL OR task_comments.type <> 'TaskStatusComment')")
       .joins("LEFT JOIN (#{similarity_stats}) task_similarity_stats ON task_similarity_stats.task_id = tasks.id")
       .select(
         "SUM(case when task_comments.user_id <> #{user.id.to_i} AND (crc.last_read_comment_id IS NULL OR task_comments.id > crc.last_read_comment_id) AND NOT task_comments.id is null then COALESCE(task_similarity_stats.similarity_count, 1) else 0 end) as number_unread", 'project_id', 'tasks.id as id',
@@ -327,6 +341,8 @@ class Project < ApplicationRecord
           id: r.id,
           status: TaskStatus.id_to_key(r.status_id),
           task_definition_id: r.task_definition_id,
+          module_task_id: t.module_task_id,
+          module_unit_statuses: user == student ? t.module_unit_statuses : nil,
           include_in_portfolio: r.include_in_portfolio,
           times_assessed: r.times_assessed,
           grade: r.grade,
@@ -334,7 +350,7 @@ class Project < ApplicationRecord
           num_new_comments: r.number_unread,
           similarity_flag: AuthorisationHelpers.authorise?(user, t, :view_plagiarism) ? r.similar_to_count > 0 : false,
           extensions: t.extensions,
-          scorm_extensions: t.scorm_extensions,
+          scorm_extensions: t.effective_scorm_extensions,
           due_date: t.due_date,
           moved_to_discuss_at: t.moved_to_discuss_at,
           discuss_timeout_expiry_at: discuss_timeout_expiry_at,

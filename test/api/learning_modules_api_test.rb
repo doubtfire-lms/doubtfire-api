@@ -1,0 +1,203 @@
+require 'test_helper'
+
+class LearningModulesApiTest < ActiveSupport::TestCase
+  include Rack::Test::Methods
+  include TestHelpers::AuthHelper
+  include TestHelpers::JsonHelper
+
+  def app
+    Rails.application
+  end
+
+  def test_admin_can_create_a_module_and_convenor_imports_its_prerequisite_chain
+    admin = FactoryBot.create(:user, :admin)
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    add_auth_header_for(user: admin)
+
+    post_json '/api/admin/learning_modules', { name: 'Git basics' }
+    assert_equal 201, last_response.status, last_response.body
+    module_id = last_response_body['id']
+
+    first = create_definition_via_api(module_id, 'Intro to Git', 'GIT1')
+    second = create_definition_via_api(module_id, 'Learning about merges', 'GIT2')
+
+    put_json "/api/admin/module_task_definitions/#{second}/prerequisites",
+             { prerequisites: [{ prerequisite_id: first, required_state: 'submitted' }] }
+    assert_equal 200, last_response.status, last_response.body
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    post_json "/api/units/#{unit.id}/module_task_definitions/#{second}", placement_settings
+    assert_equal 201, last_response.status, last_response.body
+
+    placements = unit.task_definitions.where(module_task_definition_id: [first, second])
+    assert_equal 2, placements.count
+    assert(placements.all? { |placement| placement.target_grade == 1 && placement.group_set_id.nil? })
+    assert_equal 2, project.tasks.where(task_definition_id: placements.select(:id)).count
+
+    dependent = placements.find_by!(module_task_definition_id: second)
+    prerequisite = dependent.task_prerequisites.sole
+    assert_equal first, prerequisite.prerequisite.module_task_definition_id
+    assert_equal TaskStatus.ready_for_feedback.id, prerequisite.task_status_id
+
+    add_auth_header_for(user: admin)
+    put_json "/api/admin/module_task_definitions/#{second}/prerequisites",
+             { prerequisites: [{ prerequisite_id: first, required_state: 'complete' }] }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal TaskStatus.complete.id, prerequisite.reload.task_status_id
+  end
+
+  def test_submission_feedback_and_comments_are_shared_but_deadlines_are_local
+    unit_a = create_empty_unit
+    unit_b = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    project_a = unit_a.enrol_student(student, unit_a.tutorials.first.campus)
+    project_b = unit_b.enrol_student(student, unit_b.tutorials.first.campus)
+    definition = ModuleTaskDefinition.create!(
+      learning_module: LearningModule.create!(name: 'Git basics'),
+      name: 'Intro to Git', abbreviation: 'GIT1'
+    )
+
+    overdue = placement_settings(target_date: Date.current - 3.days, due_date: Date.current - 3.days)
+    placement_a = ModuleTaskPlacement.add!(unit: unit_a, definition: definition, settings: overdue)
+    placement_b = ModuleTaskPlacement.add!(unit: unit_b, definition: definition, settings: placement_settings)
+
+    task_a = project_a.task_for_task_definition(placement_a)
+    task_b = project_b.task_for_task_definition(placement_b)
+    assert_equal task_a.module_task_id, task_b.module_task_id
+
+    add_auth_header_for(user: student)
+    put_json "/api/projects/#{project_a.id}/task_def_id/#{placement_a.id}", { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal TaskStatus.time_exceeded, task_a.reload.task_status
+    assert_equal TaskStatus.ready_for_feedback, task_b.reload.task_status
+    assert_equal 'ready_for_feedback', task_a.module_task.reload.status.to_s
+    assert_equal 1, task_a.module_task.task_submissions.count
+    assert_equal unit_a.id, task_a.module_task.task_submissions.last.source_unit_id
+
+    travel 1.minute do
+      put_json "/api/projects/#{project_b.id}/task_def_id/#{placement_b.id}", { trigger: 'ready_for_feedback' }
+      assert_equal 200, last_response.status, last_response.body
+      submissions = task_a.module_task.task_submissions.order(:submission_time)
+      assert_equal [unit_a.id, unit_b.id], submissions.pluck(:source_unit_id)
+      assert_equal submissions.last.submission_time, task_a.reload.submission_date
+      assert_equal task_a.submission_date, task_b.reload.submission_date
+    end
+
+    post_json "/api/projects/#{project_a.id}/task_def_id/#{placement_a.id}/comments",
+              { comment: 'Can a tutor review this?' }
+    assert_equal 201, last_response.status, last_response.body
+    source_comment_id = last_response_body['id']
+
+    add_auth_header_for(user: unit_b.main_convenor_user)
+    post_json "/api/projects/#{project_b.id}/task_def_id/#{placement_b.id}/comments",
+              { comment: 'Feedback from the second unit.', reply_to_id: source_comment_id }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal source_comment_id, last_response_body['reply_to_id']
+    assert task_a.all_comments.exists?(comment: 'Feedback from the second unit.')
+
+    put_json "/api/projects/#{project_b.id}/task_def_id/#{placement_b.id}", { trigger: 'complete' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal TaskStatus.complete, task_a.reload.task_status
+    assert_equal TaskStatus.complete, task_b.reload.task_status
+    assert_equal 'complete', task_a.module_task.reload.status.to_s
+    assert_equal 1, task_a.module_task.task_submissions.where.not(assessment_time: nil).count
+  end
+
+  def test_enrolling_after_placement_inherits_completion
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    definition = ModuleTaskDefinition.create!(
+      learning_module: LearningModule.create!(name: 'Git basics'),
+      name: 'Intro to Git', abbreviation: 'GIT1'
+    )
+    shared = ModuleTask.create!(user: student, module_task_definition: definition, task_status: TaskStatus.complete, completion_date: 2.years.ago)
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    task = project.tasks.find_by!(task_definition: placement)
+    assert_equal shared.id, task.module_task_id
+    assert_equal TaskStatus.complete, task.task_status
+    assert_equal shared.completion_date, task.completion_date
+  end
+
+  def test_scorm_attempt_limit_is_shared_across_unit_placements
+    unit_a, unit_b = Array.new(2) { create_empty_unit }
+    student = FactoryBot.create(:user, :student)
+    definition = ModuleTaskDefinition.create!(
+      learning_module: LearningModule.create!(name: 'Git basics'),
+      name: 'Git quiz', abbreviation: 'GITQ', scorm_enabled: true, scorm_attempt_limit: 1
+    )
+    attempts_a, attempts_b = [unit_a, unit_b].map do |unit|
+      placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+      project = unit.enrol_student(student, unit.tutorials.first.campus)
+      "/api/projects/#{project.id}/task_def_id/#{placement.id}/test_attempts"
+    end
+
+    add_auth_header_for(user: student)
+    post_json attempts_a, {}
+    assert_equal 201, last_response.status, last_response.body
+    attempt = TestAttempt.find(last_response_body['id'])
+    attempt.update!(terminated: true)
+
+    get attempts_b
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [attempt.id], last_response_body.pluck('id')
+    post_json attempts_b, {}
+    assert_equal 400, last_response.status, last_response.body
+    assert_includes last_response.body, 'Attempt limit has been reached'
+  end
+
+  def test_students_can_download_task_resources_but_cannot_download_assessment_resources
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    unit.enrol_student(student, unit.tutorials.first.campus)
+    definition = ModuleTaskDefinition.create!(
+      learning_module: LearningModule.create!(name: 'Git basics'),
+      name: 'Intro to Git', abbreviation: 'GIT1'
+    )
+    ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    File.binwrite(definition.shared_file_path(:task_resources), 'Student resources')
+    File.binwrite(definition.shared_file_path(:assessment_resources), 'Assessment resources')
+
+    add_auth_header_for(user: student)
+    get "/api/module_task_definitions/#{definition.id}/files/task_resources"
+    assert_equal 200, last_response.status, last_response.body
+    get "/api/module_task_definitions/#{definition.id}/files/assessment_resources"
+    assert_equal 403, last_response.status, last_response.body
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    get "/api/module_task_definitions/#{definition.id}/files/assessment_resources"
+    assert_equal 200, last_response.status, last_response.body
+  ensure
+    if definition
+      %i[task_resources assessment_resources].each do |kind|
+        FileUtils.rm_f(definition.shared_file_path(kind, create: false))
+      end
+    end
+  end
+
+  private
+
+  def create_empty_unit
+    FactoryBot.create(:unit, with_students: false, task_count: 0, outcome_count: 0)
+  end
+
+  def create_definition_via_api(module_id, name, abbreviation)
+    post_json "/api/admin/learning_modules/#{module_id}/task_definitions",
+              { name: name, abbreviation: abbreviation, description: '' }
+    assert_equal 201, last_response.status, last_response.body
+    last_response_body['id']
+  end
+
+  def placement_settings(target_date: Date.current + 1.week, due_date: Date.current + 1.week)
+    {
+      target_grade: 1,
+      weighting: 4,
+      start_date: (Date.current - 1.week).iso8601,
+      target_date: target_date.iso8601,
+      due_date: due_date.iso8601
+    }
+  end
+end

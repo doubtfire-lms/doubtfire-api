@@ -2,10 +2,13 @@ require 'zip'
 require 'stringio'
 
 class SubmissionHistory < ApplicationRecord
-  belongs_to :task, optional: false
+  belongs_to :task, optional: true
+  belongs_to :module_task, optional: true
   has_one :overseer_assessment, dependent: :destroy
 
-  validates :submission_timestamp, presence: true, uniqueness: { scope: :task_id }
+  validates :submission_timestamp, presence: true
+  validates :submission_timestamp, uniqueness: { scope: :task_id }, unless: :module_task
+  validates :submission_timestamp, uniqueness: { scope: :module_task_id }, if: :module_task
 
   after_destroy :delete_associated_files
 
@@ -16,7 +19,8 @@ class SubmissionHistory < ApplicationRecord
   end
 
   def self.create_archive!(task, submission_timestamp)
-    if exists?(task: task, submission_timestamp: submission_timestamp.to_s)
+    owner = task.module_task ? { module_task: task.module_task } : { task: task }
+    if exists?(owner.merge(submission_timestamp: submission_timestamp.to_s))
       raise ActiveRecord::RecordNotUnique, 'Submission history already exists for this task and timestamp'
     end
 
@@ -26,7 +30,9 @@ class SubmissionHistory < ApplicationRecord
     source_path = FileHelper.zip_file_path_for_done_task(task)
     raise "Submission file not found: #{source_path}" unless File.exist?(source_path)
 
-    history = new(task: task, submission_timestamp: submission_timestamp.to_s)
+    history = new(submission_timestamp: submission_timestamp.to_s)
+    history.module_task = task.module_task if task.module_task
+    history.task = task unless task.module_task
     FileUtils.mkdir_p(history.output_path)
 
     temporary_history = "#{history.archive_file_name}.tmp-#{SecureRandom.hex(8)}"
@@ -78,7 +84,15 @@ class SubmissionHistory < ApplicationRecord
   end
 
   def output_path
+    if module_task
+      return "#{FileHelper.student_work_root}/module_tasks/#{module_task.id}/history/done"
+    end
+
     FileHelper.task_submission_identifier_path(:done, task)
+  end
+
+  def task
+    association(:task).reader || module_task&.tasks&.first
   end
 
   def archive_file_name
@@ -90,7 +104,8 @@ class SubmissionHistory < ApplicationRecord
   end
 
   def submission_entry_prefix
-    File.join(entry_prefix, task.id.to_s, '/')
+    identifier = module_task ? module_task.storage_identifier : task.id.to_s
+    File.join(entry_prefix, identifier, '/')
   end
 
   # Kept for Overseer compatibility; submissions are entries within this archive.

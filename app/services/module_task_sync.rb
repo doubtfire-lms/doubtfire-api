@@ -1,0 +1,45 @@
+class ModuleTaskSync
+  LOCAL_DEADLINE_STATUSES = %w[time_exceeded assess_in_portfolio].freeze
+
+  def self.from_task!(source)
+    return if Thread.current[:module_task_sync_active]
+    return unless source.module_task
+
+    Thread.current[:module_task_sync_active] = true
+    shared = source.module_task
+    return if LOCAL_DEADLINE_STATUSES.include?(source.status.to_s) && source.submission_date.blank?
+
+    shared.with_lock do
+      shared_status = LOCAL_DEADLINE_STATUSES.include?(source.status.to_s) ? TaskStatus.ready_for_feedback : source.task_status
+      shared.update!(
+        task_status: shared_status,
+        submission_date: source.submission_date,
+        completion_date: source.completion_date,
+        quality_pts: source.quality_pts
+      )
+
+      shared.tasks.where.not(id: source.id).find_each do |task|
+        task.submission_date = shared.submission_date
+        task.completion_date = shared.completion_date
+        task.quality_pts = shared.quality_pts
+        task.assessment_date = source.assessment_date
+        task.times_assessed = source.times_assessed
+        task.task_status = status_for(task, shared_status)
+        task.save!(validate: false)
+      end
+    end
+  ensure
+    Thread.current[:module_task_sync_active] = false if shared
+  end
+
+  def self.status_for(task, shared_status)
+    return shared_status unless shared_status == TaskStatus.ready_for_feedback
+    return shared_status if task.submitted_before_due?
+
+    if task.unit.mark_late_submissions_as_assess_in_portfolio || task.task_definition.assess_in_portfolio_only
+      TaskStatus.assess_in_portfolio
+    else
+      TaskStatus.time_exceeded
+    end
+  end
+end

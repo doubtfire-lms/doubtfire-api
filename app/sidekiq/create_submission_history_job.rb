@@ -14,7 +14,7 @@ class CreateSubmissionHistoryJob
 
     return unless task.overseer_enabled? || test_submission
 
-    assessment = OverseerAssessment.create_for(history, test_submission)
+    assessment = OverseerAssessment.create_for(history, test_submission, task: task)
     return if assessment.nil?
 
     assessment.update!(student_notified_at: Time.current) if test_submission

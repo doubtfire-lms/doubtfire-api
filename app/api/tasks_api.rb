@@ -67,7 +67,7 @@ class TasksApi < Grape::API
       result = result.first
     end
 
-    present result, with: Entities::TaskEntity
+    present result, with: Entities::TaskEntity, student_view: current_user == project.student
   end
 
   desc 'Pin a task to the user\'s task inbox'
@@ -128,7 +128,7 @@ class TasksApi < Grape::API
         extension_weeks: params[:extensions]
       )
 
-      present task, with: Entities::TaskEntity, include_other_projects: true, update_only: true
+      present task, with: Entities::TaskEntity, include_other_projects: true, update_only: true, student_view: current_user == project.student
     else
       error!({ error: "You are not permitted to adjust the plan." }, 403)
     end
@@ -268,7 +268,7 @@ class TasksApi < Grape::API
         task.save
       end
 
-      present task, with: Entities::TaskEntity, include_other_projects: true, update_only: true
+      present task, with: Entities::TaskEntity, include_other_projects: true, update_only: true, student_view: current_user == project.student
     else
       error!({ error: "Couldn't find Task with id=#{params[:id]}" }, 403)
     end
@@ -404,7 +404,7 @@ class TasksApi < Grape::API
       task = project.task_for_task_definition(task_definition)
 
       if task.target_start_date == params[:target_start_date] && task.target_due_date == params[:target_due_date]
-        present task, with: Entities::TaskEntity, include_other_projects: true, update_only: true
+        present task, with: Entities::TaskEntity, include_other_projects: true, update_only: true, student_view: current_user == project.student
         return
       end
 
@@ -428,7 +428,7 @@ class TasksApi < Grape::API
         recipient: project.student
       )
 
-      present task, with: Entities::TaskEntity, include_other_projects: true, update_only: true
+      present task, with: Entities::TaskEntity, include_other_projects: true, update_only: true, student_view: current_user == project.student
     else
       error!({ error: "You are not permitted to adjust the plan." }, 403)
     end

@@ -280,9 +280,10 @@ class AcceptOverseerJob
 
   def extract_submission_entries(task, entries, work_dir, prefix)
     # Extract submission files, removing any parent folders.
+    identifier = task.module_task&.storage_identifier || task.id.to_s
     entries.each do |entry|
       parts = entry.name.delete_prefix(prefix).split('/')
-      next unless parts.first == task.id.to_s && parts.length >= 2
+      next unless parts.first == identifier && parts.length >= 2
 
       file_name = parts.second
       index = file_name.to_i

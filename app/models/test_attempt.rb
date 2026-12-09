@@ -8,10 +8,18 @@ class TestAttempt < ApplicationRecord
 
   has_one :scorm_comment, as: :commentable, dependent: :destroy
 
-  delegate :role_for, to: :task
   delegate :student, to: :task
 
   validates :task_id, presence: true
+
+  def role_for(user)
+    role = task.role_for(user)
+    return role if role || user != student || !task.module_task
+
+    return :student if task.module_task.tasks.joins(:project).exists?(projects: { enrolled: true })
+
+    nil
+  end
 
   def self.permissions
     student_role_permissions = [

@@ -42,11 +42,7 @@ class TaskCommentsApi < Grape::API
 
     type_string = content_type.to_s
 
-    if reply_to_id.present?
-      originalTaskComment = TaskComment.find(reply_to_id)
-      error!(error: 'You do not have permission to read the replied comment') unless authorise?(current_user, originalTaskComment.project, :get) || (task.group_task? && task.group.role_for(current_user) != nil)
-      error!(error: 'Original comment is not in this task.') if task.all_comments.find(reply_to_id).blank?
-    end
+    error!({ error: 'Original comment is not in this task.' }, 404) if reply_to_id.present? && !task.all_comments.exists?(id: reply_to_id)
 
     logger.info("#{current_user.username} - added comment for task #{task.id} (#{task_definition.abbreviation})")
 
@@ -93,7 +89,7 @@ class TaskCommentsApi < Grape::API
     if project.has_task_for_task_definition? task_definition
       task = project.task_for_task_definition(task_definition)
 
-      comment = task.comments.find(params[:id])
+      comment = task.all_comments.find(params[:id])
 
       error!({ error: 'No attachment for this comment.' }, 404) unless %w(audio image pdf).include? comment.content_type
 
@@ -270,7 +266,7 @@ class TaskCommentsApi < Grape::API
 
     task = project.task_for_task_definition(task_definition)
 
-    task_comment = task.comments.find(params[:id])
+    task_comment = task.all_comments.find(params[:id])
     task_comment.mark_as_unread(current_user)
     Notification.reopen_from_comment(task_comment, current_user)
 

@@ -11,6 +11,7 @@ module Entities
     end
 
     expose :id
+    expose :module_task_definition_id, expose_nil: false
     expose :abbreviation
     expose :name
     expose :description

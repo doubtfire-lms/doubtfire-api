@@ -220,6 +220,10 @@ class TaskDefinitionsApi < Grape::API
       error!({ error: 'Target grade is not enabled for this unit' }, 422)
     end
 
+    if task_def.module_task_definition
+      task_params = task_params.slice(:weighting, :target_grade, :start_date, :target_date, :due_date, :submission_opens_on)
+    end
+
     # Bulk update task definition with permitted parameters
     task_def.update!(task_params)
 
@@ -234,7 +238,7 @@ class TaskDefinitionsApi < Grape::API
     #
     # Link in group set if specified
     #
-    if params[:task_def][:group_set_id]
+    if params[:task_def][:group_set_id] && !task_def.module_task_definition
       if params[:task_def][:group_set_id] >= 0
         gs = GroupSet.find(params[:task_def][:group_set_id])
         if gs.unit == task_def.unit
@@ -348,6 +352,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     file = params[:file]
 
@@ -422,6 +427,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     # Actually delete...
     task_def.remove_task_sheet()
@@ -442,6 +448,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     if params[:file].blank?
       error!({ error: 'No file uploaded' }, 403)
@@ -469,6 +476,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     # Actually remove...
     task_def.remove_task_resources
@@ -489,6 +497,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     file_path = params[:file][:tempfile].path
 
@@ -512,6 +521,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     # Actually remove...
     task_def.remove_task_assessment_resources
@@ -730,6 +740,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     if params[:file].blank?
       error!({ error: "No file uploaded" }, 403)
@@ -785,6 +796,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     # Actually remove...
     task_def.remove_scorm_data
@@ -842,6 +854,7 @@ class TaskDefinitionsApi < Grape::API
   post '/units/:unit_id/task_definitions/:task_def_id/prerequisites' do
     unit = Unit.find(params[:unit_id])
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Module task prerequisites are managed on the module definition' }, 403) if task_def.module_task_definition
     task_prerequisite = unit.task_definitions.find(params[:prerequisite_id])
 
     unless authorise? current_user, task_def, :create_task_prerequisite
@@ -868,6 +881,7 @@ class TaskDefinitionsApi < Grape::API
   put '/units/:unit_id/task_definitions/:task_def_id/prerequisites/:prerequisite_id' do
     unit = Unit.find(params[:unit_id])
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Module task prerequisites are managed on the module definition' }, 403) if task_def.module_task_definition
 
     unless authorise? current_user, task_def, :create_task_prerequisite
       error!({ error: 'Not authorised to add task prerequisite' }, 403)
@@ -894,6 +908,7 @@ class TaskDefinitionsApi < Grape::API
   delete '/units/:unit_id/task_definitions/:task_def_id/prerequisites/:prerequisite_id' do
     unit = Unit.find(params[:unit_id])
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Module task prerequisites are managed on the module definition' }, 403) if task_def.module_task_definition
     prereq_task = unit.task_definitions.find(params[:prerequisite_id])
 
     unless authorise? current_user, task_def, :create_task_prerequisite
