@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'open3'
-
 class CalculateStudentWorkUsageJob
   include Sidekiq::Job
   include LogHelper
@@ -26,16 +24,13 @@ class CalculateStudentWorkUsageJob
     dir = Doubtfire::Application.config.student_work_dir
     started = Time.current
 
-    # du exits non-zero on unreadable entries but still prints a total.
-    output, = Open3.capture2('du', '-sk', dir)
-    used_kb = output.split.first
-    raise "du returned no total for #{dir}" unless used_kb&.match?(/\A\d+\z/)
+    usage = StudentWorkUsageScanner.new(root: dir).scan
 
-    result = {
-      usedGb: (used_kb.to_f / 1024 / 1024).round(2),
+    result = usage.merge(
+      usedGb: (usage[:usedBytes].to_f / 1024 / 1024 / 1024).round(2),
       calculatedAt: Time.current.iso8601,
       durationSeconds: (Time.current - started).round
-    }
+    )
     Sidekiq.redis { |redis| redis.set(CACHE_KEY, result.to_json) }
     logger.info "Student work usage: #{result[:usedGb]} GB (#{result[:durationSeconds]}s)"
   rescue StandardError => e
