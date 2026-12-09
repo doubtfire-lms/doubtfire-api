@@ -27,12 +27,11 @@ class CalculateStudentWorkUsageJob
     usage = StudentWorkUsageScanner.new(root: dir).scan
 
     result = usage.merge(
-      usedGb: (usage[:usedBytes].to_f / 1024 / 1024 / 1024).round(2),
       calculatedAt: Time.current.iso8601,
       durationSeconds: (Time.current - started).round
     )
     Sidekiq.redis { |redis| redis.set(CACHE_KEY, result.to_json) }
-    logger.info "Student work usage: #{result[:usedGb]} GB (#{result[:durationSeconds]}s)"
+    logger.info "Current student work files: #{(usage[:currentBytes].to_f / 1024 / 1024 / 1024).round(2)} GB (#{result[:durationSeconds]}s)"
   rescue StandardError => e
     logger.error e
     raise e
