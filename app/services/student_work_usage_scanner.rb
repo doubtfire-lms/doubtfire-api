@@ -35,23 +35,14 @@ class StudentWorkUsageScanner
     @seen_hardlinks = Set.new
     @file_count = 0
     @directory_count = 0
-    @current_file_count = 0
-    @checkpoint_file_count = 0
-    @checkpoint_bytes = 0
-
     @paths.each { |path| scan_path(path) }
 
-    current_bytes = @categories.values.sum
     {
-      usedBytes: current_bytes + @checkpoint_bytes,
-      currentBytes: current_bytes,
-      checkpointBytes: @checkpoint_bytes,
+      currentBytes: @categories.values.sum,
       categories: @categories,
       fileTypes: @file_types,
       fileCount: @file_count,
-      directoryCount: @directory_count,
-      currentFileCount: @current_file_count,
-      checkpointFileCount: @checkpoint_file_count
+      directoryCount: @directory_count
     }
   end
 
@@ -68,32 +59,20 @@ class StudentWorkUsageScanner
 
     bytes = stat.blocks * 512
     parts = path.delete_prefix("#{@root}/").split('/')
-    checkpoint = parts.first&.start_with?('.ckpt_')
-    if checkpoint
-      @checkpoint_bytes += bytes
-    else
-      parts = parts.drop(@archive_parts.length) if @archive_parts.any? && parts.first(@archive_parts.length) == @archive_parts
-      @categories[category_for(parts)] += bytes
-    end
+    parts = parts.drop(@archive_parts.length) if @archive_parts.any? && parts.first(@archive_parts.length) == @archive_parts
+    @categories[category_for(parts)] += bytes
 
     if stat.directory?
       @directory_count += 1
-      @file_types['directory'] += bytes unless checkpoint
-      if path == @root
-        # Attribute hard-linked blocks to current files before checkpoint copies.
-        current, checkpoints = Dir.children(path).partition { |name| !name.start_with?('.ckpt_') }
-        (current + checkpoints).each { |name| scan_path(File.join(path, name)) }
-      else
-        Dir.each_child(path) { |name| scan_path(File.join(path, name)) }
+      @file_types['directory'] += bytes
+      Dir.each_child(path) do |name|
+        next if path == @root && name.start_with?('.ckpt_')
+
+        scan_path(File.join(path, name))
       end
     else
       @file_count += 1
-      if checkpoint
-        @checkpoint_file_count += 1
-      else
-        @current_file_count += 1
-        @file_types[file_type_for(path, stat)] += bytes
-      end
+      @file_types[file_type_for(path, stat)] += bytes
     end
   rescue Errno::ENOENT
     # A submission may be moved or deleted while this directory is being scanned.
