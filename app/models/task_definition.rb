@@ -60,6 +60,8 @@ class TaskDefinition < ApplicationRecord
 
   delegate :role_for, to: :unit
 
+  PREREQUISITE_REMOVAL_ERROR = 'Cannot delete task definition while it is used as a prerequisite. Remove the prerequisite links first.'.freeze
+
   before_validation :normalize_upload_requirement_keys
   before_destroy :ensure_not_used_as_prerequisite, prepend: true
   before_destroy :preserve_shared_tasks, prepend: true
@@ -304,10 +306,14 @@ class TaskDefinition < ApplicationRecord
 
   def ensure_not_used_as_prerequisite
     return if destroyed_by_association&.name == :task_definitions
-    return unless TaskPrerequisite.exists?(prerequisite_id: id)
+    return unless used_as_prerequisite?
 
-    errors.add(:base, "Cannot delete task definition while it is used as a prerequisite. Remove the prerequisite links first.")
+    errors.add(:base, PREREQUISITE_REMOVAL_ERROR)
     throw :abort
+  end
+
+  def used_as_prerequisite?
+    TaskPrerequisite.exists?(prerequisite_id: id)
   end
 
   # In the rollover process, copy this definition into another unit

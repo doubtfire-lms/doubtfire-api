@@ -57,6 +57,10 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal first, prerequisite.prerequisite.module_task_definition_id
     assert_equal TaskStatus.ready_for_feedback.id, prerequisite.task_status_id
 
+    delete_json "/api/units/#{unit.id}/task_definitions/#{prerequisite.prerequisite_id}"
+    assert_equal 403, last_response.status, last_response.body
+    assert_empty RemoveModuleTaskPlacementJob.jobs
+
     add_auth_header_for(user: admin)
     put_json "#{prerequisites_url}/#{requirement_id}", { task_status_required: 'complete' }
     assert_equal 200, last_response.status, last_response.body
@@ -147,7 +151,13 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     add_auth_header_for(user: unit.main_convenor_user)
     delete_json "/api/units/#{unit.id}/task_definitions/#{placement.id}"
-    assert_equal 200, last_response.status, last_response.body
+    assert_equal 202, last_response.status, last_response.body
+    removal_args = RemoveModuleTaskPlacementJob.jobs.sole.fetch('args')
+    assert_equal [unit.id, placement.id], removal_args
+    assert TaskDefinition.exists?(placement.id)
+    assert Task.exists?(task.id)
+    RemoveModuleTaskPlacementJob.drain
+    assert_not TaskDefinition.exists?(placement.id)
     BackfillModuleTasksJob.new.perform(unit.id, [placement.id])
     assert_not project.tasks.exists?(task_definition_id: placement.id)
 
@@ -160,7 +170,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     add_auth_header_for(user: second_unit.main_convenor_user)
     delete_json "/api/units/#{second_unit.id}/task_definitions/#{second_placement.id}"
-    assert_equal 200, last_response.status, last_response.body
+    assert_equal 202, last_response.status, last_response.body
+    RemoveModuleTaskPlacementJob.drain
     second_project.update!(enrolled: true)
     add_auth_header_for(user: student)
     get "/api/module_tasks/#{shared.id}"
@@ -171,6 +182,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal shared.id, submission.reload.task_id
 
     placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    RemoveModuleTaskPlacementJob.new.perform(*removal_args)
     get "/api/module_tasks/#{shared.id}"
     assert_equal 200, last_response.status, last_response.body
     BackfillModuleTasksJob.drain

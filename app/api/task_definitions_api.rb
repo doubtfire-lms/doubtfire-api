@@ -327,14 +327,21 @@ class TaskDefinitionsApi < Grape::API
 
   desc 'Delete a task definition'
   delete '/units/:unit_id/task_definitions/:id' do
-    task_def = TaskDefinition.find(params[:id])
+    task_def = TaskDefinition.find_by!(id: params[:id], unit_id: params[:unit_id])
 
     unless authorise? current_user, task_def.unit, :add_task_def
       error!({ error: 'Not authorised to delete a task definition of this unit' }, 403)
     end
 
-    task_def.destroy
-    error!({ error: task_def.errors.full_messages.last }, 403) unless task_def.destroyed?
+    if task_def.module_task_definition_id?
+      error!({ error: TaskDefinition::PREREQUISITE_REMOVAL_ERROR }, 403) if task_def.used_as_prerequisite?
+
+      RemoveModuleTaskPlacementJob.perform_async(task_def.unit_id, task_def.id)
+      status 202
+    else
+      task_def.destroy
+      error!({ error: task_def.errors.full_messages.last }, 403) unless task_def.destroyed?
+    end
     true
   end
 
