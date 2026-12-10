@@ -48,6 +48,7 @@ class QueueRoutingTest < ActiveSupport::TestCase
     PollNotificationDigestsJob
     PruneNotificationsJob
     PullDockerImageJob
+    ReconcileModuleTaskLinksJob
     RefreshModerationFeedbackTimestampsJob
     RefreshTaskCompletionSnapshotStatsJob
     RefreshUnitProjectTaskStatsJob

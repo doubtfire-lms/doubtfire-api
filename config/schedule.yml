@@ -45,6 +45,11 @@ notify_feedback_warnings:
   class: "NotifyFeedbackWarningsJob"
   queue: parallel
 
+reconcile_module_task_links:
+  cron: "every hour"
+  class: "ReconcileModuleTaskLinksJob"
+  queue: parallel
+
 create_weekly_summary_notifications:
   cron: "every monday at 3am"
   class: "CreateWeeklySummaryNotificationsJob"

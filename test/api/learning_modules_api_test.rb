@@ -128,6 +128,79 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal [shared.id], shared.project.tasks.ids
   end
 
+  def test_retrying_an_import_recovers_an_existing_placement_after_enqueue_fails
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    definition = create_module_task
+    shared = Task.for_module_student!(definition, student)
+    shared.update!(task_status: TaskStatus.complete, completion_date: Date.current)
+
+    failed_enqueue = ->(*) { raise RedisClient::ConnectionError, 'Backfill could not be queued' }
+    BackfillModuleTasksJob.stub(:perform_async, failed_enqueue) do
+      assert_raises(RedisClient::ConnectionError) do
+        ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings.merge(weighting: 7))
+      end
+    end
+
+    placement = unit.task_definitions.sole
+    assert_not project.tasks.exists?
+    assert_empty BackfillModuleTasksJob.jobs
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    url = "/api/units/#{unit.id}/module_task_definitions"
+    payload = { task_definition_ids: [definition.id] }
+    2.times do
+      post_json url, payload
+      assert_equal 201, last_response.status, last_response.body
+      assert_equal [placement.id], last_response_body.pluck('id')
+      assert_equal [[unit.id, [placement.id], definition.id]], BackfillModuleTasksJob.jobs.pluck('args')
+    end
+    assert_equal 7, placement.reload.weighting
+
+    BackfillModuleTasksJob.drain
+    assert_equal shared.id, project.tasks.sole.shared_task_id
+    assert_equal TaskStatus.complete, project.tasks.sole.task_status
+
+    post_json url, payload
+    assert_equal 201, last_response.status, last_response.body
+    assert_empty BackfillModuleTasksJob.jobs
+  end
+
+  def test_hourly_reconciliation_queues_only_missing_links_in_active_units
+    active_unit, archived_unit = Array.new(2) { create_empty_unit }
+    archived_unit.update!(active: false)
+    student = FactoryBot.create(:user, :student)
+    no_shared_work = FactoryBot.create(:user, :student)
+    active_project = active_unit.enrol_student(student, active_unit.tutorials.first.campus)
+    other_project = active_unit.enrol_student(no_shared_work, active_unit.tutorials.first.campus)
+    archived_project = archived_unit.enrol_student(student, archived_unit.tutorials.first.campus)
+    withdrawn_student = FactoryBot.create(:user, :student)
+    withdrawn_project = active_unit.enrol_student(withdrawn_student, active_unit.tutorials.first.campus)
+    withdrawn_project.update!(enrolled: false)
+    definition = create_module_task
+    shared = Task.for_module_student!(definition, student)
+    Task.for_module_student!(definition, withdrawn_student)
+
+    placement = BackfillModuleTasksJob.stub(:perform_async, nil) do
+      ModuleTaskPlacement.add!(unit: archived_unit, definition: definition, settings: placement_settings)
+      ModuleTaskPlacement.add!(unit: active_unit, definition: definition, settings: placement_settings)
+    end
+    reconciler = ReconcileModuleTaskLinksJob.new
+    reconciler.perform
+    assert_equal [[active_unit.id, [placement.id], definition.id]], BackfillModuleTasksJob.jobs.pluck('args')
+
+    BackfillModuleTasksJob.drain
+    assert_equal shared.id, active_project.tasks.sole.shared_task_id
+    assert_not other_project.tasks.exists?
+    assert_not archived_project.tasks.exists?
+    assert_not withdrawn_project.tasks.exists?
+    assert_not definition.unit.projects.exists?(user: no_shared_work)
+
+    reconciler.perform
+    assert_empty BackfillModuleTasksJob.jobs
+  end
+
   def test_module_source_editing_requires_the_convenor_unit_role
     definition = create_module_task
     unit = definition.unit

@@ -10,6 +10,13 @@ class BackfillModuleTasksJob
                   lock_args_method: ->(args) { args.values_at(0, 2) },
                   on_conflict: :raise
 
+  def self.enqueue_for(placement)
+    perform_async(placement.unit_id, [placement.id], placement.module_task_definition_id)
+  rescue SidekiqUniqueJobs::Conflict
+    # A queued or running backfill already covers this placement.
+    nil
+  end
+
   def self.pending?(unit_id, definition_id)
     item = get_sidekiq_options.merge('class' => name, 'args' => [unit_id, [], definition_id])
     digest = SidekiqUniqueJobs::Job.add_digest(item).fetch('lock_digest')
