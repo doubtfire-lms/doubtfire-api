@@ -1,15 +1,21 @@
 class ModuleTaskPlacement
   def self.add!(unit:, definition:, settings:)
+    add_all!(unit: unit, definitions: [definition], settings: settings).first
+  end
+
+  def self.add_all!(unit:, definitions:, settings:)
     raise ArgumentError, 'A learning module cannot import tasks' if unit.learning_module?
-    raise ArgumentError, 'Task must belong to a learning module' unless definition.module_source?
+    raise ArgumentError, 'Task must belong to a learning module' unless definitions.all?(&:module_source?)
     raise ArgumentError, 'Target grade is not enabled for this unit' unless unit.grade_value?(settings[:target_grade])
 
     unit.with_lock do
       seen = {}
-      placement = add_with_prerequisites!(unit, definition, seen, settings.merge(tutorial_stream: settings[:tutorial_stream] || unit.tutorial_streams.first))
-      placement_ids = seen.values.map(&:id)
+      options = settings.merge(tutorial_stream: settings[:tutorial_stream] || unit.tutorial_streams.first)
+      definitions.each { |definition| add_with_prerequisites!(unit, definition, seen, options) }
+      placements = seen.values
+      placement_ids = placements.map(&:id)
       ActiveRecord.after_all_transactions_commit { BackfillModuleTasksJob.perform_async(unit.id, placement_ids) }
-      placement
+      placements
     end
   end
 

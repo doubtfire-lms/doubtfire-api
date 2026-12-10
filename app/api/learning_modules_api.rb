@@ -5,6 +5,20 @@ class LearningModulesApi < Grape::API
   helpers AuthorisationHelpers
   before { authenticated? }
 
+  helpers do
+    def teaching_unit_for_placement
+      unit = Unit.find(params[:unit_id])
+      error!({ error: 'Not authorised to add a task to this unit' }, 403) unless authorise?(current_user, unit, :add_task_def)
+      error!({ error: 'A learning module cannot import tasks' }, 422) if unit.learning_module?
+
+      unit
+    end
+
+    def module_task_definitions
+      TaskDefinition.joins(:unit).where(units: { learning_module: true })
+    end
+  end
+
   desc 'List tasks from learning module units for the import picker'
   get '/learning_modules' do
     unless current_user.has_tutor_capability?
@@ -65,12 +79,8 @@ class LearningModulesApi < Grape::API
     optional :tutorial_stream_abbr, type: String
   end
   post '/units/:unit_id/module_task_definitions/:id' do
-    unit = Unit.find(params[:unit_id])
-    error!({ error: 'Not authorised to add a task to this unit' }, 403) unless authorise?(current_user, unit, :add_task_def)
-
-    error!({ error: 'A learning module cannot import tasks' }, 422) if unit.learning_module?
-
-    definition = TaskDefinition.joins(:unit).where(units: { learning_module: true }).find(params[:id])
+    unit = teaching_unit_for_placement
+    definition = module_task_definitions.find(params[:id])
     stream = params[:tutorial_stream_abbr].present? ? unit.tutorial_streams.find_by!(abbreviation: params[:tutorial_stream_abbr]) : nil
     settings = {
       target_grade: params[:target_grade],
@@ -83,5 +93,24 @@ class LearningModulesApi < Grape::API
     }
     placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: settings)
     present placement, with: Entities::TaskDefinitionEntity, my_role: unit.role_for(current_user)
+  end
+
+  desc 'Place selected module tasks and their prerequisites using unit defaults'
+  params do
+    requires :task_definition_ids, type: Array[Integer], allow_blank: false
+  end
+  post '/units/:unit_id/module_task_definitions' do
+    unit = teaching_unit_for_placement
+    definitions = module_task_definitions.find(params[:task_definition_ids].uniq)
+    target_date = unit.end_date&.to_date || 2.weeks.from_now.to_date
+    settings = {
+      target_grade: unit.grade_values.first,
+      weighting: 4,
+      start_date: unit.start_date&.to_date || Date.current,
+      target_date: target_date,
+      due_date: target_date
+    }
+    placements = ModuleTaskPlacement.add_all!(unit: unit, definitions: definitions, settings: settings)
+    present placements, with: Entities::TaskDefinitionEntity, my_role: unit.role_for(current_user)
   end
 end

@@ -72,6 +72,39 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 1, dependent.target_grade
   end
 
+  def test_bulk_import_saves_selected_tasks_and_prerequisites_with_one_backfill
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    prerequisite = create_module_task
+    selected = %w[GIT2 GIT3].map do |abbreviation|
+      definition = prerequisite.unit.task_definitions.create!(name: abbreviation, abbreviation: abbreviation, upload_requirements: [])
+      TaskPrerequisite.create!(task_definition: definition, prerequisite: prerequisite, task_status_id: TaskStatus.complete.id)
+      definition
+    end
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    post_json "/api/units/#{unit.id}/module_task_definitions", { task_definition_ids: selected.map(&:id) }
+    assert_equal 201, last_response.status, last_response.body
+    source_ids = [prerequisite.id, *selected.map(&:id)]
+    assert_equal source_ids.sort, last_response_body.pluck('module_task_definition_id').sort
+
+    placements = unit.task_definitions
+    assert_equal 3, placements.count
+    placements.each do |placement|
+      assert_equal unit.grade_values.first, placement.target_grade
+      assert_equal 4, placement.weighting
+      assert_equal unit.end_date.to_date, placement.due_date.to_date
+    end
+    assert_not project.tasks.exists?
+    unit_id, ids = BackfillModuleTasksJob.jobs.sole.fetch('args')
+    assert_equal unit.id, unit_id
+    assert_equal placements.ids.sort, ids.sort
+
+    BackfillModuleTasksJob.drain
+    assert_equal 3, project.tasks.count
+  end
+
   def test_submission_feedback_and_comments_are_shared_but_deadlines_are_local
     unit_a = create_empty_unit
     unit_b = create_empty_unit
