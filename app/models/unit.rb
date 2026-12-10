@@ -4668,9 +4668,10 @@ class Unit < ApplicationRecord
     return unless saved_change_to_code?
 
     old_dir = FileHelper.dir_for_unit_code_and_id(saved_change_to_code[0], id, create: false, archived: archived)
-    if File.exist? old_dir
-      new_dir = FileHelper.unit_dir(self, create: false)
-      FileUtils.mv(old_dir, new_dir) unless File.exist?(new_dir)
+    new_dir = FileHelper.unit_dir(self, create: false)
+    if File.exist?(old_dir) && !File.exist?(new_dir)
+      FileUtils.mv(old_dir, new_dir)
+      update_content_site_archive_paths(old_dir, new_dir)
     end
 
     old_submission_history_dir = File.join(
@@ -4697,4 +4698,18 @@ class Unit < ApplicationRecord
     tasks.where('portfolio_evidence IS NOT NULL').update_all("portfolio_evidence = REPLACE(portfolio_evidence, '#{saved_change_to_code[0]}-#{id}', '#{code}-#{id}')")
     # rubocop:enable Rails/SkipsModelValidations
   end
+
+  def update_content_site_archive_paths(old_dir, new_dir)
+    old_content_dir = File.join(old_dir, 'content_sites')
+    new_content_dir = File.join(new_dir, 'content_sites')
+    unit_content_sites.find_each do |site|
+      next unless File.dirname(site.archive_path) == old_content_dir
+
+      # The archive contents and published URL are unchanged.
+      # rubocop:disable Rails/SkipsModelValidations
+      site.update_column(:archive_path, File.join(new_content_dir, File.basename(site.archive_path)))
+      # rubocop:enable Rails/SkipsModelValidations
+    end
+  end
+  private :update_content_site_archive_paths
 end

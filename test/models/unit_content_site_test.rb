@@ -121,6 +121,28 @@ class UnitContentSiteTest < ActiveSupport::TestCase
     end
   end
 
+  def test_module_code_change_keeps_the_published_site_available
+    Dir.mktmpdir('module-site-storage') do |storage_dir|
+      Tempfile.create(['module-site', '.zip']) do |archive|
+        write_zip(archive.path, 'tasks/mt-04/index.html' => '<p>Rebasing</p>')
+
+        Doubtfire::Application.config.stub(:student_work_dir, storage_dir) do
+          unit = Unit.create!(name: 'Git Basics', code: 'GIT01', description: 'Git practice', learning_module: true, active: false)
+          site = UnitContentSite.store_upload!(unit, { filename: 'content.zip', tempfile: archive })
+          original_url = site.public_files_path
+
+          unit.update!(code: 'GIT02')
+
+          site.reload
+          assert_equal UnitContentSite.archive_dir_for(unit), File.dirname(site.archive_path)
+          assert File.file?(site.archive_path)
+          assert_equal original_url, site.public_files_path
+          assert_includes File.read(site.served_file_path('/tasks/mt-04')), 'Rebasing'
+        end
+      end
+    end
+  end
+
   private
 
   def create_site(archive_path)
