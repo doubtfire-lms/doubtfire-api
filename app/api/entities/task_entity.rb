@@ -7,8 +7,8 @@ module Entities
     expose :id
     expose :project_id, unless: :in_project, expose_nil: false
     expose :task_definition_id
-    expose :module_task_id, expose_nil: false
-    expose :module_unit_statuses, if: ->(task, options) { options[:student_view] && (task.respond_to?(:module_task_id) ? task.module_task_id.present? : task[:module_task_id].present?) }
+    expose :shared_task_id, as: :module_task_id, expose_nil: false
+    expose :module_unit_statuses, if: ->(task, options) { options[:student_view] && (task.respond_to?(:shared_task_id) ? task.shared_task_id.present? : task[:shared_task_id].present?) }
 
     expose :status
 

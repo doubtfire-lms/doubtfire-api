@@ -93,7 +93,10 @@ class Notification < ApplicationRecord
     assessment_comment = assessment.latest_assessment_comment
     return unless assessment == latest_assessment && assessment.failed? && assessment_comment.present?
 
-    student_task_recipients(assessment.task).each do |recipient, recipient_task|
+    teaching_task = assessment.teaching_task
+    return if teaching_task.module_source?
+
+    student_task_recipients(teaching_task).each do |recipient, recipient_task|
       mark_read(
         where(
           recipient: recipient,
@@ -108,7 +111,7 @@ class Notification < ApplicationRecord
         unit: recipient_task.unit,
         project: recipient_task.project,
         task: recipient_task,
-        actor: assessment.task.project.tutor_for(assessment.task.task_definition),
+        actor: teaching_task.tutor,
         kind: 'overseer_failed',
         overseer_assessment: assessment,
         deduplication_key: "overseer-assessment:#{assessment.id}:failed",
@@ -489,10 +492,13 @@ class Notification < ApplicationRecord
   end
 
   def self.recipients_for_comment(comment)
-    if !student_actor?(comment) && comment.task.group_task? && comment.task.group_submission.present?
-      student_task_recipients(comment.task)
+    task = comment.teaching_task
+    return [] unless task
+
+    if !student_actor?(comment) && task.group_task? && task.group_submission.present?
+      student_task_recipients(task)
     else
-      [[comment.recipient, comment.task]]
+      [[comment.recipient, task]]
     end
   end
 

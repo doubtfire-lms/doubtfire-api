@@ -13,12 +13,13 @@ class TestAttempt < ApplicationRecord
   validates :task_id, presence: true
 
   def role_for(user)
-    role = task.role_for(user)
-    return role if role || user != student || !task.module_task
+    return task.role_for(user) unless task.module_source?
 
-    return :student if task.module_task.tasks.joins(:project).exists?(projects: { enrolled: true })
+    related_enrolled_tasks.filter_map { |placement| placement.role_for(user) }.first
+  end
 
-    nil
+  def related_enrolled_tasks
+    task.module_placements.joins(:project).where(projects: { enrolled: true })
   end
 
   def self.permissions
@@ -134,9 +135,12 @@ class TestAttempt < ApplicationRecord
   end
 
   def add_scorm_comment
+    teaching_task = task.module_source? ? related_enrolled_tasks.first : task
+    return unless teaching_task
+
     comment = ScormComment.create
-    comment.task = task
-    comment.user = task.tutor
+    comment.task = teaching_task
+    comment.user = teaching_task.tutor
     comment.comment = success_status_description
     comment.recipient = task.student
     comment.commentable = self

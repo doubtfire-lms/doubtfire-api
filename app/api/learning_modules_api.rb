@@ -27,12 +27,12 @@ class LearningModulesApi < Grape::API
 
   desc 'Get the current student shared state for a module task'
   get '/module_tasks/:id' do
-    module_task = ModuleTask.find(params[:id])
-    error!({ error: 'Not authorised to read this module task' }, 403) unless module_task.user_id == current_user.id
+    module_task = Task.joins(project: :unit).where(units: { learning_module: true }).find(params[:id])
+    error!({ error: 'Not authorised to read this module task' }, 403) unless module_task.project.user_id == current_user.id
 
     {
       id: module_task.id,
-      module_task_definition_id: module_task.module_task_definition_id,
+      module_task_definition_id: module_task.task_definition_id,
       status: module_task.status,
       submission_date: module_task.submission_date,
       completion_date: module_task.completion_date,

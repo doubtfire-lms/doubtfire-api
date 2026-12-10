@@ -74,21 +74,23 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     task_a = project_a.task_for_task_definition(placement_a)
     task_b = project_b.task_for_task_definition(placement_b)
-    assert_equal task_a.module_task_id, task_b.module_task_id
+    assert_equal task_a.shared_task_id, task_b.shared_task_id
 
     add_auth_header_for(user: student)
     put_json "/api/projects/#{project_a.id}/task_def_id/#{placement_a.id}", { trigger: 'ready_for_feedback' }
     assert_equal 200, last_response.status, last_response.body
     assert_equal TaskStatus.time_exceeded, task_a.reload.task_status
     assert_equal TaskStatus.ready_for_feedback, task_b.reload.task_status
-    assert_equal 'ready_for_feedback', task_a.module_task.reload.status.to_s
-    assert_equal 1, task_a.module_task.task_submissions.count
-    assert_equal unit_a.id, task_a.module_task.task_submissions.last.source_unit_id
+    assert_not unit_a.tasks_for_task_inbox(unit_a.main_convenor_user).where(tasks: { id: task_a.id }).exists?
+    assert unit_b.tasks_for_task_inbox(unit_b.main_convenor_user).where(tasks: { id: task_b.id }).exists?
+    assert_equal 'ready_for_feedback', task_a.shared_task.reload.status.to_s
+    assert_equal 1, task_a.shared_task.task_submissions.count
+    assert_equal unit_a.id, task_a.shared_task.task_submissions.last.source_unit_id
 
     travel 1.minute do
       put_json "/api/projects/#{project_b.id}/task_def_id/#{placement_b.id}", { trigger: 'ready_for_feedback' }
       assert_equal 200, last_response.status, last_response.body
-      submissions = task_a.module_task.task_submissions.order(:submission_time)
+      submissions = task_a.shared_task.task_submissions.order(:submission_time)
       assert_equal [unit_a.id, unit_b.id], submissions.pluck(:source_unit_id)
       assert_equal submissions.last.submission_time, task_a.reload.submission_date
       assert_equal task_a.submission_date, task_b.reload.submission_date
@@ -110,20 +112,48 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status, last_response.body
     assert_equal TaskStatus.complete, task_a.reload.task_status
     assert_equal TaskStatus.complete, task_b.reload.task_status
-    assert_equal 'complete', task_a.module_task.reload.status.to_s
-    assert_equal 1, task_a.module_task.task_submissions.where.not(assessment_time: nil).count
+    assert_equal 'complete', task_a.shared_task.reload.status.to_s
+    assert_equal 1, task_a.shared_task.task_submissions.where.not(assessment_time: nil).count
+  end
+
+  def test_shared_work_survives_removing_the_last_placement
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    definition = create_module_task
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    task = project.tasks.find_by!(task_definition: placement)
+    shared = task.shared_task
+    assert_equal definition, shared.task_definition
+    assert_equal definition.unit, shared.project.unit
+    assert_not shared.project.enrolled?
+    assert_not Project.for_user(student, true).exists?(id: shared.project_id)
+    assert_not AuthorisationHelpers.authorise?(student, shared, :get)
+
+    comment = task.add_text_comment(student, 'My work from this unit')
+    submission = shared.task_submissions.create!(submission_time: Time.current, source_unit: unit)
+    shared.update!(task_status: TaskStatus.complete, completion_date: Date.current)
+    task.destroy!
+
+    assert_equal shared.id, comment.reload.task_id
+    assert_equal shared.id, submission.reload.task_id
+    replacement = project.task_for_task_definition(placement)
+    assert_equal shared.id, replacement.shared_task_id
+    assert_equal TaskStatus.complete, replacement.task_status
+    assert replacement.all_comments.exists?(id: comment.id)
   end
 
   def test_enrolling_after_placement_inherits_completion
     unit = create_empty_unit
     student = FactoryBot.create(:user, :student)
     definition = create_module_task
-    shared = ModuleTask.create!(user: student, module_task_definition: definition, task_status: TaskStatus.complete, completion_date: 2.years.ago)
+    shared = Task.for_module_student!(definition, student)
+    shared.update!(task_status: TaskStatus.complete, completion_date: 2.years.ago)
     placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
 
     project = unit.enrol_student(student, unit.tutorials.first.campus)
     task = project.tasks.find_by!(task_definition: placement)
-    assert_equal shared.id, task.module_task_id
+    assert_equal shared.id, task.shared_task_id
     assert_equal TaskStatus.complete, task.task_status
     assert_equal shared.completion_date, task.completion_date
   end

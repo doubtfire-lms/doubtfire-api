@@ -59,6 +59,8 @@ module AuthorisationHelpers
   # perm_get_fn - which method do we call to get the permission hash. Can be used to get different hashes in different contexts. This returns hash of actions permitted
   #
   def authorise?(user, object, action, perm_get_fn = method(:get_permission_hash), other = nil)
+    return false if (object.is_a?(Project) || object.is_a?(Task)) && object.unit&.learning_module?
+
     # Can pass in instance or class
     obj_class = object.class == Class ? object : object.class
     perm_hash = obj_class.permissions

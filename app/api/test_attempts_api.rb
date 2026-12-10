@@ -105,7 +105,7 @@ class TestAttemptsApi < Grape::API
       error!({ error: 'Not authorised to make a scorm attempt for this task' }, 403)
     end
 
-    test = (task.module_task || task).with_lock do
+    test = task.shared_work_task.with_lock do
       attempts = task.related_test_attempts
       last_attempt = attempts.order(id: :desc).first
       if last_attempt
@@ -116,7 +116,7 @@ class TestAttemptsApi < Grape::API
       limit = task.task_definition.scorm_attempt_limit + task.effective_scorm_extensions
       error!({ message: 'Attempt limit has been reached' }, 400) if limit.positive? && attempts.count >= limit
 
-      TestAttempt.create!(task_id: task.id)
+      TestAttempt.create!(task_id: task.shared_work_task.id)
     end
     present test, with: Entities::TestAttemptEntity
   end

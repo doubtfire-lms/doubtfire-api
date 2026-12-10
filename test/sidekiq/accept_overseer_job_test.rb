@@ -25,9 +25,9 @@ class AcceptOverseerJobTest < ActiveSupport::TestCase
 
   def test_shared_submission_created_in_one_unit_can_be_read_from_another
     definition = TaskDefinition.new(upload_requirements: [{ 'name' => 'Main file.rb', 'type' => 'code' }])
-    module_task = ModuleTask.new(id: 42)
-    source = Task.new(id: 1, task_definition: definition, module_task: module_task)
-    receiving = Task.new(id: 2, task_definition: definition, module_task: module_task)
+    shared_task = Task.new(id: 42, task_definition: definition)
+    source = Task.new(id: 1, task_definition: definition, shared_task: shared_task)
+    receiving = Task.new(id: 2, task_definition: definition, shared_task: shared_task)
 
     Dir.mktmpdir('overseer-module-submission') do |root|
       upload_dir = File.join(root, 'upload')
@@ -38,7 +38,7 @@ class AcceptOverseerJobTest < ActiveSupport::TestCase
       File.write(File.join(upload_dir, '000-code.rb'), 'shared submission')
 
       assert source.compress_new_to_done(task_dir: "#{upload_dir}/", zip_file_path: compressed)
-      entry = "#{module_task.storage_identifier}/000-code.rb"
+      entry = "#{shared_task.id}/000-code.rb"
       Zip::File.open(compressed) do |zip|
         write_zip(history, "timestamp/#{entry}" => zip.read(entry))
       end

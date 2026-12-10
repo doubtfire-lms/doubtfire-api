@@ -45,7 +45,7 @@ class AcceptSubmissionJob
     logger.info "Accepting submission for task #{task.id} by user #{user.id}"
     ensure_submission_files_visible!(task)
     # A new upload must wait until the shared archive has been copied into history.
-    module_history_pending = task.module_task_id.present? && SubmissionHistory.enabled_requirements(task).any?
+    module_history_pending = task.shared_task_id.present? && SubmissionHistory.enabled_requirements(task).any?
     SubmissionHistory.mark_pending(task) if module_history_pending
 
     begin

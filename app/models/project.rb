@@ -57,7 +57,7 @@ class Project < ApplicationRecord
     unit.task_definitions.where.not(module_task_definition_id: nil).find_each do |definition|
       tasks.find_or_create_by!(task_definition: definition)
     end
-    update_task_stats if tasks.where.not(module_task_id: nil).exists?
+    update_task_stats if tasks.where.not(shared_task_id: nil).exists?
   end
   private :initialize_module_tasks
 
@@ -65,8 +65,16 @@ class Project < ApplicationRecord
   validates :user_id, uniqueness: { scope: :unit_id }
   validate :unit_accepts_enrolments
 
+  def self.for_module_student!(unit, student)
+    unit.projects.find_or_create_by!(user: student, enrolled: false) { |project| project.task_stats = DEFAULT_TASK_STATS }
+  rescue ActiveRecord::RecordInvalid => e
+    raise unless e.record.errors.of_kind?(:user_id, :taken)
+
+    unit.projects.lock.find_by!(user: student, enrolled: false)
+  end
+
   def unit_accepts_enrolments
-    errors.add(:unit, 'does not accept student enrolments') if unit&.learning_module?
+    errors.add(:unit, 'does not accept student enrolments') if unit&.learning_module? && enrolled?
   end
 
   #
@@ -285,6 +293,8 @@ class Project < ApplicationRecord
   delegate :main_convenor_user, to: :unit
 
   def user_role(user)
+    return nil if unit.learning_module?
+
     if user.present? && unit.tutors.where(id: user.id).count != 0 then :tutor
     elsif enrolled && user == student then :student
     elsif user.present? && user.role.id == Role.admin_id then :admin
@@ -321,10 +331,9 @@ class Project < ApplicationRecord
       .joins(:task_status)
       .joins('LEFT JOIN tasks group_comment_tasks ON tasks.group_submission_id IS NOT NULL ' \
              'AND group_comment_tasks.group_submission_id = tasks.group_submission_id')
-      .joins("LEFT JOIN comment_read_cursors crc ON crc.task_id = COALESCE(group_comment_tasks.id, tasks.id) AND crc.user_id = #{user.id.to_i}")
+      .joins("LEFT JOIN comment_read_cursors crc ON crc.task_id = COALESCE(tasks.shared_task_id, group_comment_tasks.id, tasks.id) AND crc.user_id = #{user.id.to_i}")
       .joins("LEFT JOIN task_comments ON " \
-             "((tasks.module_task_id IS NOT NULL AND task_comments.module_task_id = tasks.module_task_id) OR " \
-             "(tasks.module_task_id IS NULL AND task_comments.task_id = COALESCE(group_comment_tasks.id, tasks.id))) " \
+             "task_comments.task_id = COALESCE(tasks.shared_task_id, group_comment_tasks.id, tasks.id) " \
              "AND (task_comments.attention_audience IS NULL OR task_comments.attention_audience = #{attention_audience}) " \
              "AND (task_comments.type IS NULL OR task_comments.type <> 'TaskStatusComment')")
       .joins("LEFT JOIN (#{similarity_stats}) task_similarity_stats ON task_similarity_stats.task_id = tasks.id")
@@ -346,7 +355,7 @@ class Project < ApplicationRecord
           id: r.id,
           status: TaskStatus.id_to_key(r.status_id),
           task_definition_id: r.task_definition_id,
-          module_task_id: t.module_task_id,
+          shared_task_id: t.shared_task_id,
           module_unit_statuses: user == student ? t.module_unit_statuses : nil,
           include_in_portfolio: r.include_in_portfolio,
           times_assessed: r.times_assessed,

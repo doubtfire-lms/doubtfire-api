@@ -10,9 +10,7 @@ class TaskComment < ApplicationRecord
 
   enum :attention_audience, { none: 0, student: 1, staff: 2 }, prefix: :attention
 
-  belongs_to :task, optional: true # Shared module comments can outlive a unit task.
-  belongs_to :module_task, optional: true
-  belongs_to :source_unit, class_name: 'Unit', optional: true
+  belongs_to :task
   belongs_to :user, optional: false
   has_one :unit, through: :task
   has_one :project, through: :task
@@ -32,14 +30,13 @@ class TaskComment < ApplicationRecord
   # Can be a comment for different types of entities e.g. Test Attempt, Overseer Assessment
   belongs_to :commentable, polymorphic: true, optional: true
 
-  validates :task, presence: true, unless: :module_task
   validates :user, presence: true
   validates :recipient, presence: true
   validates :comment, length: { minimum: 0, maximum: 4095, allow_blank: true }
   validate :valid_reply_to?, on: :create
 
   before_validation :set_default_attention_audience, on: :create
-  before_validation :attach_module_task, if: -> { task&.module_task }
+  before_validation :attach_shared_task, on: :create, if: -> { task&.shared_task }
 
   # After create, mark as read by user creating
   after_create do
@@ -60,13 +57,26 @@ class TaskComment < ApplicationRecord
     task.broadcast_group_event('comment_created')
   end
 
-  def attach_module_task
-    self.module_task = task.module_task
-    self.source_unit = task.unit
+  def attach_shared_task
+    @teaching_task = task
+    self.commentable ||= @teaching_task
+    self.task = @teaching_task.shared_task
   end
 
-  def task
-    association(:task).reader || module_task&.tasks&.first
+  def teaching_task
+    return task unless task.module_source?
+
+    @teaching_task || (commentable if commentable_type == 'Task')
+  end
+
+  def commentable_id_for_unit_request
+    return unless is_a?(ExtensionComment) || is_a?(SubmissionComment) || is_a?(ScormExtensionComment)
+
+    commentable_id if commentable_type == 'Task'
+  end
+
+  def for_teaching_task?(placement)
+    teaching_task&.id == placement.id
   end
 
   def project
@@ -83,7 +93,7 @@ class TaskComment < ApplicationRecord
       replyProject = originalTaskComment.project
       errors.add(:task_comment, "Not a reply to a valid task comment") if originalTaskComment.blank?
       errors.add(:task_comment, "Original comment is not in this task") if task.all_comments.find(reply_to_id).blank?
-      same_module = module_task && originalTaskComment.module_task_id == module_task.id
+      same_module = task.module_source? && originalTaskComment.task_id == task_id
       errors.add(:task_comment, "Not authorised to reply to comment") unless same_module || authorise?(user, originalTaskComment.project, :get) || (task.group_task? && task.group.role_for(user) != nil)
     end
   end
@@ -100,6 +110,7 @@ class TaskComment < ApplicationRecord
       type: self.content_type || "text",
       is_new: self.new_for?(user),
       reply_to_id: self.reply_to_id,
+      teaching_task_id: commentable_id_for_unit_request,
       author: {
         id: self.user.id,
         first_name: self.user.first_name,
@@ -199,11 +210,11 @@ class TaskComment < ApplicationRecord
   end
 
   def mark_as_read(user)
-    assigned_tutor = project.tutor_for(task.task_definition)
+    assigned_tutor = teaching_task&.tutor
 
     CommentReadCursor.transaction do
       advance_read_cursor(user) unless read_by?(user)
-      remove_unneeded_staff_cursors(assigned_tutor) if user == assigned_tutor
+      remove_unneeded_staff_cursors(assigned_tutor) if user == assigned_tutor && !task.module_source?
     end
   end
 

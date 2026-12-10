@@ -50,6 +50,10 @@ class SubmissionCommentsApi < Grape::API
       error!({ error: 'Submission access request not found' }, 404)
     end
 
+    unless task_comment.for_teaching_task?(task)
+      error!({ error: 'This request belongs to another unit task' }, 403)
+    end
+
     unless task_comment.assess_submission_access(current_user, params[:granted])
       if task_comment.errors.count >= 1
         error!({ error: task_comment.errors.full_messages.first }, 403)

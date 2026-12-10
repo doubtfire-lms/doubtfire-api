@@ -62,6 +62,7 @@ class TaskDefinition < ApplicationRecord
 
   before_validation :normalize_upload_requirement_keys
   before_destroy :ensure_not_used_as_prerequisite, prepend: true
+  before_destroy :preserve_shared_tasks, prepend: true
   before_destroy :delete_associated_files
 
   after_update :move_files_on_abbreviation_change, if: :saved_change_to_abbreviation?
@@ -88,10 +89,6 @@ class TaskDefinition < ApplicationRecord
 
   has_many :module_placements,
            class_name: 'TaskDefinition',
-           foreign_key: :module_task_definition_id,
-           inverse_of: :module_task_definition,
-           dependent: :restrict_with_error
-  has_many :module_tasks,
            foreign_key: :module_task_definition_id,
            inverse_of: :module_task_definition,
            dependent: :restrict_with_error
@@ -290,6 +287,13 @@ class TaskDefinition < ApplicationRecord
         errors.add(:target_grade, "cannot exceed the target grade #{pr.task_definition.abbreviation} because this is a prerequisite")
       end
     end
+  end
+
+  def preserve_shared_tasks
+    return unless module_source? && tasks.exists?
+
+    errors.add(:base, 'Cannot delete a learning module task with shared progress')
+    throw :abort
   end
 
   def ensure_not_used_as_prerequisite

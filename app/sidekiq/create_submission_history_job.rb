@@ -18,7 +18,7 @@ class CreateSubmissionHistoryJob
     return if assessment.nil?
 
     assessment.update!(student_notified_at: Time.current) if test_submission
-    assessment.send_to_overseer(test_submission: test_submission)
+    assessment.send_to_overseer(test_submission: test_submission, task: task)
   rescue StandardError => e
     logger.error e
     Sentry.capture_exception(e, extra: { task_id: task_id }) if defined?(Sentry)

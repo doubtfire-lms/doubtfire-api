@@ -32,6 +32,7 @@ class AcceptOverseerJob
     raise "Task definition has no enabled overseer steps #{task.unit.detailed_name} #{task_definition.abbreviation}" if active_overseer_steps.empty?
 
     oa = OverseerAssessment.find(overseer_assessment_id)
+    oa.teaching_task = task
     oa.update!(
       total_steps: active_overseer_steps.size
     )
@@ -50,7 +51,7 @@ class AcceptOverseerJob
     success_status = nil
     failure_status = nil
 
-    comment = task.comments.find_by(commentable: oa)
+    comment = task.all_comments.find_by(commentable: oa)
     unless comment
       oa.add_assessment_comment("Tests in progress")
     end
@@ -279,7 +280,7 @@ class AcceptOverseerJob
   end
 
   def extract_submission_entries(task, entries, work_dir, prefix)
-    identifier = task.module_task&.storage_identifier || task.id.to_s
+    identifier = task.shared_work_task.id.to_s
     root = File.realpath(work_dir)
     entries.each do |entry|
       parts = entry.name.delete_prefix(prefix).split('/')

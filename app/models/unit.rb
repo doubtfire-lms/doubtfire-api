@@ -864,7 +864,7 @@ class Unit < ApplicationRecord
   delegate :user, to: :main_convenor, prefix: true
 
   def students
-    projects
+    learning_module? ? projects.none : projects
   end
 
   def student_query(enrolled)
@@ -879,7 +879,7 @@ class Unit < ApplicationRecord
                                    .group(:project_id)
                                    .select(:project_id, 'COUNT(*) AS note_count')
 
-    q = projects
+    q = students
         .joins(:user)
         .joins("LEFT OUTER JOIN (#{project_similarities.to_sql}) project_similarities ON project_similarities.project_id = projects.id")
         .joins('LEFT OUTER JOIN tutorial_enrolments ON tutorial_enrolments.project_id = projects.id')
@@ -2974,7 +2974,8 @@ class Unit < ApplicationRecord
     "(#{table}.attention_audience IS NULL OR #{table}.attention_audience = #{staff_attention}) " \
       "AND (#{table}.type IS NULL OR #{table}.type <> 'TaskStatusComment') " \
       "AND (#{table}.content_type IS NULL OR (#{table}.content_type <> 'plan' " \
-      "AND #{table}.content_type <> 'discussed_in_class'))"
+      "AND #{table}.content_type <> 'discussed_in_class')) " \
+      "AND (tasks.shared_task_id IS NULL OR (#{table}.commentable_type = 'Task' AND #{table}.commentable_id = tasks.id))"
   end
 
   #
@@ -2992,10 +2993,10 @@ class Unit < ApplicationRecord
               joins(:task_status).
               joins("LEFT OUTER JOIN (#{tutorial_enrolment_subquery}) as sq ON sq.project_id = projects.id AND (sq.tutorial_stream_id = task_definitions.tutorial_stream_id OR sq.tutorial_stream_id IS NULL)").
               joins("LEFT JOIN unit_roles task_tutor_roles ON task_tutor_roles.id = COALESCE(sq.unit_role_id, #{main_convenor_id.to_i})").
-              joins("LEFT JOIN comment_read_cursors crc ON crc.task_id = tasks.id AND crc.user_id = #{user.id.to_i}").
-              joins('LEFT JOIN comment_read_cursors tutor_crc ON tutor_crc.task_id = tasks.id ' \
+              joins("LEFT JOIN comment_read_cursors crc ON crc.task_id = COALESCE(tasks.shared_task_id, tasks.id) AND crc.user_id = #{user.id.to_i}").
+              joins('LEFT JOIN comment_read_cursors tutor_crc ON tutor_crc.task_id = COALESCE(tasks.shared_task_id, tasks.id) ' \
                     'AND tutor_crc.user_id = task_tutor_roles.user_id').
-              joins("LEFT JOIN task_comments ON task_comments.task_id = tasks.id AND #{staff_inbox_comment_condition('task_comments')}").
+              joins("LEFT JOIN task_comments ON task_comments.task_id = COALESCE(tasks.shared_task_id, tasks.id) AND #{staff_inbox_comment_condition('task_comments')}").
               joins("LEFT JOIN task_pins ON task_pins.task_id = tasks.id AND task_pins.user_id = #{user.id}").
               joins("LEFT JOIN (#{similarity_stats}) task_similarity_stats ON task_similarity_stats.task_id = tasks.id").
               select(
@@ -3077,7 +3078,7 @@ class Unit < ApplicationRecord
     # Skip tasks that cannot match the HAVING below before their comments are joined
     inbox_candidate = 'tasks.task_status_id IN (:ids) ' \
                       'OR EXISTS (SELECT 1 FROM task_pins inbox_pins WHERE inbox_pins.task_id = tasks.id AND inbox_pins.user_id = :user_id) ' \
-                      'OR EXISTS (SELECT 1 FROM task_comments unread_comments WHERE unread_comments.task_id = tasks.id ' \
+                      'OR EXISTS (SELECT 1 FROM task_comments unread_comments WHERE unread_comments.task_id = COALESCE(tasks.shared_task_id, tasks.id) ' \
                       'AND unread_comments.id > COALESCE(crc.last_read_comment_id, 0) ' \
                       'AND unread_comments.id > COALESCE(tutor_crc.last_read_comment_id, 0) ' \
                       'AND unread_comments.user_id <> :user_id ' \

@@ -3,6 +3,8 @@ class OverseerAssessment < ApplicationRecord
   belongs_to :task, optional: false
   belongs_to :submission_history, optional: false
 
+  attr_writer :teaching_task
+
   has_one :project, through: :task
   has_many :assessment_comments, as: :commentable, dependent: :destroy
   has_many :overseer_step_results, dependent: :destroy
@@ -24,7 +26,6 @@ class OverseerAssessment < ApplicationRecord
 
   def submission_history_matches_task
     return if submission_history.nil? || task.nil? || submission_history.task_id == task_id
-    return if task.module_task_id.present? && submission_history.module_task_id == task.module_task_id
 
     errors.add(:submission_history, 'must belong to the same task')
   end
@@ -106,7 +107,7 @@ class OverseerAssessment < ApplicationRecord
     return nil if docker_image_name_tag.nil? || docker_image_name_tag.strip.empty?
 
     OverseerAssessment.create!(
-      task: task,
+      task: submission_history.task,
       submission_history: submission_history,
       status: :pre_queued,
       submission_timestamp: submission_history.submission_timestamp
@@ -122,11 +123,16 @@ class OverseerAssessment < ApplicationRecord
     assessment_comments.order(created_at: :desc, id: :desc).first
   end
 
+  def teaching_task
+    @teaching_task || task
+  end
+
   def add_assessment_comment(text = 'Automated Assessment Started')
+    task = teaching_task
     text = text.strip
     return nil if text.blank?
 
-    tutor = project.tutor_for(task.task_definition)
+    tutor = task.tutor
 
     # Need to ensure all group members have a task...
     task.ensured_group_submission if task.group_task? && task.group
@@ -135,7 +141,7 @@ class OverseerAssessment < ApplicationRecord
     comment.task = task
     comment.user = tutor
     comment.comment = text
-    comment.recipient = project.student
+    comment.recipient = task.student
     comment.commentable = self
     comment.save!
 
@@ -161,7 +167,7 @@ class OverseerAssessment < ApplicationRecord
     add_assessment_comment text
   end
 
-  def send_to_overseer(test_submission: false)
+  def send_to_overseer(test_submission: false, task: teaching_task)
     return { error: "Your task is already queued for processing. Pleasse wait until you receive a response before queueing your task again." } if self.status == :queued
 
     # TODO: Check status and do not queue if already queued

@@ -387,16 +387,10 @@ module FileHelper
   # type = [:new, :in_process, :done, :pdf, :plagarism]
   #
   def student_work_dir(type = nil, task = nil, create = true)
+    # The submission queue stays with the teaching task that accepted the upload.
+    task = task.shared_work_task if task && [:done, :in_process, :pdf, :plagarism, :comment, :discussion].include?(type)
     if task && task.group_task? && type != :comment
       dst = student_group_work_dir type, task.group_submission, task
-    elsif task&.module_task && [:done, :in_process, :pdf, :plagarism, :comment, :discussion].include?(type)
-      file_server = Doubtfire::Application.config.student_work_dir
-      identifier = task.module_task.storage_identifier
-      dst = if type == :in_process
-              "#{file_server}/in_process/#{identifier}/"
-            else
-              "#{file_server}/module_tasks/#{task.module_task.id}/#{type}/#{identifier}/"
-            end
     else
       file_server = Doubtfire::Application.config.student_work_dir
       dst = "#{file_server}/" # trust the server config and passed in type for paths
@@ -548,13 +542,6 @@ module FileHelper
   end
 
   def comment_attachment_path(task_comment, attachment_extension)
-    if task_comment.module_task
-      file_server = Doubtfire::Application.config.student_work_dir
-      dir = "#{file_server}/module_tasks/#{task_comment.module_task.id}/comments/"
-      FileUtils.mkdir_p(dir)
-      return File.join(dir, "#{task_comment.id}#{attachment_extension}")
-    end
-
     "#{File.join(student_work_dir(:comment, task_comment.task), "#{task_comment.id.to_s}#{attachment_extension}")}"
   end
 
@@ -976,7 +963,7 @@ module FileHelper
 
     input_files = Dir.entries(task_dir).select { |f| (f =~ /^\d{3}\.(cover|document|code|image)/).zero? }
 
-    identifier = task.module_task ? task.module_task.storage_identifier : task.id.to_s
+    identifier = task.shared_work_task.id.to_s
     Zip::File.open(zip_file, create: true) do |zip|
       zip.mkdir identifier
       input_files.each do |in_file|
@@ -1021,8 +1008,8 @@ module FileHelper
   def move_compressed_task_to_new(task)
     # student_work_dir(:new, task) # create task dir
     task.extract_file_from_done student_work_dir(:new), '*', lambda { |_task, to_path, name|
-      if task.module_task
-        name = name.sub(/\A#{Regexp.escape(task.module_task.storage_identifier)}(?=\/|\z)/, task.id.to_s)
+      if task.shared_task
+        name = name.sub(/\A#{task.shared_task_id}(?=\/|\z)/, task.id.to_s)
       end
       "#{to_path}#{name}"
     }
@@ -1153,10 +1140,7 @@ module FileHelper
   end
 
   def task_submission_identifier_path(type, task)
-    if task.module_task
-      return "#{student_work_root}/module_tasks/#{task.module_task.id}/history/#{sanitized_path(type.to_s)}"
-    end
-
+    task = task.shared_work_task
     "#{project_submission_history_dir(task.project)}/#{sanitized_path(type.to_s, task.id.to_s)}"
   end
 
