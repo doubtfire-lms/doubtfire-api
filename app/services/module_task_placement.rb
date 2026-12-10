@@ -12,12 +12,23 @@ class ModuleTaskPlacement
       seen = {}
       options = settings.merge(tutorial_stream: settings[:tutorial_stream] || unit.tutorial_streams.first)
       definitions.each { |definition| add_with_prerequisites!(unit, definition, seen, options) }
-      seen.each do |definition_id, placement|
-        BackfillModuleTasksJob.perform_async(unit.id, [placement.id], definition_id)
-      end
+      new_placement_ids = seen.values.select(&:previously_new_record?).map(&:id)
+      enqueue_backfills(unit, new_placement_ids) if new_placement_ids.any?
       seen.values
     end
   end
+
+  def self.enqueue_backfills(unit, placement_ids)
+    ActiveRecord.after_all_transactions_commit do
+      unit.with_lock do
+        unit.task_definitions.where(id: placement_ids).find_each do |placement|
+          BackfillModuleTasksJob.perform_async(unit.id, [placement.id], placement.module_task_definition_id)
+        end
+      end
+      RefreshUnitProjectTaskStatsJob.perform_async(unit.id)
+    end
+  end
+  private_class_method :enqueue_backfills
 
   def self.add_with_prerequisites!(unit, definition, seen, options)
     return seen[definition.id] if seen.key?(definition.id)

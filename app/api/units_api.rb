@@ -291,10 +291,6 @@ class UnitsApi < Grape::API
 
     teaching_period_id = unit_parameters[:teaching_period_id]
     if unit_parameters[:learning_module]
-      unless current_user.has_admin_capability?
-        error!({ error: 'Only administrators can create learning modules' }, 403)
-      end
-
       unit_parameters = unit_parameters.except(:teaching_period_id, :start_date, :end_date, :last_teaching_date)
       unit_parameters.merge!(active: false, send_notifications: false, generate_weekly_summaries: false,
                              enable_sync_timetable: false, enable_sync_enrolments: false, allow_flexible_dates: false)

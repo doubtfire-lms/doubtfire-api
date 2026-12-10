@@ -50,6 +50,18 @@ module AuthorisationHelpers
     :create_tutor_note
   ].freeze
 
+  def global_unit_observer?(user, object, unit_role)
+    return false unless user.observe_all_units? && unit_role.nil?
+
+    unit = object.is_a?(Unit) ? object : object.try(:unit)
+    unit.present? && !unit.learning_module?
+  end
+
+  def authorise_module_test_project?(user, project, action)
+    %i[get get_submission reprocess_submission].include?(action) &&
+      user&.id == project.user_id && authorise?(user, project.unit, :perform_overseer_assessment_test)
+  end
+
   #
   # Authorises if the user can perform an action on the object
   #
@@ -59,7 +71,10 @@ module AuthorisationHelpers
   # perm_get_fn - which method do we call to get the permission hash. Can be used to get different hashes in different contexts. This returns hash of actions permitted
   #
   def authorise?(user, object, action, perm_get_fn = method(:get_permission_hash), other = nil)
-    return false if (object.is_a?(Project) || object.is_a?(Task)) && object.unit&.learning_module?
+    if (object.is_a?(Project) || object.is_a?(Task)) && object.unit&.learning_module?
+      project = object.is_a?(Project) ? object : object.project
+      return authorise_module_test_project?(user, project, action)
+    end
 
     # Can pass in instance or class
     obj_class = object.class == Class ? object : object.class
@@ -85,8 +100,7 @@ module AuthorisationHelpers
       unit_role = object.unit.unit_role_for(user)
     end
 
-    global_observer = user.observe_all_units? && unit_role.nil? &&
-                      (object.is_a?(Unit) || object.respond_to?(:unit))
+    global_observer = global_unit_observer?(user, object, unit_role)
     if global_observer
       role_obj = object.is_a?(Project) || object.is_a?(Task) ? Role.tutor : Role.convenor
     end
@@ -108,5 +122,7 @@ module AuthorisationHelpers
   end
 
   module_function :get_permission_hash
+  module_function :global_unit_observer?
+  module_function :authorise_module_test_project?
   module_function :authorise?
 end

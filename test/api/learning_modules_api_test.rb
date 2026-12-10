@@ -9,12 +9,12 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     Rails.application
   end
 
-  def test_admin_can_create_a_module_and_convenor_imports_its_prerequisite_chain
-    admin = FactoryBot.create(:user, :admin)
+  def test_convenor_can_create_a_module_and_another_convenor_can_import_it
+    module_convenor = FactoryBot.create(:user, :convenor)
     unit = create_empty_unit
     student = FactoryBot.create(:user, :student)
     project = unit.enrol_student(student, unit.tutorials.first.campus)
-    add_auth_header_for(user: admin)
+    add_auth_header_for(user: module_convenor)
 
     post_json '/api/units', { unit: { name: 'Git basics', code: 'GIT', learning_module: true } }
     assert_equal 201, last_response.status, last_response.body
@@ -36,6 +36,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status, last_response.body
 
     add_auth_header_for(user: unit.main_convenor_user)
+    get '/api/learning_modules'
+    assert_equal 200, last_response.status, last_response.body
+    assert_includes last_response_body.pluck('id'), module_id
     post_json "/api/units/#{unit.id}/module_task_definitions/#{second}", placement_settings
     assert_equal 201, last_response.status, last_response.body
 
@@ -60,7 +63,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status, last_response.body
     assert TaskDefinition.exists?(prerequisite.prerequisite_id)
 
-    add_auth_header_for(user: admin)
+    add_auth_header_for(user: module_convenor)
     put_json "#{prerequisites_url}/#{requirement_id}", { task_status_required: 'complete' }
     assert_equal 200, last_response.status, last_response.body
     assert_equal TaskStatus.complete.id, prerequisite.reload.task_status_id
@@ -106,6 +109,63 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal shared.id, task.shared_task_id
     assert_equal TaskStatus.complete, task.task_status
     assert_equal [shared.id], shared.project.tasks.ids
+  end
+
+  def test_module_source_editing_requires_the_convenor_unit_role
+    definition = create_module_task
+    unit = definition.unit
+    staff = FactoryBot.create(:user, :convenor)
+    url = "/api/units/#{unit.id}/task_definitions/#{definition.id}"
+    add_auth_header_for(user: staff)
+
+    put_json url, { task_def: { name: 'Git branches' } }
+    assert_equal 403, last_response.status, last_response.body
+
+    staff_role = unit.employ_staff(staff, Role.tutor)
+    put_json url, { task_def: { name: 'Git branches' } }
+    assert_equal 403, last_response.status, last_response.body
+
+    staff_role.update!(role: Role.convenor)
+    put_json url, { task_def: { name: 'Git branches' } }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 'Git branches', definition.reload.name
+  end
+
+  def test_importing_a_dependant_while_its_prerequisite_is_backfilling
+    unit = create_empty_unit
+    prerequisite = create_module_task
+    dependent = prerequisite.unit.task_definitions.create!(name: 'Git branches', abbreviation: 'GIT2', upload_requirements: [])
+    TaskPrerequisite.create!(task_definition: dependent, prerequisite: prerequisite, task_status_id: TaskStatus.complete.id)
+    add_auth_header_for(user: unit.main_convenor_user)
+
+    post_json "/api/units/#{unit.id}/module_task_definitions", { task_definition_ids: [prerequisite.id] }
+    assert_equal 201, last_response.status, last_response.body
+    post_json "/api/units/#{unit.id}/module_task_definitions", { task_definition_ids: [dependent.id] }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal [prerequisite.id, dependent.id].sort, BackfillModuleTasksJob.jobs.pluck('args').pluck(2).sort
+  end
+
+  def test_adding_and_removing_a_module_task_refreshes_stats_without_creating_work
+    unit = create_empty_unit
+    project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
+    regular = unit.task_definitions.create!(
+      name: 'Regular task', abbreviation: 'T1', target_grade: project.target_grade, weighting: 1,
+      start_date: Date.current, target_date: Date.current + 1.week, tutorial_stream: unit.tutorial_streams.first
+    )
+    project.task_for_task_definition(regular).update!(task_status: TaskStatus.complete)
+    definition = create_module_task
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings.merge(target_grade: project.target_grade))
+
+    RefreshUnitProjectTaskStatsJob.drain
+    assert_equal 0.5, JSON.parse(project.reload.task_stats).fetch('green_pct')
+    assert_not definition.unit.projects.exists?(user: project.user)
+
+    BackfillModuleTasksJob.drain
+    add_auth_header_for(user: unit.main_convenor_user)
+    delete_json "/api/units/#{unit.id}/task_definitions/#{placement.id}"
+    assert_equal 200, last_response.status, last_response.body
+    RefreshUnitProjectTaskStatsJob.drain
+    assert_equal 1.0, JSON.parse(project.reload.task_stats).fetch('green_pct')
   end
 
   def test_opening_a_module_task_links_it_to_other_enrolled_units
@@ -299,6 +359,35 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     SidekiqUniqueJobs::Locksmith.new(backfill_job).unlock if backfill_job&.key?('lock_digest')
   end
 
+  def test_pending_submission_work_blocks_inline_removal
+    unit = create_empty_unit
+    definition = create_module_task
+    project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    BackfillModuleTasksJob.drain
+    task = project.task_for_task_definition(placement)
+    SubmissionHistory.mark_pending(task)
+    add_auth_header_for(user: unit.main_convenor_user)
+
+    url = "/api/units/#{unit.id}/task_definitions/#{placement.id}"
+    delete_json url
+    assert_equal 409, last_response.status, last_response.body
+    assert Task.exists?(task.id)
+
+    SubmissionHistory.clear_pending(task)
+    history = FactoryBot.create(:submission_history, task: task.shared_task)
+    assessment = FactoryBot.create(:overseer_assessment, submission_history: history, status: :pre_queued)
+    delete_json url
+    assert_equal 409, last_response.status, last_response.body
+
+    assessment.update!(status: :passed)
+    delete_json url
+    assert_equal 200, last_response.status, last_response.body
+    assert Task.exists?(task.shared_task_id)
+  ensure
+    SubmissionHistory.clear_pending(task) if task
+  end
+
   def test_backfill_restores_a_task_from_a_deleted_placement
     unit = create_empty_unit
     student = FactoryBot.create(:user, :student)
@@ -340,6 +429,46 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_not definition.unit.projects.exists?(user: new_student)
   end
 
+  def test_a_new_placement_applies_its_own_deadline_to_existing_work
+    unit = create_empty_unit
+    unit.update!(mark_late_submissions_as_assess_in_portfolio: false, allow_flexible_dates: false)
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, nil)
+    definition = create_module_task
+    shared = Task.for_module_student!(definition, student)
+    shared.update!(task_status: TaskStatus.ready_for_feedback, submission_date: Time.current)
+    due_date = Date.current - 2.days
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings(target_date: due_date, due_date: due_date))
+
+    BackfillModuleTasksJob.drain
+    assert_equal TaskStatus.time_exceeded, project.tasks.find_by!(task_definition: placement).task_status
+    assert_equal TaskStatus.ready_for_feedback, shared.reload.task_status
+  end
+
+  def test_reopening_a_shared_submission_allows_another_assessment
+    unit = create_empty_unit
+    definition = create_module_task
+    project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    task = project.task_for_task_definition(placement)
+    tutor = unit.main_convenor_user
+    submitted_at = 1.hour.ago
+    task.update!(task_status: TaskStatus.fix_and_resubmit, submission_date: submitted_at)
+    graded_submission = task.submission_records.create!(submission_time: submitted_at, source_unit: unit, assessment_time: Time.current, assessor: tutor)
+    pdf = task.final_pdf_path
+    File.binwrite(pdf, '%PDF-1.4 reused submission')
+
+    assert task.reuse_existing_submission_for_feedback(tutor)
+    reopened = task.submission_records.order(:submission_time, :id).last
+    assert_nil reopened.assessment_time
+    assert_equal graded_submission.submission_time, reopened.submission_time
+    assert task.trigger_transition(trigger: 'complete', by_user: tutor)
+    assert_equal TaskStatus.complete, task.shared_task.reload.task_status
+    assert reopened.reload.assessment_time.present?
+  ensure
+    FileUtils.rm_f(pdf) if pdf
+  end
+
   def test_scorm_attempt_limit_is_shared_across_unit_placements
     unit_a, unit_b = Array.new(2) { create_empty_unit }
     student = FactoryBot.create(:user, :student)
@@ -349,6 +478,11 @@ class LearningModulesApiTest < ActiveSupport::TestCase
       project = unit.enrol_student(student, unit.tutorials.first.campus)
       "/api/projects/#{project.id}/task_def_id/#{placement.id}/test_attempts"
     end
+
+    add_auth_header_for(user: FactoryBot.create(:user, :student))
+    post_json attempts_a, {}
+    assert_equal 403, last_response.status, last_response.body
+    assert_not definition.unit.projects.exists?(user: student)
 
     add_auth_header_for(user: student)
     post_json attempts_a, {}
@@ -426,6 +560,42 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   ensure
     FileUtils.rm_f(history.archive_file_name) if history
     FileUtils.rm_f(done_path) if done_path
+  end
+
+  def test_module_overseer_test_uses_the_convenors_internal_project
+    definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document', 'submission_history' => true }])
+    unit = definition.unit
+    convenor = FactoryBot.create(:user, :convenor)
+    unit.employ_staff(convenor, Role.convenor)
+    add_auth_header_for(user: convenor)
+    url = "/api/units/#{unit.id}/task_definitions/#{definition.id}/test_overseer_assessment"
+
+    get url
+    assert_equal 200, last_response.status, last_response.body
+    assert_nil last_response_body['project_id']
+
+    file = Rack::Test::UploadedFile.new(Rails.root.join('test_files/submissions/1.2P.pdf'), 'application/pdf')
+    Doubtfire::Application.config.stub(:overseer_enabled, true) { post url, { file0: file } }
+    assert_equal 201, last_response.status, last_response.body
+    task = Task.find(last_response_body['id'])
+    assert_equal convenor.id, task.project.user_id
+    assert_equal unit.id, task.project.unit_id
+    assert_not task.project.enrolled?
+    assert_includes AcceptSubmissionJob.jobs.pluck('args'), [task.id, convenor.id, false, true]
+
+    get url
+    assert_equal task.project_id, last_response_body['project_id']
+    history_url = "/api/projects/#{task.project_id}/task_def_id/#{definition.id}/submissions/timestamps"
+    get history_url
+    assert_equal 200, last_response.status, last_response.body
+
+    other_convenor = FactoryBot.create(:user, :convenor)
+    unit.employ_staff(other_convenor, Role.convenor)
+    add_auth_header_for(user: other_convenor)
+    get history_url
+    assert_equal 401, last_response.status, last_response.body
+  ensure
+    FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
   end
 
   def test_students_can_download_task_resources_but_cannot_download_assessment_resources

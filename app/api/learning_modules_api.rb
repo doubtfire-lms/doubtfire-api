@@ -25,7 +25,7 @@ class LearningModulesApi < Grape::API
 
   desc 'List tasks from learning module units for the import picker'
   get '/learning_modules' do
-    unless current_user.has_tutor_capability?
+    unless authorise?(current_user, User, :convene_units) || current_user.unit_roles.exists?(role_id: Role.convenor_id)
       error!({ error: 'Not authorised to browse learning modules' }, 403)
     end
 

@@ -18,6 +18,16 @@ module Submission
       authenticated?
     end
 
+    helpers do
+      def can_download_submission_history?(project)
+        if project.unit.learning_module?
+          authorise?(current_user, project, :get_submission)
+        else
+          authorise?(current_user, project.unit, :provide_feedback)
+        end
+      end
+    end
+
     desc 'Upload and generate doubtfire-task-specific submission document'
     params do
       optional :file0, type: File, desc: 'file 0.'
@@ -188,7 +198,7 @@ module Submission
       project = Project.find(params[:id])
       task_definition = project.unit.task_definitions.find(params[:task_definition_id])
 
-      unless authorise? current_user, project.unit, :provide_feedback
+      unless can_download_submission_history?(project)
         error!({ error: "Not authorised to get submission history for task '#{task_definition.name}'" }, 401)
       end
 
@@ -226,7 +236,7 @@ module Submission
                    .where(submission_history_id: task.related_submission_histories.select(:id))
                    .find(params[:oa_id])
       assessment_task = task.shared_task_id.present? ? task : assessment.task
-      result = assessment.send_to_overseer(task: assessment_task)
+      result = assessment.send_to_overseer(test_submission: assessment_task.module_source?, task: assessment_task)
       if result.is_a?(Hash) && result[:error].present?
         error!({ error: result[:error] }, 403)
       end
@@ -297,7 +307,7 @@ module Submission
       project = Project.find(params[:id])
       task_definition = project.unit.task_definitions.find(params[:task_definition_id])
 
-      unless authorise? current_user, project.unit, :provide_feedback
+      unless can_download_submission_history?(project)
         error!({ error: "Not authorised to get task '#{task_definition.name}'" }, 401)
       end
 

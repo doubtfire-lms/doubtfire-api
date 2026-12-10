@@ -44,9 +44,9 @@ class AcceptSubmissionJob
 
     logger.info "Accepting submission for task #{task.id} by user #{user.id}"
     ensure_submission_files_visible!(task)
-    # A new upload must wait until the shared archive has been copied into history.
-    module_history_pending = task.shared_task_id.present? && SubmissionHistory.enabled_requirements(task).any?
-    SubmissionHistory.mark_pending(task) if module_history_pending
+    # Keep the module placement available until processing and any history work finish.
+    module_submission_pending = task.shared_task_id.present?
+    SubmissionHistory.mark_pending(task) if module_submission_pending
 
     begin
       # Convert submission to PDF
@@ -124,7 +124,7 @@ class AcceptSubmissionJob
     end
     task.clear_in_process
   ensure
-    SubmissionHistory.clear_pending(task) if module_history_pending && !history_queued
+    SubmissionHistory.clear_pending(task) if module_submission_pending && !history_queued
   end
 
   def ensure_submission_files_visible!(task)

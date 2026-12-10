@@ -14,6 +14,11 @@ class AcceptOverseerJob
                   on_conflict: :reject,
                   retry: 1
 
+  sidekiq_retries_exhausted do |job, _exception|
+    assessment = OverseerAssessment.find_by(id: job.fetch('args').last)
+    assessment.update!(status: :failed) if assessment&.pre_queued? && assessment.task.module_source?
+  end
+
   def perform(task_id, _output_path, docker_image_name_tag, submission, assessment, timestamp, overseer_assessment_id)
     logger.info "Starting overseer job..."
 
@@ -95,7 +100,6 @@ class AcceptOverseerJob
     oa.update_assessment_comment("Tests complete: #{steps_passed} / #{active_overseer_steps.count}")
 
     if steps_attempted == steps_passed && assessment_pass
-      oa.update!(status: :passed)
       Notification.resolve_task_kinds(task, 'overseer_failed')
       unless success_status.nil?
         # TODO: have an override status setting for the step? eg. if the task is overdue, let it remain overdue, otherwise use this task status
@@ -104,8 +108,8 @@ class AcceptOverseerJob
 
         oa.update!(result_task_status: success_status.status_key.to_s)
       end
+      oa.update!(status: :passed)
     else
-      oa.update!(status: :failed)
       # preserve_status_on_failure = [TaskStatus.time_exceeded.id, TaskStatus.assess_in_portfolio.id].include?(task.task_status_id)
 
       unless failure_status.nil? # || preserve_status_on_failure
@@ -119,6 +123,7 @@ class AcceptOverseerJob
         "**Automated comment**: Some tests did not pass for this submission. Please review the Overseer report, verify your output, and resubmit.",
         attention_audience: :student
       )
+      oa.update!(status: :failed)
     end
 
     FileUtils.rm_rf(work_dir)

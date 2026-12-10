@@ -98,13 +98,14 @@ class TestAttemptsApi < Grape::API
   post '/projects/:project_id/task_def_id/:task_definition_id/test_attempts' do
     project = Project.find(params[:project_id])
     task_definition = project.unit.task_definitions.find(params[:task_definition_id])
-    task = project.task_for_task_definition(task_definition)
+    task = Task.new(project: project, task_definition: task_definition)
 
     # check permissions using specific permission has with addition of make scorm attempt if scorm is enabled in task def
     unless authorise? current_user, task, :make_scorm_attempt, ->(role, perm_hash, other) { task.specific_permission_hash(role, perm_hash, other) }
       error!({ error: 'Not authorised to make a scorm attempt for this task' }, 403)
     end
 
+    task = project.task_for_task_definition(task_definition)
     test = task.shared_work_task.with_lock do
       attempts = task.related_test_attempts
       last_attempt = attempts.order(id: :desc).first

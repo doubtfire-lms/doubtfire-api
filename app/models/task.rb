@@ -220,8 +220,8 @@ class Task < ApplicationRecord
     self.shared_task = shared
     return unless new_record?
 
-    self.task_status = shared.task_status
     self.submission_date = shared.submission_date
+    self.task_status = ModuleTaskSync.status_for(self, shared.task_status)
     self.completion_date = shared.completion_date
     self.quality_pts = shared.quality_pts
     self.assessment_date = shared.assessment_date
@@ -1048,6 +1048,13 @@ class Task < ApplicationRecord
   end
 
   def reuse_existing_submission_for_feedback(by_user)
+    if shared_task && Thread.current[:shared_task_transition_lock] != shared_task_id
+      return with_shared_task_transition_lock do
+        reload
+        reuse_existing_submission_for_feedback(by_user)
+      end
+    end
+
     related_tasks = group_submission ? group_submission.tasks.to_a : [self]
     eligible = related_tasks.all? do |task|
       role = task.role_for(by_user)
@@ -1059,6 +1066,16 @@ class Task < ApplicationRecord
     return nil unless eligible
 
     Task.transaction do
+      if shared_task
+        previous_submission = submission_records.order(:submission_time, :id).last
+        if previous_submission.nil? || previous_submission.assessment_time.present?
+          submission_records.create!(
+            submission_time: previous_submission&.submission_time || submission_date,
+            source_unit: previous_submission&.source_unit || unit
+          )
+        end
+      end
+
       related_tasks.each do |task|
         task.engage TaskStatus.ready_for_feedback
         task.add_status_comment(by_user, TaskStatus.ready_for_feedback)
@@ -2096,7 +2113,11 @@ class Task < ApplicationRecord
     end
 
     submission_lock_target.with_lock do
-    reload if shared_task
+    if shared_task
+      # Deletion checks the queue and stored work under this same definition lock.
+      task_definition.lock!
+      reload
+    end
 
     # Ensure there is not a submission already in process
     if processing_pdf?

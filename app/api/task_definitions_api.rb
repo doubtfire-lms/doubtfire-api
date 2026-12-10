@@ -340,7 +340,12 @@ class TaskDefinitionsApi < Grape::API
         end
 
         task_def.lock!
+        if task_def.module_work_pending?
+          error!({ error: 'A submission is still being processed for this module task. Try again when it finishes.' }, 409)
+        end
+
         task_def.destroy!
+        ActiveRecord.after_all_transactions_commit { RefreshUnitProjectTaskStatsJob.perform_async(task_def.unit_id) }
       end
     else
       task_def.destroy
@@ -379,6 +384,19 @@ class TaskDefinitionsApi < Grape::API
     true
   end
 
+  desc 'Get the project for your existing module Overseer test submission'
+  get '/units/:unit_id/task_definitions/:task_def_id/test_overseer_assessment' do
+    unit = Unit.find(params[:unit_id])
+    unless unit.learning_module? && authorise?(current_user, unit, :perform_overseer_assessment_test)
+      error!({ error: 'Not authorised to test overseer assessment of tasks of this unit' }, 403)
+    end
+
+    task_definition = unit.task_definitions.find(params[:task_def_id])
+    project = unit.projects.find_by(user: current_user)
+    task = project&.tasks&.find_by(task_definition: task_definition)
+    { project_id: task&.project_id }
+  end
+
   desc 'Test overseer assessment for a given task'
   params do
     requires :unit_id, type: Integer, desc: 'The related unit'
@@ -399,12 +417,11 @@ class TaskDefinitionsApi < Grape::API
 
     task_definition = unit.task_definitions.find(params[:task_def_id])
 
-    project = Project.where(unit: unit, user: current_user).first
-
-    if project.nil?
-      # Create a project for the unit chair
-      project = unit.enrol_student(current_user, Campus.first)
-    end
+    project = if unit.learning_module?
+                Project.for_module_student!(unit, current_user)
+              else
+                unit.projects.find_by(user: current_user) || unit.enrol_student(current_user, Campus.first)
+              end
 
     task = project.task_for_task_definition(task_definition)
 

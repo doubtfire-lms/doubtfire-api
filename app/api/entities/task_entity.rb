@@ -1,7 +1,7 @@
 module Entities
   class TaskEntity < Grape::Entity
     format_with(:date_only) do |date|
-      date.strftime('%Y-%m-%d')
+      date&.strftime('%Y-%m-%d')
     end
 
     expose :id

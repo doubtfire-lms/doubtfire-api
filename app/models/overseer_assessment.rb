@@ -189,7 +189,7 @@ class OverseerAssessment < ApplicationRecord
 
     assessment_resources_path = task_definition.task_assessment_resources
 
-    unless unit.assessment_enabled &&
+    unless (unit.assessment_enabled || (test_submission && task.module_source?)) &&
            (task_definition.assessment_enabled || test_submission) &&
            # task_definition.has_task_assessment_script? &&
            (task.has_new_files? || task.has_done_file?)
@@ -224,7 +224,7 @@ class OverseerAssessment < ApplicationRecord
 
     puts message.inspect
 
-    AcceptOverseerJob.perform_async(
+    job_args = [
       task.id,
       output_path,
       docker_image_name_tag,
@@ -232,7 +232,17 @@ class OverseerAssessment < ApplicationRecord
       assessment_resources_path,
       submission_timestamp,
       self.id
-    )
+    ]
+    return AcceptOverseerJob.perform_async(*job_args) unless task.shared_task_id? || task.module_source?
+
+    task_definition.with_lock do
+      task.reload
+      with_lock do
+        job_id = AcceptOverseerJob.perform_async(*job_args)
+        update!(status: :pre_queued) if job_id && !pre_queued?
+        job_id
+      end
+    end
   end
 
   def update_from_output(work_dir_path)

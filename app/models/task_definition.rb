@@ -310,6 +310,15 @@ class TaskDefinition < ApplicationRecord
     TaskPrerequisite.exists?(prerequisite_id: id)
   end
 
+  def module_work_pending?
+    placements = tasks.where.not(shared_task_id: nil)
+    processing = placements.includes(:shared_task).find_each.any? do |task|
+      task.processing_pdf? || SubmissionHistory.pending?(task)
+    end
+
+    processing || OverseerAssessment.pre_queued.where(task_id: placements.select(:shared_task_id)).exists?
+  end
+
   # In the rollover process, copy this definition into another unit
   # Copy this task into the other unit
   def copy_to(other_unit)

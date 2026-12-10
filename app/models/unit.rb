@@ -832,8 +832,10 @@ class Unit < ApplicationRecord
   end
 
   def self.for_user_admin(user)
-    if user.has_admin_capability? || user.observe_all_units?
+    if user.has_admin_capability?
       Unit.all
+    elsif user.observe_all_units?
+      Unit.where(learning_module: false).or(Unit.where(id: user.unit_roles.select(:unit_id)))
     elsif user.has_auditor_capability?
       # Limit range of units that the auditor has access to
       earliest_unit_start_date = Time.zone.today - Doubtfire::Application.config.auditor_unit_access_years

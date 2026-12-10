@@ -21,7 +21,7 @@ class BackfillModuleTasksJob
     unit = Unit.find_by(id: unit_id, learning_module: false)
     return unless unit
 
-    # The client queues while holding the unit lock. Wait for its placement transaction.
+    # Use the same unit lock as import and deletion while checking placement IDs.
     placement_ids = unit.with_lock do
       unit.task_definitions.where(id: placement_ids).where.not(module_task_definition_id: nil).ids
     end
@@ -31,7 +31,9 @@ class BackfillModuleTasksJob
                          .where(task_definition_id: placement.module_task_definition_id, projects: { user_id: projects.select(:user_id) })
       shared_tasks.find_each do |shared|
         project = projects.find_by(user_id: shared.project.user_id)
-        project.update_task_stats if project&.link_module_task!(placement, shared)
+        next unless project&.link_module_task!(placement, shared)
+
+        project.with_lock { project.update_task_stats }
       end
     end
   end
