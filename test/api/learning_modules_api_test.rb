@@ -482,6 +482,43 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 1, task_a.shared_task.task_submissions.where.not(assessment_time: nil).count
   end
 
+  def test_tutors_cannot_delete_other_staff_feedback_on_shared_module_tasks
+    unit, other_unit = Array.new(2) { create_empty_unit }
+    tutor = FactoryBot.create(:user, :convenor)
+    unit.employ_staff(tutor, Role.tutor)
+    other_tutor = FactoryBot.create(:user, :tutor)
+    other_unit.employ_staff(other_tutor, Role.tutor)
+
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    other_project = other_unit.enrol_student(student, other_unit.tutorials.first.campus)
+    definition = create_module_task
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    other_placement = ModuleTaskPlacement.add!(unit: other_unit, definition: definition, settings: placement_settings)
+    task = project.task_for_task_definition(placement)
+    other_task = other_project.tasks.find_by!(task_definition: other_placement)
+    tutor_comment = task.add_text_comment(tutor, 'Feedback from this unit')
+    other_feedback = other_task.add_text_comment(other_tutor, 'Feedback from the other unit')
+    student_comment = task.add_text_comment(student, 'My question')
+    url = "/api/projects/#{project.id}/task_def_id/#{placement.id}/comments"
+
+    add_auth_header_for(user: tutor)
+    delete_json "#{url}/#{other_feedback.id}"
+    assert_equal 403, last_response.status, last_response.body
+    assert TaskComment.exists?(other_feedback.id)
+
+    [tutor_comment, student_comment].each do |comment|
+      delete_json "#{url}/#{comment.id}"
+      assert_equal 204, last_response.status, last_response.body
+      assert_not TaskComment.exists?(comment.id)
+    end
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    delete_json "#{url}/#{other_feedback.id}"
+    assert_equal 204, last_response.status, last_response.body
+    assert_not TaskComment.exists?(other_feedback.id)
+  end
+
   def test_shared_work_survives_removing_the_last_placement
     unit, second_unit = Array.new(2) { create_empty_unit }
     student = FactoryBot.create(:user, :student)

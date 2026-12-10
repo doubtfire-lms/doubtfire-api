@@ -191,6 +191,11 @@ class TaskCommentsApi < Grape::API
       error!({ error: 'This comment type cannot be deleted' }, 403)
     end
 
+    if task.shared_task_id? && key == :delete_other_comment && task_comment.user_id != project.user_id &&
+       project.unit.unit_role_for(current_user)&.is_tutor?
+      error!({ error: 'Tutors can only delete their own feedback' }, 403)
+    end
+
     task_comment.destroy
     # Clients treat this event as a signal to refetch the full comment list.
     ActiveRecord.after_all_transactions_commit { task.broadcast_group_event('comment_created') } if task_comment.destroyed?
