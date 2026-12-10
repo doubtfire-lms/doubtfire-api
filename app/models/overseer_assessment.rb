@@ -97,7 +97,7 @@ class OverseerAssessment < ApplicationRecord
 
     return nil unless task.overseer_enabled? || test_submission
 
-    active_overseer_steps = task.task_definition.overseer_steps.select(&:enabled)
+    active_overseer_steps = task.task_definition.effective_overseer_steps.select(&:enabled)
     return nil if active_overseer_steps.empty?
 
     docker_image_name_tag = task_definition.docker_image_name_tag || unit.docker_image_name_tag

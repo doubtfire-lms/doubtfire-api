@@ -20,18 +20,18 @@ class TaskDefinitionsApi < Grape::API
       optional :tutorial_stream_abbr,     type: String,   desc: 'The abbreviation of tutorial stream'
       requires :name,                     type: String,   desc: 'The name of this task def'
       requires :description,              type: String,   desc: 'The description of this task def'
-      requires :weighting,                type: Integer,  desc: 'The weighting of this task'
-      requires :target_grade,             type: Integer,  desc: 'Minimum grade for task'
+      optional :weighting,                type: Integer,  desc: 'The weighting of this task'
+      optional :target_grade,             type: Integer,  desc: 'Minimum grade for task'
       optional :group_set_id,             type: Integer,  desc: 'Related group set'
-      requires :start_date,               type: Date,     desc: 'The date when the task should be started'
-      requires :target_date,              type: Date,     desc: 'The date when the task is due'
+      optional :start_date,               type: Date,     desc: 'The date when the task should be started'
+      optional :target_date,              type: Date,     desc: 'The date when the task is due'
       optional :due_date,                 type: Date,     desc: 'The deadline date'
       requires :abbreviation,             type: String,   desc: 'The abbreviation of the task'
       requires :restrict_status_updates,  type: Boolean,  desc: 'Restrict updating of the status to staff'
       optional :staff_managed_task,       type: Boolean,  desc: 'Only staff can upload submissions and change task status'
       optional :upload_requirements,      type: String,   desc: 'Task file upload requirements'
       requires :plagiarism_warn_pct,      type: Integer,  desc: 'The percent at which to record and warn about plagiarism'
-      requires :is_graded,                type: Boolean,  desc: 'Whether or not this task definition is a graded task'
+      optional :is_graded,                type: Boolean,  desc: 'Whether or not this task definition is a graded task'
       requires :max_quality_pts,          type: Integer,  desc: 'A range for quality points when quality is assessed'
       optional :assessment_enabled,       type: Boolean,  desc: 'Enable or disable assessment'
       optional :overseer_image_id,        type: Integer,  desc: 'The id of the Docker image for overseer'
@@ -91,7 +91,7 @@ class TaskDefinitionsApi < Grape::API
     task_params[:unit_id] = unit.id
     task_params[:upload_requirements] = params[:task_def][:upload_requirements].present? ? JSON.parse(params[:task_def][:upload_requirements]) : []
 
-    unless unit.grade_value?(task_params[:target_grade])
+    unless unit.learning_module? || unit.grade_value?(task_params[:target_grade])
       error!({ error: 'Target grade is not enabled for this unit' }, 422)
     end
 
@@ -99,7 +99,7 @@ class TaskDefinitionsApi < Grape::API
 
     # Set the tutorial stream
     tutorial_stream_abbr = params[:task_def][:tutorial_stream_abbr]
-    unless tutorial_stream_abbr.nil?
+    unless unit.learning_module? || tutorial_stream_abbr.nil?
       tutorial_stream = unit.tutorial_streams.find_by!(abbreviation: tutorial_stream_abbr)
       task_def.tutorial_stream = tutorial_stream
     end
@@ -107,7 +107,7 @@ class TaskDefinitionsApi < Grape::API
     #
     # Link in group set if specified
     #
-    if params[:task_def][:group_set_id] && params[:task_def][:group_set_id] >= 0
+    if !unit.learning_module? && params[:task_def][:group_set_id] && params[:task_def][:group_set_id] >= 0
       gs = GroupSet.find(params[:task_def][:group_set_id])
       task_def.group_set = gs if gs.unit == unit
     end
@@ -150,7 +150,7 @@ class TaskDefinitionsApi < Grape::API
       optional :use_resources_for_jplag_base_code, type: Boolean, desc: 'Include the common base code from task resources for JPlag comparisons'
       optional :lock_assessments_to_tutorial_stream, type: Boolean, desc: 'Only allow tutors in this tutorial stream to assess this task'
       optional :grade_due_dates, type: Array do
-        requires :target_grade, type: Integer
+        optional :target_grade, type: Integer
         optional :target_due_date, type: Date
         optional :start_date, type: Date
       end
@@ -216,7 +216,7 @@ class TaskDefinitionsApi < Grape::API
       end
     end
 
-    if task_params.key?(:target_grade) && !unit.grade_value?(task_params[:target_grade])
+    if !unit.learning_module? && task_params.key?(:target_grade) && !unit.grade_value?(task_params[:target_grade])
       error!({ error: 'Target grade is not enabled for this unit' }, 422)
     end
 
@@ -229,7 +229,7 @@ class TaskDefinitionsApi < Grape::API
 
     # Set the tutorial stream
     tutorial_stream_abbr = params[:task_def][:tutorial_stream_abbr]
-    unless tutorial_stream_abbr.nil?
+    unless unit.learning_module? || tutorial_stream_abbr.nil?
       tutorial_stream = task_def.unit.tutorial_streams.find_by!(abbreviation: tutorial_stream_abbr)
       task_def.tutorial_stream = tutorial_stream
       task_def.save!
@@ -251,7 +251,7 @@ class TaskDefinitionsApi < Grape::API
       end
     end
 
-    if grade_due_date_rows.present?
+    if !unit.learning_module? && grade_due_date_rows.present?
       unless unit.allow_flexible_dates
         error!({ error: 'This unit must have Allow Flexible Dates enabled to modify target dates per grade' }, 403)
       end

@@ -27,7 +27,7 @@ class AcceptOverseerJob
 
     raise "Submission file not found: #{submission}" unless File.exist?(submission)
 
-    active_overseer_steps = task_definition.overseer_steps.select(&:enabled)
+    active_overseer_steps = task_definition.effective_overseer_steps.select(&:enabled)
 
     raise "Task definition has no enabled overseer steps #{task.unit.detailed_name} #{task_definition.abbreviation}" if active_overseer_steps.empty?
 

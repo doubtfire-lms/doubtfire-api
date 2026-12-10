@@ -1,5 +1,7 @@
 class ModuleTaskPlacement
   def self.add!(unit:, definition:, settings:)
+    raise ArgumentError, 'A learning module cannot import tasks' if unit.learning_module?
+    raise ArgumentError, 'Task must belong to a learning module' unless definition.module_source?
     raise ArgumentError, 'Target grade is not enabled for this unit' unless unit.grade_value?(settings[:target_grade])
 
     unit.with_lock do
@@ -14,7 +16,6 @@ class ModuleTaskPlacement
     placement = unit.task_definitions.find_by(module_task_definition: definition)
     if placement.nil?
       placement = unit.task_definitions.create!(options.merge(module_task_definition: definition))
-      definition.copy_shared_details!(placement)
       unit.projects.find_each do |project|
         next if project.task_for_task_definition(placement)
 
@@ -23,11 +24,10 @@ class ModuleTaskPlacement
     end
     seen[definition.id] = placement
 
-    definition.module_task_prerequisites.includes(:prerequisite).find_each do |requirement|
+    definition.task_prerequisites.includes(:prerequisite).find_each do |requirement|
       prerequisite = add_with_prerequisites!(unit, requirement.prerequisite, seen, options)
-      status = requirement.required_state == 'complete' ? TaskStatus.complete : TaskStatus.ready_for_feedback
       row = TaskPrerequisite.find_or_initialize_by(task_definition: placement, prerequisite: prerequisite)
-      row.task_status_id = status.id
+      row.task_status_id = requirement.task_status_id
       row.save! if row.new_record? || row.changed?
     end
 
@@ -36,7 +36,7 @@ class ModuleTaskPlacement
   private_class_method :add_with_prerequisites!
 
   def self.refresh_prerequisites!(definition)
-    definition.task_definitions.includes(:unit).find_each do |placement|
+    definition.module_placements.includes(:unit).find_each do |placement|
       settings = {
         target_grade: placement.target_grade,
         weighting: placement.weighting,
@@ -47,7 +47,7 @@ class ModuleTaskPlacement
         tutorial_stream: placement.tutorial_stream
       }
       add!(unit: placement.unit, definition: definition, settings: settings)
-      required_ids = definition.module_task_prerequisites.pluck(:prerequisite_id)
+      required_ids = definition.task_prerequisites.pluck(:prerequisite_id)
       placement.task_prerequisites.includes(:prerequisite).find_each do |row|
         row.destroy! if row.prerequisite.module_task_definition_id && !required_ids.include?(row.prerequisite.module_task_definition_id)
       end

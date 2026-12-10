@@ -97,7 +97,7 @@ class UnitContentDownloadAuthorizationsController < ApplicationController
     return :not_found unless unit
     return :forbidden unless authorise?(user, unit, :get_unit) || authorise?(user, User, :admin_units)
 
-    site = unit.unit_content_sites.find_by(id: site_id)
+    site = unit.unit_content_sites.find_by(id: site_id) || imported_content_site(unit, site_id)
     return :not_found unless site
     return :not_found if content_version.present? && !valid_content_version?(site, content_version)
 
@@ -110,6 +110,15 @@ class UnitContentDownloadAuthorizationsController < ApplicationController
       relative_path: relative_path,
       cache_control: content_version.present? ? VERSIONED_CACHE_CONTROL : LEGACY_CACHE_CONTROL
     }
+  end
+
+  def imported_content_site(unit, site_id)
+    source_ids = unit.task_definitions.where.not(module_task_definition_id: nil).select(:module_task_definition_id)
+    link = UnitContentLink
+           .joins('INNER JOIN task_definitions ON task_definitions.unit_id = unit_content_links.unit_id AND task_definitions.abbreviation = unit_content_links.context_key')
+           .where(task_definitions: { id: source_ids }, context_type: %w[task_definition task_definition_resource], unit_content_site_id: site_id)
+           .first
+    link&.unit_content_site
   end
 
   def route_and_version(route)

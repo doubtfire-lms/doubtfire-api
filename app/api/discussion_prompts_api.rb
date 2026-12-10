@@ -19,7 +19,7 @@ class DiscussionPromptsApi < Grape::API
       error!({ error: 'You do not have permission to access this project' }, 403)
     end
 
-    result = task_definition.discussion_prompts
+    result = task_definition.effective_discussion_prompts
                             .order(priority: :desc)
 
     present result, with: Entities::DiscussionPromptEntity, user: current_user

@@ -160,7 +160,7 @@ class Unit < ApplicationRecord
       Role.tutor
     elsif active_projects.where('projects.user_id=:id', id: user.id).count == 1
       Role.student
-    elsif user.has_auditor_capability? &&
+    elsif user.has_auditor_capability? && !learning_module? &&
           start_date >= Time.zone.today - Doubtfire::Application.config.auditor_unit_access_years &&
           end_date < DateTime.now
       Role.auditor
@@ -224,14 +224,15 @@ class Unit < ApplicationRecord
 
   belongs_to :overseer_image, optional: true
 
-  validates :name, :description, :start_date, :end_date, :last_teaching_date, presence: true
+  validates :name, :description, presence: true
   validates :name, allowed_characters: { type: :unit_name }
   validates :code, allowed_characters: { type: :unit_code }
 
   validates :description, length: { maximum: 4095, allow_blank: true }
 
-  validates :start_date, presence: true
-  validates :end_date, presence: true
+  validates :start_date, :end_date, :last_teaching_date, presence: true, unless: :learning_module?
+  validates :teaching_period, :start_date, :end_date, :last_teaching_date, absence: true, if: :learning_module?
+  validates :code, presence: true, uniqueness: { scope: :learning_module }, if: :learning_module?
 
   validates :code, uniqueness: { scope: :teaching_period, message: "%{value} already exists in this teaching period" }, if: :has_teaching_period?
   validates :extension_weeks_on_resubmit_request, :numericality => { :greater_than_or_equal_to => 0 }
@@ -304,11 +305,11 @@ class Unit < ApplicationRecord
 
   # Active and not past the end date (inclusive), which is kept in sync with the teaching period's.
   def within_teaching_dates?(now = Time.zone.now)
-    active? && (end_date.blank? || now.to_date <= end_date)
+    !learning_module? && active? && (end_date.blank? || now.to_date <= end_date)
   end
 
   def within_last_teaching_date?(now = Time.zone.now)
-    active? && now.to_date <= last_teaching_date
+    !learning_module? && active? && now.to_date <= last_teaching_date
   end
 
   def discuss_timeout_active?
@@ -423,6 +424,8 @@ class Unit < ApplicationRecord
   end
 
   def detailed_name
+    return name if learning_module?
+
     "#{name} #{teaching_period.present? ? teaching_period.detailed_name : start_date.strftime('%Y-%m-%d')}"
   end
 
@@ -684,6 +687,8 @@ class Unit < ApplicationRecord
   end
 
   def rollover(teaching_period, start_date, end_date, new_code, last_teaching_date = nil)
+    raise ArgumentError, 'Learning modules do not roll over' if learning_module?
+
     new_unit = self.dup
 
     new_unit.code = new_code if new_code.present?
@@ -1904,7 +1909,7 @@ class Unit < ApplicationRecord
 
   # First day of the week is sunday...
   def date_for_week_and_day(week, day)
-    return nil if week.nil? || day.nil?
+    return nil if week.nil? || day.nil? || learning_module?
 
     if teaching_period.present?
       teaching_period.date_for_week_and_day(week, day)

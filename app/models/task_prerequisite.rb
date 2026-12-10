@@ -21,8 +21,37 @@ class TaskPrerequisite < ApplicationRecord
   validate :no_reverse_prerequisite
   validates :prerequisite_id, uniqueness: { scope: :task_definition_id, message: "already exists for this task" }
   validate :same_unit
-  validate :prerequisite_grade_not_higher
+  validate :prerequisite_grade_not_higher, unless: :module_placement_prerequisite?
+  validate :no_module_prerequisite_cycle, if: -> { task_definition&.module_source? }
   validate :complete_not_required_for_portfolio_only_prerequisite
+
+  after_save :refresh_module_placements
+  after_destroy :refresh_module_placements
+
+  def module_placement_prerequisite?
+    task_definition&.module_task_definition_id.present? && prerequisite&.module_task_definition_id.present?
+  end
+
+  def no_module_prerequisite_cycle
+    pending = [prerequisite_id]
+    visited = Set.new
+
+    while (id = pending.pop)
+      if id == task_definition_id
+        errors.add(:prerequisite, 'would introduce a circular prerequisite')
+        return
+      end
+      next unless visited.add?(id)
+
+      pending.concat(TaskPrerequisite.where(task_definition_id: id).pluck(:prerequisite_id))
+    end
+  end
+
+  def refresh_module_placements
+    return if destroyed_by_association || !task_definition&.module_source?
+
+    ModuleTaskPlacement.refresh_prerequisites!(task_definition)
+  end
 
   def prerequisite_due_date_not_after_task
     return unless task_definition && prerequisite

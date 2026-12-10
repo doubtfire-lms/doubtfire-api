@@ -1,6 +1,6 @@
 class ModuleTask < ApplicationRecord
   belongs_to :user
-  belongs_to :module_task_definition
+  belongs_to :module_task_definition, class_name: 'TaskDefinition', inverse_of: :module_tasks
   belongs_to :task_status
 
   has_many :tasks, dependent: :restrict_with_error
@@ -10,6 +10,7 @@ class ModuleTask < ApplicationRecord
 
   validates :module_task_definition_id, uniqueness: { scope: :user_id }
   validate :status_cannot_be_time_exceeded
+  validate :definition_belongs_to_learning_module
 
   def status
     task_status.status_key
@@ -30,6 +31,12 @@ class ModuleTask < ApplicationRecord
   end
 
   private
+
+  def definition_belongs_to_learning_module
+    return if module_task_definition&.module_source?
+
+    errors.add(:module_task_definition, 'must belong to a learning module')
+  end
 
   def status_cannot_be_time_exceeded
     return unless [TaskStatus.time_exceeded, TaskStatus.assess_in_portfolio].include?(task_status)

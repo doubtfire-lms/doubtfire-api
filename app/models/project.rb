@@ -63,6 +63,11 @@ class Project < ApplicationRecord
 
   # Don't create project if one already exists for user_id in this unit_id
   validates :user_id, uniqueness: { scope: :unit_id }
+  validate :unit_accepts_enrolments
+
+  def unit_accepts_enrolments
+    errors.add(:unit, 'does not accept student enrolments') if unit&.learning_module?
+  end
 
   #
   # Permissions around project data
