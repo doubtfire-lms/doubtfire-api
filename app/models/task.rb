@@ -221,6 +221,7 @@ class Task < ApplicationRecord
     return unless new_record?
 
     self.submission_date = shared.submission_date
+    self.file_uploaded_at = shared.file_uploaded_at
     self.task_status = ModuleTaskSync.status_for(self, shared.task_status)
     self.completion_date = shared.completion_date
     self.quality_pts = shared.quality_pts
@@ -2115,14 +2116,25 @@ class Task < ApplicationRecord
         trigger_transition trigger: trigger, by_user: user, group_transition: group_task? && initial_task != self
       end
 
-      # Destroy the links to ensure we test new files
-      task_similarities.each(&:destroy)
-      reverse_jplag_similarities(&:destroy)
-      reverse_moss_similarities(&:destroy)
+      invalidate_submission_similarities
 
       save!
     end
   end
+
+  def invalidate_submission_similarities
+    task_ids = [id]
+    if module_work?
+      shared = shared_work_task
+      task_ids = [shared.id, *shared.module_placements.ids]
+      # Every placement uses the replacement files and must be eligible for a new similarity scan.
+      Task.where(id: task_ids).where.not(id: id).update_all(file_uploaded_at: file_uploaded_at) # rubocop:disable Rails/SkipsModelValidations
+    end
+
+    TaskSimilarity.where(task_id: task_ids).find_each(&:destroy!)
+    TaskSimilarity.where(other_task_id: task_ids).find_each(&:destroy!)
+  end
+  private :invalidate_submission_similarities
 
   #
   # Moves submission into place

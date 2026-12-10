@@ -362,6 +362,44 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
   end
 
+  def test_replacing_module_submission_clears_similarity_results_across_placements
+    unit, other_unit = Array.new(2) { create_empty_unit }
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    other_project = other_unit.enrol_student(student, other_unit.tutorials.first.campus)
+    definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    other_placement = ModuleTaskPlacement.add!(unit: other_unit, definition: definition, settings: placement_settings)
+    task = project.task_for_task_definition(placement)
+    other_task = other_project.tasks.find_by!(task_definition: other_placement)
+    shared = task.shared_task
+    peer_project = other_unit.enrol_student(FactoryBot.create(:user, :student), other_unit.tutorials.first.campus)
+    peer_task = peer_project.task_for_task_definition(other_placement)
+
+    old_results = [
+      TaskSimilarity.create!(task: task, pct: 95, flagged: true),
+      TaskSimilarity.create!(task: shared, pct: 95, flagged: true),
+      JplagTaskSimilarity.create!(task: other_task, other_task: peer_task, pct: 95, flagged: true),
+      JplagTaskSimilarity.create!(task: peer_task, other_task: other_task, pct: 95, flagged: true),
+      MossTaskSimilarity.create!(task: peer_task, other_task: other_task, pct: 95, flagged: true)
+    ]
+    unrelated = TaskSimilarity.create!(task: peer_task, pct: 95, flagged: true)
+
+    add_auth_header_for(user: student)
+    url = "/api/projects/#{project.id}/task_def_id/#{placement.id}/submission"
+    file = Rack::Test::UploadedFile.new(Rails.root.join('test_files/submissions/1.2P.pdf'), 'application/pdf')
+    post url, { file0: file }
+
+    assert_equal 201, last_response.status, last_response.body
+    assert_not TaskSimilarity.exists?(id: old_results.map(&:id))
+    assert TaskSimilarity.exists?(unrelated.id)
+    assert_equal task.reload.file_uploaded_at, other_task.reload.file_uploaded_at
+    assert_equal task.file_uploaded_at, shared.reload.file_uploaded_at
+    assert_nil peer_task.reload.file_uploaded_at
+  ensure
+    FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
+  end
+
   def test_importing_a_dependant_while_its_prerequisite_is_backfilling
     unit = create_empty_unit
     prerequisite = create_module_task
