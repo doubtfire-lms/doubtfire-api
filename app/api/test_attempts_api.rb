@@ -98,6 +98,10 @@ class TestAttemptsApi < Grape::API
   post '/projects/:project_id/task_def_id/:task_definition_id/test_attempts' do
     project = Project.find(params[:project_id])
     task_definition = project.unit.task_definitions.find(params[:task_definition_id])
+    if project.unit.learning_module?
+      error!({ error: 'Open this task in a teaching unit to attempt the knowledge check.' }, 403)
+    end
+
     task = Task.new(project: project, task_definition: task_definition)
 
     # check permissions using specific permission has with addition of make scorm attempt if scorm is enabled in task def

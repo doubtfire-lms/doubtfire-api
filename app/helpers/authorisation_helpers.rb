@@ -66,7 +66,6 @@ module AuthorisationHelpers
     project = object.is_a?(Project) ? object : object.project
     return authorise_module_test_project?(user, project, action) unless project.module_student?(user)
     return %i[get get_submission make_submission reprocess_submission].include?(action) if object.is_a?(Project)
-    return object.task_definition.scorm_enabled? if action == :make_scorm_attempt
 
     %i[get put get_submission make_submission delete_own_comment].include?(action)
   end

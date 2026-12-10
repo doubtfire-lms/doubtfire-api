@@ -16,6 +16,10 @@ module Entities
       StudentLearningModules.new(project.student).required_unit_codes(project.unit)
     end
 
+    expose :module_task_placements, if: ->(project, options) { options[:in_project] && project.unit.learning_module? && options[:user]&.id == project.user_id } do |project|
+      StudentLearningModules.new(project.student).placements_for(project.unit)
+    end
+
     expose :spec_con_days
 
     expose :submitted_grade, unless: :summary_only

@@ -167,6 +167,11 @@ class TasksApi < Grape::API
 
     # check the user can put this task
     if authorise? current_user, project, :make_submission
+      if project.unit.learning_module? && params[:trigger].present? &&
+         TaskStatus.status_for_name(params[:trigger]).in?([TaskStatus.ready_for_feedback, TaskStatus.assess_in_portfolio])
+        error!({ error: 'Open this task in a teaching unit to submit your work.' }, 403)
+      end
+
       if params[:trigger].present? && task_definition.staff_managed_task && !authorise?(current_user, project, :assess)
         error!({ error: 'Only teaching staff can change the status of this task.' }, 403)
       end

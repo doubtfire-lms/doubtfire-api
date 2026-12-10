@@ -47,6 +47,10 @@ module Submission
         error!({ error: "Not authorised to submit task '#{task_definition.name}'" }, 401)
       end
 
+      if project.unit.learning_module?
+        error!({ error: 'Open this task in a teaching unit to submit your work.' }, 403)
+      end
+
       if task_definition.staff_managed_task && !authorise?(current_user, project, :assess)
         error!({ error: 'Only teaching staff can upload a submission for this task.' }, 403)
       end
@@ -81,12 +85,7 @@ module Submission
         error!({ error: 'Please provide a comment requesting specific feedback on your submission.' }, 422)
       end
 
-      if comment.present?
-        comment_task = StudentLearningModules.new(current_user).comment_task(task)
-        error!({ error: 'No active teaching unit can receive comments on this module task.' }, 422) unless comment_task
-
-        comment_task.add_text_comment(current_user, comment)
-      end
+      task.add_text_comment(current_user, comment) if comment.present?
 
       alignments = params[:alignment_data]
       upload_reqs = task.upload_requirements

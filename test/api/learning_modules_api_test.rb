@@ -285,6 +285,36 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status, last_response.body
   end
 
+  def test_module_dashboard_links_to_teaching_tasks
+    student = FactoryBot.create(:user, :student)
+    source = create_module_task
+    first, second = Array.new(2) do
+      unit = create_empty_unit
+      project = unit.enrol_student(student, unit.tutorials.first.campus)
+      project.update!(target_grade: 1)
+      project
+    end
+    first_placement = ModuleTaskPlacement.add!(unit: first.unit, definition: source, settings: placement_settings.merge(submission_opens_on: Date.tomorrow))
+    ModuleTaskPlacement.add!(unit: second.unit, definition: source, settings: placement_settings.merge(target_grade: 2))
+    module_project = Project.for_module_student!(source.unit, student)
+
+    add_auth_header_for(user: student)
+    get "/api/projects/#{module_project.id}"
+    assert_equal 200, last_response.status, last_response.body
+
+    links = last_response_body.fetch('module_task_placements').fetch(source.id.to_s).index_by { |placement| placement.fetch('project_id') }
+    assert_equal [first.id, second.id].sort, links.keys.sort
+    assert_equal({
+                   'unit_code' => first.unit.code,
+                   'project_id' => first.id,
+                   'task_abbreviation' => first_placement.abbreviation,
+                   'required' => true,
+                   'submission_opens_on' => Date.tomorrow.iso8601,
+                   'unit_feedback_deadline' => first_placement.due_date.iso8601
+                 }, links.fetch(first.id))
+    assert_equal false, links.fetch(second.id).fetch('required')
+  end
+
   def test_module_project_uses_shared_tasks_and_keeps_personal_dates
     teaching_unit = create_empty_unit
     student = FactoryBot.create(:user, :student)
@@ -320,7 +350,13 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal teaching_task.tutor, comment.recipient
     assert teaching_unit.tasks_for_task_inbox(teaching_task.tutor).where(tasks: { id: teaching_task.id }).exists?
 
-    put_json url, { trigger: 'ready_for_feedback' }
+    ['ready_for_feedback', 'rff', 'assess in portfolio'].each do |trigger|
+      put_json url, { trigger: trigger }
+      assert_equal 403, last_response.status, last_response.body
+    end
+    assert_equal TaskStatus.not_started, task.reload.task_status
+
+    put_json "/api/projects/#{teaching_project.id}/task_def_id/#{definition.id}", { trigger: 'ready_for_feedback' }
     assert_equal 200, last_response.status, last_response.body
     assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
     assert_equal ModuleTaskSync.status_for(teaching_task.reload, TaskStatus.ready_for_feedback), teaching_task.task_status
@@ -363,7 +399,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_not TaskComment.exists?(task_id: optional.tasks.select(:id))
   end
 
-  def test_module_submission_notes_go_to_teaching_staff
+  def test_module_dashboard_rejects_uploads_and_teaching_unit_accepts_them
     unit = create_empty_unit
     student = FactoryBot.create(:user, :student)
     project = unit.enrol_student(student, unit.tutorials.first.campus)
@@ -372,16 +408,23 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: placement_settings)
     shared = Task.for_module_student!(source, student)
     task = project.tasks.find_by!(task_definition: placement)
-    file = Rack::Test::UploadedFile.new(Rails.root.join('test_files/submissions/1.2P.pdf'), 'application/pdf')
+    file_path = Rails.root.join('test_files/submissions/1.2P.pdf')
+    note = 'Please check my answer'
     add_auth_header_for(user: student)
 
-    post "/api/projects/#{shared.project_id}/task_def_id/#{source.id}/submission", { file0: file, comment: 'Please check my answer' }
+    post "/api/projects/#{shared.project_id}/task_def_id/#{source.id}/submission",
+         { file0: Rack::Test::UploadedFile.new(file_path, 'application/pdf'), comment: note }
+    assert_equal 403, last_response.status, last_response.body
+    assert_not shared.comments.exists?(comment: note)
+
+    post "/api/projects/#{project.id}/task_def_id/#{placement.id}/submission",
+         { file0: Rack::Test::UploadedFile.new(file_path, 'application/pdf'), comment: note }
     assert_equal 201, last_response.status, last_response.body
-    comment = shared.comments.find_by!(comment: 'Please check my answer')
+    comment = shared.comments.find_by!(comment: note)
     assert_equal task, comment.teaching_task
     assert_equal task.tutor, comment.recipient
   ensure
-    FileUtils.rm_rf(shared.student_work_dir(:new, false)) if shared
+    FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
   end
 
   def test_a_module_with_only_above_target_tasks_is_hidden
@@ -414,11 +457,10 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     opening_date = Date.current + 1.day
     placement = ModuleTaskPlacement.add!(unit: closed_unit, definition: source, settings: placement_settings.merge(submission_opens_on: opening_date))
     open_placement = ModuleTaskPlacement.add!(unit: open_unit, definition: source, settings: placement_settings)
-    module_project = Project.for_module_student!(source.unit, student)
 
     add_auth_header_for(user: student)
-    url = "/api/projects/#{module_project.id}/task_def_id/#{source.id}"
-    put_json url, { trigger: 'ready_for_feedback' }
+    open_url = "/api/projects/#{open_project.id}/task_def_id/#{open_placement.id}"
+    put_json open_url, { trigger: 'ready_for_feedback' }
     assert_equal 200, last_response.status, last_response.body
 
     task = project.tasks.find_by!(task_definition: placement)
@@ -444,7 +486,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status, last_response.body
     assert_match(/Submissions open on/, last_response_body.fetch('error'))
 
-    put_json "/api/projects/#{open_project.id}/task_def_id/#{open_placement.id}", { trigger: 'ready_for_feedback' }
+    put_json open_url, { trigger: 'ready_for_feedback' }
     assert_equal 200, last_response.status, last_response.body
     assert_equal TaskStatus.ready_for_feedback, shared.reload.task_status
     assert_equal TaskStatus.ready_for_feedback, open_task.reload.task_status
@@ -454,7 +496,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     travel_to(opening_date.in_time_zone + 1.hour) do
       assert_equal TaskStatus.fix_and_resubmit, task.reload.task_status
       add_auth_header_for(user: student)
-      put_json url, { trigger: 'ready_for_feedback' }
+      put_json open_url, { trigger: 'ready_for_feedback' }
 
       assert_equal 200, last_response.status, last_response.body
       assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
@@ -944,6 +986,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     attempts_a, attempts_b = [unit_a, unit_b].map do |unit|
       placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
       project = unit.enrol_student(student, unit.tutorials.first.campus)
+      project.update!(target_grade: 1)
       "/api/projects/#{project.id}/task_def_id/#{placement.id}/test_attempts"
     end
 
@@ -957,6 +1000,13 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 201, last_response.status, last_response.body
     attempt = TestAttempt.find(last_response_body['id'])
     attempt.update!(terminated: true)
+
+    module_attempts = "/api/projects/#{attempt.task.project_id}/task_def_id/#{definition.id}/test_attempts"
+    get module_attempts
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [attempt.id], last_response_body.pluck('id')
+    post_json module_attempts, {}
+    assert_equal 403, last_response.status, last_response.body
 
     get attempts_b
     assert_equal 200, last_response.status, last_response.body
