@@ -244,13 +244,13 @@ class Task < ApplicationRecord
   end
 
   def shared_task_state_changed?
-    (shared_task_id.present? || module_source?) && (saved_change_to_task_status_id? || saved_change_to_submission_date? ||
+    module_work? && (@submitted_at_for_module_sync.present? || saved_change_to_task_status_id? || saved_change_to_submission_date? ||
       saved_change_to_completion_date? || saved_change_to_quality_pts? ||
       saved_change_to_assessment_date? || saved_change_to_times_assessed?)
   end
 
   def sync_shared_task
-    ModuleTaskSync.from_task!(self)
+    ModuleTaskSync.from_task!(self, submitted_at: @submitted_at_for_module_sync)
   end
 
   def preserve_module_progress
@@ -1303,7 +1303,7 @@ class Task < ApplicationRecord
   def submit(by_user, submit_date = Time.zone.now)
     return submit_shared_task(by_user, submit_date) if shared_task
 
-    if module_source? || self.task_status != TaskStatus.ready_for_feedback || self.submission_date.nil?
+    if self.task_status != TaskStatus.ready_for_feedback || self.submission_date.nil?
       self.submission_date = submit_date
     end
 
@@ -1322,7 +1322,7 @@ class Task < ApplicationRecord
       grade_task(-1) if task_definition.is_graded? && self.grade.nil?
     end
 
-    if save!
+    if save_submission!(submit_date)
       TaskEngagement.create!(task: self, engagement_time: Time.zone.now, engagement: task_status.name)
       submission = submission_records.order(:submission_time).reverse_order.first
 
@@ -1341,14 +1341,22 @@ class Task < ApplicationRecord
   end
 
   def submit_shared_task(by_user, submit_date)
-    self.submission_date = submit_date
+    self.submission_date = submit_date unless ready_for_feedback? && submission_date.present?
     add_status_comment(by_user, TaskStatus.ready_for_feedback)
-    self.task_status = ModuleTaskSync.submission_status_for(self)
+    self.task_status = ModuleTaskSync.submission_status_for(self) unless ready_for_feedback?
     add_status_comment(tutor, task_status) unless ready_for_feedback?
-    save!
+    save_submission!(submit_date)
     TaskEngagement.create!(task: self, engagement_time: Time.zone.now, engagement: task_status.name)
     TaskSubmission.create!(submission_record_creation_attributes.merge(submission_time: submit_date))
   end
+
+  def save_submission!(submitted_at)
+    @submitted_at_for_module_sync = submitted_at
+    save!
+  ensure
+    @submitted_at_for_module_sync = nil
+  end
+  private :save_submission!
 
   def assessed?
     redo? ||

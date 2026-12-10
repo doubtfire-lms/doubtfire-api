@@ -459,7 +459,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
       assert_equal 200, last_response.status, last_response.body
       assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
       assert closed_unit.tasks_for_task_inbox(closed_unit.main_convenor_user).where(tasks: { id: task.id }).exists?
-      assert_equal shared.reload.submission_date, task.submission_date
+      assert_equal Time.current, task.submission_date
       assert_equal 3, shared.task_submissions.count
     end
   end
@@ -487,6 +487,38 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
     assert_equal TaskStatus.ready_for_feedback, task.shared_task.task_status
     assert_includes AcceptSubmissionJob.jobs.pluck('args'), [task.id, tutor.id, false, false]
+  ensure
+    FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
+  end
+
+  def test_replacing_module_files_after_the_deadline_keeps_accepted_placements_ready
+    student = FactoryBot.create(:user, :student)
+    source = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    settings = placement_settings(target_date: Date.tomorrow, due_date: Date.tomorrow)
+    task, other_task = Array.new(2) do
+      unit = create_empty_unit
+      project = unit.enrol_student(student, unit.tutorials.first.campus)
+      placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: settings)
+      project.task_for_task_definition(placement)
+    end
+    assert task.trigger_transition(trigger: 'ready_for_feedback', by_user: student)
+    accepted_at = task.reload.submission_date
+
+    travel 4.days do
+      add_auth_header_for(user: student)
+      file = Rack::Test::UploadedFile.new(Rails.root.join('test_files/submissions/1.2P.pdf'), 'application/pdf')
+      post "/api/projects/#{task.project_id}/task_def_id/#{task.task_definition_id}/submission", { file0: file }
+
+      assert_equal 201, last_response.status, last_response.body
+      shared = task.shared_task
+      [task, other_task, shared].each do |placement_task|
+        placement_task.reload
+        assert_equal TaskStatus.ready_for_feedback, placement_task.task_status
+        assert_equal accepted_at, placement_task.submission_date
+        assert_equal Time.current, placement_task.file_uploaded_at
+      end
+      assert_equal Time.current, shared.task_submissions.order(:submission_time).last.submission_time
+    end
   ensure
     FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
   end
@@ -619,6 +651,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 'ready_for_feedback', task_a.shared_task.reload.status.to_s
     assert_equal 1, task_a.shared_task.task_submissions.count
     assert_equal unit_a.id, task_a.shared_task.task_submissions.last.source_unit_id
+    accepted_at = task_b.submission_date
 
     travel 1.minute do
       put_json "/api/projects/#{project_b.id}/task_def_id/#{placement_b.id}", { trigger: 'ready_for_feedback' }
@@ -626,7 +659,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
       submissions = task_a.shared_task.task_submissions.order(:submission_time)
       assert_equal [unit_a.id, unit_b.id], submissions.pluck(:source_unit_id)
       assert_equal submissions.last.submission_time, task_a.reload.submission_date
-      assert_equal task_a.submission_date, task_b.reload.submission_date
+      assert_equal accepted_at, task_b.reload.submission_date
     end
 
     post_json "/api/projects/#{project_a.id}/task_def_id/#{placement_a.id}/comments",

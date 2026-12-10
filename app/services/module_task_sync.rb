@@ -1,7 +1,7 @@
 class ModuleTaskSync
   LOCAL_DEADLINE_STATUSES = %w[time_exceeded assess_in_portfolio].freeze
 
-  def self.from_task!(source)
+  def self.from_task!(source, submitted_at: nil)
     return if Thread.current[:module_task_sync_active]
     return unless source.shared_task || source.module_source?
 
@@ -12,9 +12,9 @@ class ModuleTaskSync
     shared.with_lock do
       shared_status = LOCAL_DEADLINE_STATUSES.include?(source.status.to_s) ? TaskStatus.ready_for_feedback : source.task_status
       unless source.module_source?
+        shared.submission_date = source.submission_date unless awaiting_feedback_for_existing_submission?(shared, shared_status)
         shared.assign_attributes(
           task_status: shared_status,
-          submission_date: source.submission_date,
           completion_date: source.completion_date,
           quality_pts: source.quality_pts,
           assessment_date: source.assessment_date,
@@ -24,18 +24,25 @@ class ModuleTaskSync
       end
 
       shared.module_placements.where.not(id: source.id).find_each do |task|
-        task.submission_date = shared.submission_date
+        unless awaiting_feedback_for_existing_submission?(task, shared_status)
+          task.submission_date = submitted_at || shared.submission_date
+          task.task_status = status_for(task, shared_status)
+        end
         task.completion_date = shared.completion_date
         task.quality_pts = shared.quality_pts
         task.assessment_date = source.assessment_date
         task.times_assessed = source.times_assessed
-        task.task_status = status_for(task, shared_status)
         task.save!(validate: false)
       end
     end
   ensure
     Thread.current[:module_task_sync_active] = false if shared
   end
+
+  def self.awaiting_feedback_for_existing_submission?(task, status)
+    status == TaskStatus.ready_for_feedback && task.ready_for_feedback? && task.submission_date.present?
+  end
+  private_class_method :awaiting_feedback_for_existing_submission?
 
   def self.status_for(task, shared_status)
     return shared_status unless shared_status == TaskStatus.ready_for_feedback
