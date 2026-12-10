@@ -62,6 +62,15 @@ module AuthorisationHelpers
       user&.id == project.user_id && authorise?(user, project.unit, :perform_overseer_assessment_test)
   end
 
+  def authorise_module_work?(user, object, action)
+    project = object.is_a?(Project) ? object : object.project
+    return authorise_module_test_project?(user, project, action) unless project.module_student?(user)
+    return %i[get get_submission make_submission reprocess_submission].include?(action) if object.is_a?(Project)
+    return object.task_definition.scorm_enabled? if action == :make_scorm_attempt
+
+    %i[get put get_submission make_submission delete_own_comment].include?(action)
+  end
+
   #
   # Authorises if the user can perform an action on the object
   #
@@ -72,8 +81,7 @@ module AuthorisationHelpers
   #
   def authorise?(user, object, action, perm_get_fn = method(:get_permission_hash), other = nil)
     if (object.is_a?(Project) || object.is_a?(Task)) && object.unit&.learning_module?
-      project = object.is_a?(Project) ? object : object.project
-      return authorise_module_test_project?(user, project, action)
+      return authorise_module_work?(user, object, action)
     end
 
     # Can pass in instance or class
@@ -124,5 +132,6 @@ module AuthorisationHelpers
   module_function :get_permission_hash
   module_function :global_unit_observer?
   module_function :authorise_module_test_project?
+  module_function :authorise_module_work?
   module_function :authorise?
 end

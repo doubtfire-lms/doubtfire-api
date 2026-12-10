@@ -124,7 +124,7 @@ class Task < ApplicationRecord
   # allow students to request extensions and the make scorm attempt permission
   def specific_permission_hash(role, perm_hash, _other)
     result = perm_hash[role] unless perm_hash.nil?
-    if result && role == :student && unit.allow_student_extension_requests
+    if result && role == :student && !module_source? && unit.allow_student_extension_requests
       result << :request_extension
     end
     if result && role == :student && task_definition.scorm_enabled
@@ -175,7 +175,7 @@ class Task < ApplicationRecord
   before_validation :attach_shared_task, if: -> { shared_task_id.nil? && task_definition&.module_task_definition_id.present? && project.present? }
   after_update :update_task_stats, if: -> { saved_change_to_task_status_id? && !module_source? }
   after_update :sync_shared_task, if: :shared_task_state_changed?
-  after_commit :broadcast_status_change, on: :update, if: -> { saved_change_to_task_status_id? && !module_source? }
+  after_commit :broadcast_status_change, on: :update, if: :saved_change_to_task_status_id?
 
   validates :task_definition_id, uniqueness: { scope: :project,
                                                message: 'must be unique within the project' }
@@ -243,7 +243,7 @@ class Task < ApplicationRecord
   end
 
   def shared_task_state_changed?
-    shared_task_id.present? && (saved_change_to_task_status_id? || saved_change_to_submission_date? ||
+    (shared_task_id.present? || module_source?) && (saved_change_to_task_status_id? || saved_change_to_submission_date? ||
       saved_change_to_completion_date? || saved_change_to_quality_pts? ||
       saved_change_to_assessment_date? || saved_change_to_times_assessed?)
   end
@@ -261,6 +261,10 @@ class Task < ApplicationRecord
 
   def shared_work_task
     shared_task || self
+  end
+
+  def module_work?
+    shared_task_id.present? || module_source?
   end
 
   def submission_records
@@ -284,10 +288,10 @@ class Task < ApplicationRecord
   end
 
   def module_unit_statuses
-    return [] unless shared_task
+    return [] unless shared_task || module_source?
 
-    shared_task.module_placements.joins(:project).where(projects: { enrolled: true })
-               .includes(:task_status, :task_definition, project: :unit).map do |linked_task|
+    scope = shared_work_task.module_placements.joins(:project).where(projects: { enrolled: true })
+    scope.includes(:task_status, :task_definition, project: :unit).map do |linked_task|
       {
         unit_id: linked_task.unit.id,
         unit_code: linked_task.unit.code,
@@ -447,10 +451,10 @@ class Task < ApplicationRecord
   end
 
   def folder_exists_in_new?
-    if shared_task
+    if shared_task || module_source?
       queue_directories = [FileHelper.student_work_dir(:new)]
       queue_directories.concat(Dir.glob(File.join(FileHelper.student_work_dir(:in_process), 'pid_*')))
-      shared_task.module_placements.ids.any? do |task_id|
+      (shared_work_task.module_placements.ids + [shared_work_task.id]).any? do |task_id|
         queue_directories.any? { |directory| File.directory?(File.join(directory, task_id.to_s)) }
       end
     elsif group_task? && group_submission
@@ -495,7 +499,7 @@ class Task < ApplicationRecord
   # The student can apply for an extension if the current extension date is
   # before the task's due date
   def can_apply_for_extension?
-    raw_extension_date < max_date_with_spec_con_days
+    !module_source? && raw_extension_date < max_date_with_spec_con_days
   end
 
   def tutor
@@ -908,7 +912,7 @@ class Task < ApplicationRecord
 
   def trigger_transition(trigger: '', by_user: nil, bulk: false, group_transition: false, quality: 1, recursive_fix: false,
                          check_feedback: false, system_transition: false)
-    if shared_task && Thread.current[:shared_task_transition_lock] != shared_task.id
+    if module_work? && Thread.current[:shared_task_transition_lock] != shared_work_task.id
       return with_shared_task_transition_lock do
         trigger_transition(trigger: trigger, by_user: by_user, bulk: bulk, group_transition: group_transition,
                            quality: quality, recursive_fix: recursive_fix, check_feedback: check_feedback,
@@ -1017,7 +1021,7 @@ class Task < ApplicationRecord
   end
 
   def transition_role_for(by_user, system_transition)
-    return if module_source?
+    return role_for(by_user) if module_source?
 
     system_transition && by_user.present? ? :tutor : role_for(by_user)
   end
@@ -1033,8 +1037,8 @@ class Task < ApplicationRecord
 
   def with_shared_task_transition_lock
     previous_lock = Thread.current[:shared_task_transition_lock]
-    shared_task.with_lock do
-      Thread.current[:shared_task_transition_lock] = shared_task.id
+    shared_work_task.with_lock do
+      Thread.current[:shared_task_transition_lock] = shared_work_task.id
       yield
     ensure
       Thread.current[:shared_task_transition_lock] = previous_lock
@@ -1366,7 +1370,7 @@ class Task < ApplicationRecord
     comment.user = user
     comment.comment = text
     comment.content_type = :text
-    comment.recipient = user == project.student ? project.tutor_for(task_definition) : project.student
+    comment.recipient = comment_recipient(user)
     comment.reply_to_id = reply_to_id
     comment.attention_audience = attention_audience if attention_audience.present?
     comment.save!
@@ -1389,7 +1393,7 @@ class Task < ApplicationRecord
     comment.user = current_user
     comment.comment = status.name
     comment.task_status = status
-    comment.recipient = current_user == project.student ? project.tutor_for(task_definition) : project.student
+    comment.recipient = comment_recipient(current_user)
     comment.save!
 
     comment
@@ -1402,7 +1406,7 @@ class Task < ApplicationRecord
   # Group members share comments, unread counts and the submission PDF
   def broadcast_group_event(event)
     tasks = if shared_task || module_source?
-              shared_work_task.module_placements
+              [shared_work_task, *shared_work_task.module_placements]
             elsif group_task? && group_submission
               group_submission.tasks
             else
@@ -1492,7 +1496,7 @@ class Task < ApplicationRecord
       raise "Unknown comment attachment type"
     end
 
-    comment.recipient = user == project.student ? project.tutor_for(task_definition) : project.student
+    comment.recipient = comment_recipient(user)
     raise "Error attaching uploaded file." unless comment.add_attachment(tempfile)
 
     comment.save!
@@ -1511,10 +1515,17 @@ class Task < ApplicationRecord
     request.task = self
     request.user = current_user
     request.comment = comment
-    request.recipient = current_user == project.student ? project.tutor_for(task_definition) : project.student
+    request.recipient = comment_recipient(current_user)
     request.save!
     request
   end
+
+  def comment_recipient(author)
+    return student if module_source? || author != student
+
+    tutor
+  end
+  private :comment_recipient
 
   def last_comment
     all_comments.last
@@ -1724,7 +1735,7 @@ class Task < ApplicationRecord
     from_dir = File.join(source_folder, id.to_s) + "/"
     if Dir.exist?(from_dir)
       # Keep the shared task busy while compression removes the queued files.
-      FileUtils.mkdir_p(in_process_dir) if shared_task
+      FileUtils.mkdir_p(in_process_dir) if shared_task || module_source?
       # save new files in done folder
       unless compress_new_to_done(task_dir: from_dir)
         logger.error "Error processing task #{log_details} - failed to compress new files"
@@ -2071,6 +2082,12 @@ class Task < ApplicationRecord
   # The student has uploaded new work...
   #
   def create_submission_and_trigger_state_change(user, propagate = true, contributions = nil, trigger = 'ready_for_feedback', initial_task = nil)
+    if module_source? && Thread.current[:shared_task_transition_lock] != id
+      return with_shared_task_transition_lock do
+        create_submission_and_trigger_state_change(user, propagate, contributions, trigger, initial_task)
+      end
+    end
+
     if group_task? && propagate
       if contributions.nil? # even distribution
         contribs = group.projects.map { |proj| { project: proj, pct: 100 / group.projects.count, pts: 3 } }
@@ -2225,7 +2242,7 @@ class Task < ApplicationRecord
     logger.info "Submission accepted! Status for task #{id} is now #{trigger}"
 
     # Trigger processing of new submission - async
-    if shared_task
+    if shared_task || module_source?
       ActiveRecord.after_all_transactions_commit do
         AcceptSubmissionJob.perform_async(id, current_user.id, accepted_tii_eula, test_submission)
       end

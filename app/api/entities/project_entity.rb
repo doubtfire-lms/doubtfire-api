@@ -12,6 +12,10 @@ module Entities
     expose :enrolled, unless: :for_student
     expose :target_grade
 
+    expose :required_module_tasks, if: ->(project, options) { options[:in_project] && project.unit.learning_module? } do |project|
+      StudentLearningModules.new(project.student).required_unit_codes(project.unit)
+    end
+
     expose :spec_con_days
 
     expose :submitted_grade, unless: :summary_only

@@ -45,7 +45,7 @@ class AcceptSubmissionJob
     logger.info "Accepting submission for task #{task.id} by user #{user.id}"
     ensure_submission_files_visible!(task)
     # Keep the module placement available until processing and any history work finish.
-    module_submission_pending = task.shared_task_id.present?
+    module_submission_pending = task.shared_task_id.present? || task.module_source?
     SubmissionHistory.mark_pending(task) if module_submission_pending
 
     begin

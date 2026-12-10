@@ -2,6 +2,7 @@
 
 require 'csv'
 require 'bcrypt'
+require 'digest'
 require 'json'
 require 'moss_ruby'
 require 'csv_helper'
@@ -158,7 +159,7 @@ class Unit < ApplicationRecord
       Role.convenor
     elsif tutors.where('unit_roles.user_id=:id', id: user.id).count == 1
       Role.tutor
-    elsif active_projects.where('projects.user_id=:id', id: user.id).count == 1
+    elsif student_role?(user)
       Role.student
     elsif user.has_auditor_capability? && !learning_module? &&
           start_date >= Time.zone.today - Doubtfire::Application.config.auditor_unit_access_years &&
@@ -170,6 +171,13 @@ class Unit < ApplicationRecord
       nil
     end
   end
+
+  def student_role?(user)
+    return active_projects.exists?(user_id: user.id) unless learning_module?
+
+    !user.has_admin_capability? && StudentLearningModules.new(user).visible?(id)
+  end
+  private :student_role?
 
   # Ensure before destroy is above relations - as this needs to clear main convenor before unit roles are deleted
   before_destroy do
@@ -2719,11 +2727,16 @@ class Unit < ApplicationRecord
     FileHelper.tmp_file("submissions-#{code}-#{id}-#{td.abbreviation}-#{current_user.username}-pdfs.zip")
   end
 
-  def task_submissions_cache_current?(path, td)
+  def task_submissions_cache_current?(path, td, signature)
     return false unless File.file?(path)
 
     latest_project_update = td.tasks.joins(:project).maximum('projects.updated_at')
-    File.mtime(path) >= [td.updated_at, latest_project_update].compact.max
+    return false if File.mtime(path) < [td.updated_at, latest_project_update].compact.max
+
+    # Enrolment can change within the same database timestamp as the cached archive.
+    Zip::File.open(path) { |zip| zip.comment == signature }
+  rescue Zip::Error, Errno::ENOENT
+    false
   end
 
   def get_task_submissions_pdf_zip(current_user, td, progress_callback: nil)
@@ -2743,7 +2756,8 @@ class Unit < ApplicationRecord
     end
 
     total_pdfs = pdf_entries.count
-    if task_submissions_cache_current?(result, td)
+    signature = Digest::SHA256.hexdigest(pdf_entries.sort.to_json)
+    if task_submissions_cache_current?(result, td, signature)
       cached_at = File.mtime(result)
       if pdf_entries.values.all? { |path| File.file?(path) && File.mtime(path) <= cached_at }
         progress_callback&.call(message: 'Initialising submission PDFs download', total_rows: total_pdfs, rows_processed: total_pdfs)
@@ -2762,6 +2776,7 @@ class Unit < ApplicationRecord
 
     begin
       Zip::OutputStream.open(partial_result) do |zip|
+        zip.comment = signature
         pdf_entries.each do |zip_path, pdf_path|
           # Starting the next entry finalises the previous one. Report progress
           # only after that finalisation, not merely after feeding it data.
@@ -2817,7 +2832,8 @@ class Unit < ApplicationRecord
     end
     logger.warn "Skipping missing submission archives: #{missing_submissions.join(', ')}" if missing_submissions.any?
 
-    cache_current = missing_submissions.empty? && task_submissions_cache_current?(result, td) &&
+    signature = Digest::SHA256.hexdigest(submissions.transform_values(&:id).sort.to_json)
+    cache_current = missing_submissions.empty? && task_submissions_cache_current?(result, td, signature) &&
                     submissions.values.all? do |task|
                       source = task.zip_file_path_for_done_task
                       File.file?(source) && File.mtime(result) >= File.mtime(source)
@@ -2844,6 +2860,7 @@ class Unit < ApplicationRecord
 
     begin
       Zip::OutputStream.open(partial_result) do |output_zip|
+        output_zip.comment = signature
         submissions.each do |path_part, task|
           Zip::File.open(task.zip_file_path_for_done_task) do |submission_zip|
             submission_zip.each do |entry|

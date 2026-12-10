@@ -290,6 +290,8 @@ class Project < ApplicationRecord
   end
 
   def tutor_for(task_definition)
+    return if unit.learning_module?
+
     tutorial = tutorial_for(task_definition)
     (tutorial.present? and tutorial.tutor.present?) ? tutorial.tutor : main_convenor_user
   end
@@ -297,7 +299,11 @@ class Project < ApplicationRecord
   delegate :main_convenor_user, to: :unit
 
   def user_role(user)
-    return nil if unit.learning_module?
+    if unit.learning_module?
+      return :student if module_student?(user)
+
+      return nil
+    end
 
     if user.present? && unit.tutors.where(id: user.id).count != 0 then :tutor
     elsif enrolled && user == student then :student
@@ -305,6 +311,10 @@ class Project < ApplicationRecord
     elsif user.present? && user.role.id == Role.auditor_id then :auditor
     else nil
     end
+  end
+
+  def module_student?(user)
+    user&.id == user_id && StudentLearningModules.new(user).visible?(unit_id)
   end
 
   def active?
@@ -713,6 +723,10 @@ class Project < ApplicationRecord
   #
   def task_for_task_definition(td)
     logger.debug "Finding task #{td.abbreviation} for project #{log_details}"
+    if td.module_source?
+      return tasks.find_by(task_definition: td) || Task.for_module_student!(td, student)
+    end
+
     return module_task_for_definition!(td) if td.module_task_definition_id?
 
     result = tasks.where(task_definition: td).first

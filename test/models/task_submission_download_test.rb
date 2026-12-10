@@ -72,7 +72,7 @@ class TaskSubmissionDownloadTest < ActiveSupport::TestCase
     assert_archive_entries pdf_zip, ["#{task_definition.abbreviation}-pdfs/#{project.student.username}.pdf"]
     assert_archive_entries files_zip, ["#{task_definition.abbreviation}-submissions/#{project.student.username}/000-Imported_Code.rb"]
 
-    project.update!(enrolled: false)
+    travel_to(project.updated_at) { project.update!(enrolled: false) }
 
     assert_not_includes task_definition.related_tasks_with_files.map(&:id), task.id
     assert_archive_entries unit.get_task_submissions_pdf_zip(unit.main_convenor_user, task_definition), []

@@ -43,6 +43,22 @@ class LearningModulesApi < Grape::API
     end
   end
 
+  desc "List learning modules requested by the current student's active units"
+  get '/learning_modules/enrolled' do
+    StudentLearningModules.new(current_user).list
+  end
+
+  desc "Open the current student's learning module project"
+  params do
+    requires :id, type: Integer
+  end
+  post '/learning_modules/enrolled/:id/project' do
+    module_unit = StudentLearningModules.new(current_user).module_for(params[:id])
+    error!({ error: 'This module is unavailable' }, 404) unless module_unit
+
+    { project_id: Project.for_module_student!(module_unit, current_user).id }
+  end
+
   desc 'Get the current student shared state for a module task'
   get '/module_tasks/:id' do
     module_task = Task.joins(project: :unit).where(units: { learning_module: true }).find(params[:id])

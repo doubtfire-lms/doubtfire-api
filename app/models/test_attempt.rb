@@ -14,6 +14,7 @@ class TestAttempt < ApplicationRecord
 
   def role_for(user)
     return task.role_for(user) unless task.module_source?
+    return :student if task.project.module_student?(user)
 
     related_enrolled_tasks.filter_map { |placement| placement.role_for(user) }.first
   end
@@ -135,12 +136,11 @@ class TestAttempt < ApplicationRecord
   end
 
   def add_scorm_comment
-    teaching_task = task.module_source? ? related_enrolled_tasks.first : task
-    return unless teaching_task
+    teaching_task = task.module_source? ? related_enrolled_tasks.first || task : task
 
     comment = ScormComment.create
     comment.task = teaching_task
-    comment.user = teaching_task.tutor
+    comment.user = teaching_task.tutor || task.student
     comment.comment = success_status_description
     comment.recipient = task.student
     comment.commentable = self

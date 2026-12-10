@@ -131,6 +131,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   def test_module_source_editing_requires_the_convenor_unit_role
     definition = create_module_task
     unit = definition.unit
+    unit.employ_staff(FactoryBot.create(:user, :convenor), Role.convenor)
     staff = FactoryBot.create(:user, :convenor)
     url = "/api/units/#{unit.id}/task_definitions/#{definition.id}"
     add_auth_header_for(user: staff)
@@ -146,6 +147,132 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     put_json url, { task_def: { name: 'Git branches' } }
     assert_equal 200, last_response.status, last_response.body
     assert_equal 'Git branches', definition.reload.name
+
+    get '/api/unit_roles'
+    assert_equal 200, last_response.status, last_response.body
+    assert_includes last_response_body.pluck('id'), staff_role.id
+  end
+
+  def test_students_see_current_module_requirements_and_their_shared_progress
+    student = FactoryBot.create(:user, :student)
+    unit_a = create_empty_unit
+    unit_b = create_empty_unit
+    project_a = unit_a.enrol_student(student, unit_a.tutorials.first.campus)
+    project_b = unit_b.enrol_student(student, unit_b.tutorials.first.campus)
+    project_a.update!(target_grade: 1)
+    project_b.update!(target_grade: 1)
+
+    required = create_module_task
+    optional = required.unit.task_definitions.create!(name: 'Git merges', abbreviation: 'GIT2', upload_requirements: [])
+    unplaced = required.unit.task_definitions.create!(name: 'Git branches', abbreviation: 'GIT3', upload_requirements: [])
+    ModuleTaskPlacement.add!(unit: unit_a, definition: required, settings: placement_settings)
+    ModuleTaskPlacement.add!(unit: unit_b, definition: required, settings: placement_settings)
+    ModuleTaskPlacement.add!(unit: unit_b, definition: optional, settings: placement_settings.merge(target_grade: 2))
+    Task.for_module_student!(required, student).update!(task_status: TaskStatus.complete, completion_date: Date.current)
+    other_student = FactoryBot.create(:user, :student)
+    Task.for_module_student!(unplaced, other_student).update!(task_status: TaskStatus.complete, completion_date: Date.current)
+
+    add_auth_header_for(user: student)
+    assert_no_difference 'Task.count' do
+      get '/api/learning_modules/enrolled'
+    end
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [required.unit_id], last_response_body.pluck('id')
+    tasks = last_response_body.first.fetch('tasks').index_by { |task| task.fetch('id') }
+    assert_equal 'complete', tasks.fetch(required.id).fetch('status')
+    assert_equal [project_a.id, project_b.id].sort, tasks.fetch(required.id).fetch('placements').pluck('project_id').sort
+    assert(tasks.fetch(required.id).fetch('placements').all? { |placement| placement.fetch('required') })
+    assert_equal [false], tasks.fetch(optional.id).fetch('placements').pluck('required')
+    assert_empty tasks.fetch(unplaced.id).fetch('placements')
+    assert_equal 'not_started', tasks.fetch(unplaced.id).fetch('status')
+
+    module_project = required.unit.projects.find_by!(user: student)
+    assert_no_difference ['Project.count', 'Task.count'] do
+      post "/api/learning_modules/enrolled/#{required.unit_id}/project"
+      assert_equal 201, last_response.status, last_response.body
+      assert_equal module_project.id, last_response_body.fetch('project_id')
+    end
+    get "/api/projects/#{module_project.id}"
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [unit_a.code, unit_b.code].sort, last_response_body.fetch('required_module_tasks').fetch(required.id.to_s).sort
+
+    add_auth_header_for(user: other_student)
+    get "/api/projects/#{module_project.id}"
+    assert_equal 403, last_response.status, last_response.body
+    post "/api/learning_modules/enrolled/#{required.unit_id}/project"
+    assert_equal 404, last_response.status, last_response.body
+
+    add_auth_header_for(user: student)
+    project_a.update!(enrolled: false)
+    unit_b.update!(active: false)
+    get '/api/learning_modules/enrolled'
+    assert_equal 200, last_response.status, last_response.body
+    assert_empty last_response_body
+    get "/api/projects/#{module_project.id}"
+    assert_equal 403, last_response.status, last_response.body
+  end
+
+  def test_module_project_uses_shared_tasks_and_keeps_personal_dates
+    teaching_unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    teaching_project = teaching_unit.enrol_student(student, teaching_unit.tutorials.first.campus)
+    teaching_project.update!(target_grade: 1)
+    source = create_module_task
+    definition = ModuleTaskPlacement.add!(unit: teaching_unit, definition: source, settings: placement_settings)
+
+    add_auth_header_for(user: student)
+    post "/api/learning_modules/enrolled/#{source.unit_id}/project"
+    assert_equal 201, last_response.status, last_response.body
+    module_project = Project.find(last_response_body.fetch('project_id'))
+    assert_not module_project.enrolled?
+    assert_empty module_project.tasks
+    url = "/api/projects/#{module_project.id}/task_def_id/#{source.id}"
+
+    put_json "#{url}/target_dates", { target_start_date: Date.current, target_due_date: 5.days.from_now.to_date }
+    assert_equal 200, last_response.status, last_response.body
+    task = module_project.tasks.find_by!(task_definition: source)
+    teaching_task = teaching_project.tasks.find_by!(task_definition: definition)
+    assert_equal task.id, teaching_task.shared_task_id
+    assert_equal 5.days.from_now.to_date, task.target_due_date
+    assert_nil teaching_task.target_due_date
+
+    put_json "#{url}/plan", { extensions: 1 }
+    assert_equal 403, last_response.status, last_response.body
+
+    post_json "#{url}/comments", { comment: 'My module comment' }
+    assert_equal 201, last_response.status, last_response.body
+    assert teaching_task.all_comments.exists?(comment: 'My module comment')
+
+    put_json url, { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
+    assert_equal ModuleTaskSync.status_for(teaching_task.reload, TaskStatus.ready_for_feedback), teaching_task.task_status
+
+    put_json "/api/projects/#{module_project.id}/reset_target_dates", {}
+    assert_equal 200, last_response.status, last_response.body
+    task.reload
+    assert_nil task.target_start_date
+    assert_nil task.target_due_date
+  end
+
+  def test_a_module_with_only_above_target_tasks_is_hidden
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    project.update!(target_grade: 1)
+    definition = create_module_task
+    ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings.merge(target_grade: 2))
+
+    add_auth_header_for(user: student)
+    get '/api/learning_modules/enrolled'
+    assert_equal 200, last_response.status, last_response.body
+    assert_empty last_response_body
+
+    project.update!(target_grade: 2)
+    get '/api/learning_modules/enrolled'
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [definition.unit_id], last_response_body.pluck('id')
+    assert_not definition.unit.projects.exists?(user: student)
   end
 
   def test_importing_a_dependant_while_its_prerequisite_is_backfilling

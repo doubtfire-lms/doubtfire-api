@@ -3,23 +3,25 @@ class ModuleTaskSync
 
   def self.from_task!(source)
     return if Thread.current[:module_task_sync_active]
-    return unless source.shared_task
+    return unless source.shared_task || source.module_source?
 
     Thread.current[:module_task_sync_active] = true
-    shared = source.shared_task
+    shared = source.shared_task || Task.find(source.id)
     return if LOCAL_DEADLINE_STATUSES.include?(source.status.to_s) && source.submission_date.blank?
 
     shared.with_lock do
       shared_status = LOCAL_DEADLINE_STATUSES.include?(source.status.to_s) ? TaskStatus.ready_for_feedback : source.task_status
-      shared.assign_attributes(
-        task_status: shared_status,
-        submission_date: source.submission_date,
-        completion_date: source.completion_date,
-        quality_pts: source.quality_pts,
-        assessment_date: source.assessment_date,
-        times_assessed: source.times_assessed
-      )
-      shared.save!(validate: false)
+      unless source.module_source?
+        shared.assign_attributes(
+          task_status: shared_status,
+          submission_date: source.submission_date,
+          completion_date: source.completion_date,
+          quality_pts: source.quality_pts,
+          assessment_date: source.assessment_date,
+          times_assessed: source.times_assessed
+        )
+        shared.save!(validate: false)
+      end
 
       shared.module_placements.where.not(id: source.id).find_each do |task|
         task.submission_date = shared.submission_date

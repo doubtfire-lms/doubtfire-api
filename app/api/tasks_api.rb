@@ -121,7 +121,7 @@ class TasksApi < Grape::API
     # check the user can put this task
     if authorise? current_user, project, :make_submission
       # Check unit allows planned date changes
-      unless project.unit.allow_flexible_dates
+      unless project.unit.allow_flexible_dates && !project.unit.learning_module?
         error!({ error: 'This unit does not allow you to adjust due dates.' }, 403)
       end
 
@@ -410,7 +410,7 @@ class TasksApi < Grape::API
     # check the user can put this task
     if authorise? current_user, project, :make_submission
       # Check unit allows planned date changes
-      unless project.unit.allow_flexible_dates
+      unless project.unit.allow_flexible_dates || project.unit.learning_module?
         error!({ error: 'This unit does not allow you to adjust due dates.' }, 403)
       end
 
@@ -457,7 +457,7 @@ class TasksApi < Grape::API
     # check the user can put this task
     if authorise? current_user, project, :make_submission
       # Check unit allows planned date changes
-      unless project.unit.allow_flexible_dates
+      unless project.unit.allow_flexible_dates || project.unit.learning_module?
         error!({ error: 'This unit does not allow you to adjust due dates.' }, 403)
       end
 
@@ -468,6 +468,8 @@ class TasksApi < Grape::API
           target_start_date: nil,
           target_due_date: nil
         )
+
+        next if project.unit.learning_module?
 
         comment_text = "Planned date reset: #{task.task_definition.start_date.strftime('%d %b')} - #{task.task_definition.target_date.strftime('%d %b')}."
         TaskComment.create(
