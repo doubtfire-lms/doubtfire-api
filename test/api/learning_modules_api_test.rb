@@ -232,24 +232,28 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     add_auth_header_for(user: unit.main_convenor_user)
     url = "/api/units/#{unit.id}/task_definitions/#{placement.id}"
     unrelated_url = "/api/units/#{unit.id}/task_definitions/#{unrelated.id}"
-    digest = BackfillModuleTasksJob.jobs.first.fetch('lock_digest')
+    backfill_job = BackfillModuleTasksJob.jobs.first
+    digest = backfill_job.fetch('lock_digest')
 
     delete_json url
     assert_equal 409, last_response.status, last_response.body
     assert_match 'already being updated', last_response_body['error']
     assert_empty RemoveModuleTaskPlacementJob.jobs
 
-    # Exercise the race while the worker holds the lock, before its actual backfill.
-    execute = BackfillModuleTasksJob.method(:execute_job)
-    check_running_conflict = lambda do |worker, args|
+    fail_backfill = lambda do |_worker, _args|
       delete_json url
       assert_equal 409, last_response.status, last_response.body
       assert_empty RemoveModuleTaskPlacementJob.jobs
-      execute.call(worker, args)
+      raise ActiveRecord::RecordNotSaved, 'Backfill failed'
     end
-    BackfillModuleTasksJob.stub(:execute_job, check_running_conflict) do
-      BackfillModuleTasksJob.perform_one
+    BackfillModuleTasksJob.stub(:execute_job, fail_backfill) do
+      assert_raises(ActiveRecord::RecordNotSaved) { BackfillModuleTasksJob.perform_one }
     end
+
+    delete_json url
+    assert_equal 409, last_response.status, last_response.body
+    assert_empty RemoveModuleTaskPlacementJob.jobs
+    BackfillModuleTasksJob.process_job(backfill_job)
 
     delete_json url
     assert_equal 202, last_response.status, last_response.body
@@ -272,6 +276,29 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 201, last_response.status, last_response.body
     assert_equal 1, BackfillModuleTasksJob.jobs.size
     assert unit.task_definitions.exists?(module_task_definition_id: definition.id)
+  ensure
+    SidekiqUniqueJobs::Locksmith.new(backfill_job).unlock if backfill_job&.key?('lock_digest')
+  end
+
+  def test_backfill_restores_a_task_from_a_deleted_placement
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, nil)
+    definition = create_module_task
+    old_placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    BackfillModuleTasksJob.drain
+    original_task = project.tasks.find_by!(task_definition: old_placement)
+    shared_task_id = original_task.shared_task_id
+    comment = original_task.add_text_comment(student, 'Keep my module work')
+
+    old_placement.delete
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    BackfillModuleTasksJob.drain
+
+    restored_task = project.tasks.find_by!(task_definition: placement)
+    assert_equal original_task.id, restored_task.id
+    assert_equal shared_task_id, restored_task.shared_task_id
+    assert restored_task.all_comments.exists?(comment.id)
   end
 
   def test_enrolling_after_placement_inherits_completion

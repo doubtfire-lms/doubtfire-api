@@ -55,7 +55,7 @@ class Project < ApplicationRecord
 
   def initialize_module_tasks
     unit.task_definitions.where.not(module_task_definition_id: nil).find_each do |definition|
-      tasks.find_or_create_by!(task_definition: definition)
+      module_task_for_definition!(definition)
     end
     update_task_stats if tasks.where.not(shared_task_id: nil).exists?
   end
@@ -709,6 +709,8 @@ class Project < ApplicationRecord
   #
   def task_for_task_definition(td)
     logger.debug "Finding task #{td.abbreviation} for project #{log_details}"
+    return module_task_for_definition!(td) if td.module_task_definition_id?
+
     result = tasks.where(task_definition: td).first
     if result.nil?
       begin
@@ -726,6 +728,27 @@ class Project < ApplicationRecord
     end
     result
   end
+
+  def module_task_for_definition!(definition)
+    current = tasks.find_by(task_definition: definition)
+    return current if current
+
+    definition.with_lock do
+      task = Task.new(project: self, task_definition: definition)
+      task.attach_shared_task
+      previous = tasks.lock.find_by(shared_task_id: task.shared_task_id)
+      next previous if previous&.task_definition_id == definition.id
+
+      if previous && previous.task_definition.nil?
+        previous.update!(task_definition: definition)
+        previous
+      else
+        task.save!
+        task
+      end
+    end
+  end
+  private :module_task_for_definition!
 
   def group_for_groupset(gs)
     groups.where(group_set: gs).first

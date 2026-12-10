@@ -4,7 +4,7 @@ class BackfillModuleTasksJob
   include Sidekiq::Job
 
   sidekiq_options queue: 'parallel',
-                  lock: :until_executed,
+                  lock: :until_module_placement_succeeds,
                   lock_prefix: 'uniquejobs:module-placement',
                   unique_across_workers: true,
                   lock_args_method: ->(args) { args.values_at(0, 2) },
@@ -36,9 +36,7 @@ class BackfillModuleTasksJob
       next if placements.empty?
 
       placements.each do |placement|
-        next if project.task_for_task_definition(placement)
-
-        raise ActiveRecord::RecordNotSaved, "Could not create module task for project #{project.id}"
+        project.task_for_task_definition(placement)
       end
       project.update_task_stats
     end
