@@ -50,14 +50,18 @@ class Project < ApplicationRecord
   after_update :clear_notifications_on_withdrawal, if: :saved_change_to_enrolled?
   after_update :update_task_stats, if: :saved_change_to_target_grade? # TODO: consider making this an async task!
   after_update :revert_overdue_tasks, if: :saved_change_to_spec_con_days?
-  after_create :initialize_module_tasks, if: :enrolled?
-  after_update :initialize_module_tasks, if: -> { saved_change_to_enrolled? && enrolled? }
+  after_create_commit :initialize_module_tasks, if: :enrolled?
+  after_update_commit -> { initialize_module_tasks }, if: -> { saved_change_to_enrolled? && enrolled? }
 
   def initialize_module_tasks
-    unit.task_definitions.where.not(module_task_definition_id: nil).find_each do |definition|
-      module_task_for_definition!(definition)
+    placements = unit.task_definitions.where.not(module_task_definition_id: nil)
+    shared_tasks = Task.joins(:project)
+                       .where(task_definition_id: placements.select(:module_task_definition_id), projects: { user_id: user_id })
+                       .index_by(&:task_definition_id)
+    placements.where(module_task_definition_id: shared_tasks.keys).find_each do |placement|
+      link_module_task!(placement, shared_tasks.fetch(placement.module_task_definition_id))
     end
-    update_task_stats if tasks.where.not(shared_task_id: nil).exists?
+    update_task_stats if shared_tasks.any?
   end
   private :initialize_module_tasks
 
@@ -733,22 +737,34 @@ class Project < ApplicationRecord
     current = tasks.find_by(task_definition: definition)
     return current if current
 
-    definition.with_lock do
-      task = Task.new(project: self, task_definition: definition)
-      task.attach_shared_task
-      previous = tasks.lock.find_by(shared_task_id: task.shared_task_id)
-      next previous if previous&.task_definition_id == definition.id
+    shared = Task.for_module_student!(definition.module_task_definition, student, except_project_id: id)
+    link_module_task!(definition, shared) || raise(ActiveRecord::RecordNotFound)
+  end
+  private :module_task_for_definition!
 
+  def link_module_task!(definition, shared)
+    current = tasks.find_by(task_definition: definition)
+    return current if current
+
+    shared.with_lock do
+      placement = unit.task_definitions.lock.find_by(id: definition.id, module_task_definition_id: shared.task_definition_id)
+      next unless placement
+
+      current = tasks.lock.find_by(task_definition: placement)
+      next current if current
+
+      previous = tasks.lock.find_by(shared_task_id: shared.id)
       if previous && previous.task_definition.nil?
-        previous.update!(task_definition: definition)
+        previous.update!(task_definition: placement)
         previous
       else
+        task = tasks.build(task_definition: placement)
+        task.initialize_from_shared_task(shared)
         task.save!
         task
       end
     end
   end
-  private :module_task_for_definition!
 
   def group_for_groupset(gs)
     groups.where(group_set: gs).first

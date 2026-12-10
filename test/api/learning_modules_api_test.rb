@@ -48,8 +48,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal placements.map { |placement| [unit.id, [placement.id], placement.module_task_definition_id] }.sort, jobs.sort
     BackfillModuleTasksJob.drain
     BackfillModuleTasksJob.new.perform(unit.id, placements.ids)
-    assert_equal 2, project.tasks.where(task_definition_id: placements.select(:id)).count
-    assert_equal 2, module_unit.projects.find_by!(user: student).tasks.count
+    assert_not project.tasks.where(task_definition_id: placements.select(:id)).exists?
+    assert_not module_unit.projects.exists?(user: student)
 
     dependent = placements.find_by!(module_task_definition_id: second)
     prerequisite = dependent.task_prerequisites.sole
@@ -58,7 +58,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     delete_json "/api/units/#{unit.id}/task_definitions/#{prerequisite.prerequisite_id}"
     assert_equal 403, last_response.status, last_response.body
-    assert_empty RemoveModuleTaskPlacementJob.jobs
+    assert TaskDefinition.exists?(prerequisite.prerequisite_id)
 
     add_auth_header_for(user: admin)
     put_json "#{prerequisites_url}/#{requirement_id}", { task_status_required: 'complete' }
@@ -81,6 +81,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
       TaskPrerequisite.create!(task_definition: definition, prerequisite: prerequisite, task_status_id: TaskStatus.complete.id)
       definition
     end
+    shared = Task.for_module_student!(selected.first, student)
+    shared.update!(task_status: TaskStatus.complete, completion_date: Date.current)
 
     add_auth_header_for(user: unit.main_convenor_user)
     post_json "/api/units/#{unit.id}/module_task_definitions", { task_definition_ids: selected.map(&:id) }
@@ -100,7 +102,37 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal placements.map { |placement| [unit.id, [placement.id], placement.module_task_definition_id] }.sort, jobs.sort
 
     BackfillModuleTasksJob.drain
-    assert_equal 3, project.tasks.count
+    task = project.tasks.sole
+    assert_equal shared.id, task.shared_task_id
+    assert_equal TaskStatus.complete, task.task_status
+    assert_equal [shared.id], shared.project.tasks.ids
+  end
+
+  def test_opening_a_module_task_links_it_to_other_enrolled_units
+    unit_a = create_empty_unit
+    unit_b = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    project_a = unit_a.enrol_student(student, unit_a.tutorials.first.campus)
+    project_b = unit_b.enrol_student(student, unit_b.tutorials.first.campus)
+    definition = create_module_task
+    placement_a = ModuleTaskPlacement.add!(unit: unit_a, definition: definition, settings: placement_settings)
+    placement_b = ModuleTaskPlacement.add!(unit: unit_b, definition: definition, settings: placement_settings)
+    BackfillModuleTasksJob.drain
+    assert_not definition.unit.projects.exists?(user: student)
+
+    add_auth_header_for(user: student)
+    url = "/api/projects/#{project_a.id}/task_def_id/#{placement_a.id}/module_task"
+    post_json url, {}
+    assert_equal 201, last_response.status, last_response.body
+    task_a = project_a.tasks.find_by!(task_definition: placement_a)
+    task_b = project_b.tasks.find_by!(task_definition: placement_b)
+    assert_equal task_a.id, last_response_body['id']
+    assert_equal task_a.shared_task_id, last_response_body['module_task_id']
+    assert_equal task_a.shared_task_id, task_b.shared_task_id
+
+    post_json url, {}
+    assert_equal task_a.id, last_response_body['id']
+    assert_equal [task_a.shared_task_id], task_a.shared_task.project.tasks.ids
   end
 
   def test_submission_feedback_and_comments_are_shared_but_deadlines_are_local
@@ -116,7 +148,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     placement_b = ModuleTaskPlacement.add!(unit: unit_b, definition: definition, settings: placement_settings)
 
     task_a = project_a.task_for_task_definition(placement_a)
-    task_b = project_b.task_for_task_definition(placement_b)
+    task_b = project_b.tasks.find_by!(task_definition: placement_b)
     assert_equal task_a.shared_task_id, task_b.shared_task_id
 
     add_auth_header_for(user: student)
@@ -168,7 +200,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
     second_placement = ModuleTaskPlacement.add!(unit: second_unit, definition: definition, settings: placement_settings)
     BackfillModuleTasksJob.drain
-    task = project.tasks.find_by!(task_definition: placement)
+    task = project.task_for_task_definition(placement)
     shared = task.shared_task
     assert_equal definition, shared.task_definition
     assert_equal definition.unit, shared.project.unit
@@ -182,13 +214,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     add_auth_header_for(user: unit.main_convenor_user)
     delete_json "/api/units/#{unit.id}/task_definitions/#{placement.id}"
-    assert_equal 202, last_response.status, last_response.body
-    removal_args = RemoveModuleTaskPlacementJob.jobs.sole.fetch('args')
-    assert_equal [unit.id, placement.id, definition.id], removal_args
-    assert TaskDefinition.exists?(placement.id)
-    assert Task.exists?(task.id)
-    RemoveModuleTaskPlacementJob.drain
+    assert_equal 200, last_response.status, last_response.body
     assert_not TaskDefinition.exists?(placement.id)
+    assert_not Task.exists?(task.id)
     BackfillModuleTasksJob.new.perform(unit.id, [placement.id])
     assert_not project.tasks.exists?(task_definition_id: placement.id)
 
@@ -201,8 +229,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     add_auth_header_for(user: second_unit.main_convenor_user)
     delete_json "/api/units/#{second_unit.id}/task_definitions/#{second_placement.id}"
-    assert_equal 202, last_response.status, last_response.body
-    RemoveModuleTaskPlacementJob.drain
+    assert_equal 200, last_response.status, last_response.body
+    assert_not TaskDefinition.exists?(second_placement.id)
     second_project.update!(enrolled: true)
     add_auth_header_for(user: student)
     get "/api/module_tasks/#{shared.id}"
@@ -213,7 +241,6 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal shared.id, submission.reload.task_id
 
     placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
-    RemoveModuleTaskPlacementJob.new.perform(*removal_args)
     get "/api/module_tasks/#{shared.id}"
     assert_equal 200, last_response.status, last_response.body
     BackfillModuleTasksJob.drain
@@ -223,7 +250,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert replacement.all_comments.exists?(id: comment.id)
   end
 
-  def test_backfill_and_removal_block_each_other_until_their_jobs_finish
+  def test_backfill_blocks_inline_removal_until_it_finishes
     unit = create_empty_unit
     definition = create_module_task
     placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
@@ -233,17 +260,16 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     url = "/api/units/#{unit.id}/task_definitions/#{placement.id}"
     unrelated_url = "/api/units/#{unit.id}/task_definitions/#{unrelated.id}"
     backfill_job = BackfillModuleTasksJob.jobs.first
-    digest = backfill_job.fetch('lock_digest')
 
     delete_json url
     assert_equal 409, last_response.status, last_response.body
     assert_match 'already being updated', last_response_body['error']
-    assert_empty RemoveModuleTaskPlacementJob.jobs
+    assert TaskDefinition.exists?(placement.id)
 
     fail_backfill = lambda do |_worker, _args|
       delete_json url
       assert_equal 409, last_response.status, last_response.body
-      assert_empty RemoveModuleTaskPlacementJob.jobs
+      assert TaskDefinition.exists?(placement.id)
       raise ActiveRecord::RecordNotSaved, 'Backfill failed'
     end
     BackfillModuleTasksJob.stub(:execute_job, fail_backfill) do
@@ -252,30 +278,23 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     delete_json url
     assert_equal 409, last_response.status, last_response.body
-    assert_empty RemoveModuleTaskPlacementJob.jobs
     BackfillModuleTasksJob.process_job(backfill_job)
 
     delete_json url
-    assert_equal 202, last_response.status, last_response.body
-    assert_equal digest, RemoveModuleTaskPlacementJob.jobs.sole.fetch('lock_digest')
+    assert_equal 200, last_response.status, last_response.body
+    assert_not TaskDefinition.exists?(placement.id)
+
+    post_json "/api/units/#{unit.id}/module_task_definitions", { task_definition_ids: [definition.id] }
+    assert_equal 201, last_response.status, last_response.body
+    replacement = unit.task_definitions.find_by!(module_task_definition_id: definition.id)
+    assert_includes BackfillModuleTasksJob.jobs.pluck('args'), [unit.id, [replacement.id], definition.id]
+
+    delete_json unrelated_url
+    assert_equal 409, last_response.status, last_response.body
     BackfillModuleTasksJob.drain
     delete_json unrelated_url
-    assert_equal 202, last_response.status, last_response.body
-
-    import_url = "/api/units/#{unit.id}/module_task_definitions"
-    post_json import_url, { task_definition_ids: [definition.id] }
-    assert_equal 409, last_response.status, last_response.body
-    assert_match 'already being updated', last_response_body['error']
-    assert_empty BackfillModuleTasksJob.jobs
-
-    RemoveModuleTaskPlacementJob.drain
-    assert_not TaskDefinition.exists?(placement.id)
+    assert_equal 200, last_response.status, last_response.body
     assert_not TaskDefinition.exists?(unrelated.id)
-
-    post_json import_url, { task_definition_ids: [definition.id] }
-    assert_equal 201, last_response.status, last_response.body
-    assert_equal 1, BackfillModuleTasksJob.jobs.size
-    assert unit.task_definitions.exists?(module_task_definition_id: definition.id)
   ensure
     SidekiqUniqueJobs::Locksmith.new(backfill_job).unlock if backfill_job&.key?('lock_digest')
   end
@@ -287,7 +306,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     definition = create_module_task
     old_placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
     BackfillModuleTasksJob.drain
-    original_task = project.tasks.find_by!(task_definition: old_placement)
+    original_task = project.task_for_task_definition(old_placement)
     shared_task_id = original_task.shared_task_id
     comment = original_task.add_text_comment(student, 'Keep my module work')
 
@@ -314,6 +333,11 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal shared.id, task.shared_task_id
     assert_equal TaskStatus.complete, task.task_status
     assert_equal shared.completion_date, task.completion_date
+
+    new_student = FactoryBot.create(:user, :student)
+    new_project = unit.enrol_student(new_student, project.campus)
+    assert_not new_project.tasks.exists?(task_definition: placement)
+    assert_not definition.unit.projects.exists?(user: new_student)
   end
 
   def test_scorm_attempt_limit_is_shared_across_unit_placements
@@ -346,7 +370,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     first, second = Array.new(2) do
       unit = create_empty_unit
       placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
-      unit.enrol_student(student, nil).tasks.find_by!(task_definition: placement)
+      unit.enrol_student(student, nil).task_for_task_definition(placement)
     end
 
     request = first.apply_for_submission_access(student, 'Please allow me to submit early.')
@@ -374,7 +398,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
                                     ])
     placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
     project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
-    task = project.tasks.find_by!(task_definition: placement)
+    task = project.task_for_task_definition(placement)
     history = FactoryBot.create(:submission_history, task: task.shared_task)
     assessment = FactoryBot.create(:overseer_assessment, submission_history: history)
     done_path = task.zip_file_path_for_done_task

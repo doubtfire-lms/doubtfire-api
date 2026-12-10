@@ -210,7 +210,7 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
     placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: settings)
     student = FactoryBot.create(:user, :student)
     project = unit.enrol_student(student, nil)
-    task = project.tasks.find_by!(task_definition: placement)
+    task = project.task_for_task_definition(placement)
     comment = TaskComment.create!(task: task, user: student, recipient: unit.main_convenor_user,
                                   content_type: :image, attachment_extension: '.jpg')
     write_file(comment.attachment_path, File.binread(Rails.root.join('test_files/submissions/Deakin_Logo.jpeg')))

@@ -91,8 +91,7 @@ class TaskSubmissionDownloadTest < ActiveSupport::TestCase
     source = module_unit.task_definitions.create!(name: 'Intro to Git', abbreviation: 'GIT1', upload_requirements: [])
     settings = { target_grade: 0, weighting: 1, start_date: Date.current, target_date: Date.current + 1.week }
     definition = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: settings)
-    BackfillModuleTasksJob.drain
-    task = project.tasks.find_by!(task_definition: definition)
+    task = project.task_for_task_definition(definition)
     pdf_path = task.shared_task.final_pdf_path
     File.write(pdf_path, '%PDF-1.4 original submission')
 

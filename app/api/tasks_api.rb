@@ -70,6 +70,19 @@ class TasksApi < Grape::API
     present result, with: Entities::TaskEntity, student_view: current_user == project.student
   end
 
+  desc 'Open an imported module task for a student project'
+  post '/projects/:project_id/task_def_id/:task_definition_id/module_task' do
+    project = Project.find(params[:project_id])
+    unless project.enrolled? && authorise?(current_user, project, :get)
+      error!({ error: 'You do not have permission to access this project' }, 403)
+    end
+
+    definition = project.unit.task_definitions.where.not(module_task_definition_id: nil).find(params[:task_definition_id])
+    project.task_for_task_definition(definition)
+    result = project.task_details_for_shallow_serializer(current_user, task_definition_id: definition.id).first
+    present result, with: Entities::TaskEntity, in_project: true, student_view: current_user == project.student
+  end
+
   desc 'Pin a task to the user\'s task inbox'
   params do
     requires :id, type: Integer, desc: 'The ID of the task to be pinned'

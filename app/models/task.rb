@@ -197,26 +197,42 @@ class Task < ApplicationRecord
     task_definition&.module_source?
   end
 
-  def self.for_module_student!(definition, student)
+  def self.for_module_student!(definition, student, except_project_id: nil)
     storage_project = Project.for_module_student!(definition.unit, student)
-    storage_project.tasks.find_or_create_by!(task_definition: definition) { |task| task.task_status = TaskStatus.not_started }
-  rescue ActiveRecord::RecordInvalid => e
-    raise unless e.record.is_a?(Task) && e.record.errors.of_kind?(:task_definition_id, :taken)
+    shared = begin
+      storage_project.tasks.find_or_create_by!(task_definition: definition) { |task| task.task_status = TaskStatus.not_started }
+    rescue ActiveRecord::RecordInvalid => e
+      raise unless e.record.is_a?(Task) && e.record.errors.of_kind?(:task_definition_id, :taken)
 
-    storage_project.tasks.lock.find_by!(task_definition: definition)
+      storage_project.tasks.lock.find_by!(task_definition: definition)
+    end
+    shared.link_enrolled_module_projects!(except_project_id: except_project_id)
+    shared
   end
 
   def attach_shared_task
-    self.shared_task = Task.for_module_student!(task_definition.module_task_definition, student)
+    shared = Task.for_module_student!(task_definition.module_task_definition, student, except_project_id: project_id)
+    shared.lock! if new_record?
+    initialize_from_shared_task(shared)
+  end
+
+  def initialize_from_shared_task(shared)
+    self.shared_task = shared
     return unless new_record?
 
-    shared_task.lock!
-    self.task_status = shared_task.task_status
-    self.submission_date = shared_task.submission_date
-    self.completion_date = shared_task.completion_date
-    self.quality_pts = shared_task.quality_pts
-    self.assessment_date = shared_task.assessment_date
-    self.times_assessed = shared_task.times_assessed
+    self.task_status = shared.task_status
+    self.submission_date = shared.submission_date
+    self.completion_date = shared.completion_date
+    self.quality_pts = shared.quality_pts
+    self.assessment_date = shared.assessment_date
+    self.times_assessed = shared.times_assessed
+  end
+
+  def link_enrolled_module_projects!(except_project_id:)
+    projects_by_unit = Project.where(user_id: project.user_id, enrolled: true).where.not(id: except_project_id).index_by(&:unit_id)
+    task_definition.module_placements.where(unit_id: projects_by_unit.keys).find_each do |placement|
+      projects_by_unit.fetch(placement.unit_id).link_module_task!(placement, self)
+    end
   end
 
   def shared_task_matches_source

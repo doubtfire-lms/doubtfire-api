@@ -83,10 +83,8 @@ class ActiveSupport::TestCase
 
   teardown do
     Rails.cache.clear
-    [BackfillModuleTasksJob, RemoveModuleTaskPlacementJob].each do |job_class|
-      job_class.jobs.each do |job|
-        SidekiqUniqueJobs::Locksmith.new(job).unlock if job['lock_digest']
-      end
+    BackfillModuleTasksJob.jobs.each do |job|
+      SidekiqUniqueJobs::Locksmith.new(job).unlock if job['lock_digest']
     end
     Sidekiq::Job.clear_all
 
