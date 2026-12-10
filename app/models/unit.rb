@@ -3029,16 +3029,15 @@ class Unit < ApplicationRecord
                 'sq.tutorial_id',
                 'sq.tutorial_stream_id',
                 'task_statuses.id',
-                'project_id',
+                'tasks.project_id',
                 'tasks.id',
-                'task_definition_id',
+                'tasks.task_definition_id',
                 'task_definitions.start_date',
-                'status_id',
-                'completion_date',
-                'times_assessed',
-                'submission_date',
-                'grade',
-                'quality_pts'
+                'tasks.completion_date',
+                'tasks.times_assessed',
+                'tasks.submission_date',
+                'tasks.grade',
+                'tasks.quality_pts'
               )
     if my_tutorials_only
       unit_role = unit_role_for(user)
@@ -3090,7 +3089,7 @@ class Unit < ApplicationRecord
     get_all_tasks_for(user, my_students_only)
       .where(inbox_candidate, ids: inbox_statuses, user_id: user.id)
       .select(Arel.sql("#{inbox_date} AS waiting_since"))
-      .having("task_statuses.id IN (:ids) OR COUNT(task_pins.task_id) > 0 OR SUM(case when #{unread_comment} AND task_comments.id IS NOT NULL then COALESCE(task_similarity_stats.similarity_count, 1) else 0 end) > 0", ids: inbox_statuses)
+      .having("MAX(task_statuses.id) IN (:ids) OR COUNT(task_pins.task_id) > 0 OR SUM(case when #{unread_comment} AND task_comments.id IS NOT NULL then COALESCE(task_similarity_stats.similarity_count, 1) else 0 end) > 0", ids: inbox_statuses)
       .order(Arel.sql("pinned DESC, #{inbox_date} ASC, task_definition_id ASC, tasks.id ASC"))
   end
 

@@ -168,7 +168,7 @@ class PdfFileDownloadAuthorizationsController < ApplicationController
     {
       path: record.attachment_path,
       filename: record.attachment_file_name,
-      content_type: record.attachment_mime_type,
+      content_type: Rack::MediaType.type(record.attachment_mime_type),
       query: query
     }
   end
