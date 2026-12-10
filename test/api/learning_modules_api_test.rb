@@ -376,7 +376,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     request = first.apply_for_submission_access(student, 'Please allow me to submit early.')
     ExtensionComment.create!(task: first, user: student, recipient: first.tutor,
                              content_type: :extension, extension_weeks: 1)
-    assert second.all_comments.exists?(id: request.id)
+    assert_equal first.id, second.all_comments.find(request.id).serialize(student).fetch(:teaching_task_id)
 
     [first, second].each_with_index do |task, index|
       add_auth_header_for(user: task.unit.main_convenor_user)

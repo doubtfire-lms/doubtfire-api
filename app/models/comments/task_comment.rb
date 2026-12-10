@@ -103,14 +103,13 @@ class TaskComment < ApplicationRecord
   end
 
   def serialize(user)
-    {
+    json = {
       id: self.id,
       comment: self.comment,
       has_attachment: ["audio", "image", "pdf"].include?(self.content_type),
       type: self.content_type || "text",
       is_new: self.new_for?(user),
       reply_to_id: self.reply_to_id,
-      teaching_task_id: commentable_id_for_unit_request,
       author: {
         id: self.user.id,
         first_name: self.user.first_name,
@@ -126,6 +125,9 @@ class TaskComment < ApplicationRecord
       created_at: self.created_at,
       recipient_read_time: self.time_read_by(self.recipient),
     }
+    teaching_task_id = commentable_id_for_unit_request
+    json[:teaching_task_id] = teaching_task_id if teaching_task_id
+    json
   end
 
   def advance_read_cursor(user)

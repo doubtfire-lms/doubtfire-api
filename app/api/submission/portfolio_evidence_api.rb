@@ -93,7 +93,7 @@ module Submission
       # Rails authorises those requests via SubmissionDownloadAuthorizationsController,
       # then Caddy serves the PDF. This remains the direct-Rails fallback path.
       project = Project.eager_load(:unit).find(params[:id])
-      task_definition = project.unit.task_definitions.select(:id, :name, :abbreviation).find(params[:task_definition_id])
+      task_definition = project.unit.task_definitions.find(params[:task_definition_id])
 
       # check the user can put this task
       unless authorise? current_user, project, :get_submission
