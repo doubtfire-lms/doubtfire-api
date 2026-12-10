@@ -65,7 +65,6 @@ class TaskDefinition < ApplicationRecord
   before_validation :normalize_upload_requirement_keys
   before_destroy :ensure_not_used_as_prerequisite, prepend: true
   before_destroy :preserve_shared_tasks, prepend: true
-  before_destroy :lock_module_placement_for_destroy, if: :module_task_definition_id?, prepend: true
   before_destroy :delete_associated_files
 
   after_update :move_files_on_abbreviation_change, if: :saved_change_to_abbreviation?
@@ -290,11 +289,6 @@ class TaskDefinition < ApplicationRecord
         errors.add(:target_grade, "cannot exceed the target grade #{pr.task_definition.abbreviation} because this is a prerequisite")
       end
     end
-  end
-
-  def lock_module_placement_for_destroy
-    # Wait for any in-flight backfill before destroying the placement's tasks.
-    self.class.where(id: id).lock.pick(:id)
   end
 
   def preserve_shared_tasks

@@ -12,10 +12,10 @@ class ModuleTaskPlacement
       seen = {}
       options = settings.merge(tutorial_stream: settings[:tutorial_stream] || unit.tutorial_streams.first)
       definitions.each { |definition| add_with_prerequisites!(unit, definition, seen, options) }
-      placements = seen.values
-      placement_ids = placements.map(&:id)
-      ActiveRecord.after_all_transactions_commit { BackfillModuleTasksJob.perform_async(unit.id, placement_ids) }
-      placements
+      seen.each do |definition_id, placement|
+        BackfillModuleTasksJob.perform_async(unit.id, [placement.id], definition_id)
+      end
+      seen.values
     end
   end
 

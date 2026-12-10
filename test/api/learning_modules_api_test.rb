@@ -44,11 +44,10 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert(placements.all? { |placement| placement.target_grade == 1 && placement.group_set_id.nil? })
     assert_not project.tasks.where(task_definition_id: placements.select(:id)).exists?
     assert_not module_unit.projects.exists?(user: student)
-    args = BackfillModuleTasksJob.jobs.sole.fetch('args')
-    assert_equal unit.id, args.first
-    assert_equal placements.ids.sort, args.last.sort
+    jobs = BackfillModuleTasksJob.jobs.pluck('args')
+    assert_equal placements.map { |placement| [unit.id, [placement.id], placement.module_task_definition_id] }.sort, jobs.sort
     BackfillModuleTasksJob.drain
-    BackfillModuleTasksJob.new.perform(*args)
+    BackfillModuleTasksJob.new.perform(unit.id, placements.ids)
     assert_equal 2, project.tasks.where(task_definition_id: placements.select(:id)).count
     assert_equal 2, module_unit.projects.find_by!(user: student).tasks.count
 
@@ -72,7 +71,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 1, dependent.target_grade
   end
 
-  def test_bulk_import_saves_selected_tasks_and_prerequisites_with_one_backfill
+  def test_bulk_import_saves_selected_tasks_and_prerequisites_with_one_backfill_per_task
     unit = create_empty_unit
     student = FactoryBot.create(:user, :student)
     project = unit.enrol_student(student, unit.tutorials.first.campus)
@@ -97,9 +96,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
       assert_equal unit.end_date.to_date, placement.due_date.to_date
     end
     assert_not project.tasks.exists?
-    unit_id, ids = BackfillModuleTasksJob.jobs.sole.fetch('args')
-    assert_equal unit.id, unit_id
-    assert_equal placements.ids.sort, ids.sort
+    jobs = BackfillModuleTasksJob.jobs.pluck('args')
+    assert_equal placements.map { |placement| [unit.id, [placement.id], placement.module_task_definition_id] }.sort, jobs.sort
 
     BackfillModuleTasksJob.drain
     assert_equal 3, project.tasks.count
@@ -186,7 +184,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     delete_json "/api/units/#{unit.id}/task_definitions/#{placement.id}"
     assert_equal 202, last_response.status, last_response.body
     removal_args = RemoveModuleTaskPlacementJob.jobs.sole.fetch('args')
-    assert_equal [unit.id, placement.id], removal_args
+    assert_equal [unit.id, placement.id, definition.id], removal_args
     assert TaskDefinition.exists?(placement.id)
     assert Task.exists?(task.id)
     RemoveModuleTaskPlacementJob.drain
@@ -223,6 +221,57 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal shared.id, replacement.shared_task_id
     assert_equal TaskStatus.complete, replacement.task_status
     assert replacement.all_comments.exists?(id: comment.id)
+  end
+
+  def test_backfill_and_removal_block_each_other_until_their_jobs_finish
+    unit = create_empty_unit
+    definition = create_module_task
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    unrelated_definition = definition.unit.task_definitions.create!(name: 'Git branches', abbreviation: 'GIT2', upload_requirements: [])
+    unrelated = ModuleTaskPlacement.add!(unit: unit, definition: unrelated_definition, settings: placement_settings)
+    add_auth_header_for(user: unit.main_convenor_user)
+    url = "/api/units/#{unit.id}/task_definitions/#{placement.id}"
+    unrelated_url = "/api/units/#{unit.id}/task_definitions/#{unrelated.id}"
+    digest = BackfillModuleTasksJob.jobs.first.fetch('lock_digest')
+
+    delete_json url
+    assert_equal 409, last_response.status, last_response.body
+    assert_match 'already being updated', last_response_body['error']
+    assert_empty RemoveModuleTaskPlacementJob.jobs
+
+    # Exercise the race while the worker holds the lock, before its actual backfill.
+    execute = BackfillModuleTasksJob.method(:execute_job)
+    check_running_conflict = lambda do |worker, args|
+      delete_json url
+      assert_equal 409, last_response.status, last_response.body
+      assert_empty RemoveModuleTaskPlacementJob.jobs
+      execute.call(worker, args)
+    end
+    BackfillModuleTasksJob.stub(:execute_job, check_running_conflict) do
+      BackfillModuleTasksJob.perform_one
+    end
+
+    delete_json url
+    assert_equal 202, last_response.status, last_response.body
+    assert_equal digest, RemoveModuleTaskPlacementJob.jobs.sole.fetch('lock_digest')
+    BackfillModuleTasksJob.drain
+    delete_json unrelated_url
+    assert_equal 202, last_response.status, last_response.body
+
+    import_url = "/api/units/#{unit.id}/module_task_definitions"
+    post_json import_url, { task_definition_ids: [definition.id] }
+    assert_equal 409, last_response.status, last_response.body
+    assert_match 'already being updated', last_response_body['error']
+    assert_empty BackfillModuleTasksJob.jobs
+
+    RemoveModuleTaskPlacementJob.drain
+    assert_not TaskDefinition.exists?(placement.id)
+    assert_not TaskDefinition.exists?(unrelated.id)
+
+    post_json import_url, { task_definition_ids: [definition.id] }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal 1, BackfillModuleTasksJob.jobs.size
+    assert unit.task_definitions.exists?(module_task_definition_id: definition.id)
   end
 
   def test_enrolling_after_placement_inherits_completion

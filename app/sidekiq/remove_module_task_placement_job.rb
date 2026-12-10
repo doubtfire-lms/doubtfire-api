@@ -3,9 +3,14 @@
 class RemoveModuleTaskPlacementJob
   include Sidekiq::Job
 
-  sidekiq_options queue: 'parallel', lock: :until_executed
+  sidekiq_options queue: 'parallel',
+                  lock: :until_executed,
+                  lock_prefix: 'uniquejobs:module-placement',
+                  unique_across_workers: true,
+                  lock_args_method: ->(args) { args.values_at(0, 2) },
+                  on_conflict: :raise
 
-  def perform(unit_id, placement_id)
+  def perform(unit_id, placement_id, _definition_id = nil)
     unit = Unit.find_by(id: unit_id, learning_module: false)
     return unless unit
 

@@ -14,6 +14,10 @@ class TaskDefinitionsApi < Grape::API
     authenticated?
   end
 
+  rescue_from SidekiqUniqueJobs::Conflict do
+    error!({ error: 'This module task is already being updated. Try again when its job finishes.' }, 409)
+  end
+
   desc 'Add a new task definition to the given unit'
   params do
     requires :task_def, type: Hash do
@@ -334,9 +338,11 @@ class TaskDefinitionsApi < Grape::API
     end
 
     if task_def.module_task_definition_id?
-      error!({ error: TaskDefinition::PREREQUISITE_REMOVAL_ERROR }, 403) if task_def.used_as_prerequisite?
-
-      RemoveModuleTaskPlacementJob.perform_async(task_def.unit_id, task_def.id)
+      task_def.unit.with_lock do
+        task_def.reload
+        error!({ error: TaskDefinition::PREREQUISITE_REMOVAL_ERROR }, 403) if task_def.used_as_prerequisite?
+        RemoveModuleTaskPlacementJob.perform_async(task_def.unit_id, task_def.id, task_def.module_task_definition_id)
+      end
       status 202
     else
       task_def.destroy
