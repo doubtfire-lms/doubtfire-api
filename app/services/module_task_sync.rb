@@ -39,7 +39,13 @@ class ModuleTaskSync
 
   def self.status_for(task, shared_status)
     return shared_status unless shared_status == TaskStatus.ready_for_feedback
-    return shared_status if task.submission_date.blank? || task.submitted_before_due?
+    return task.task_status || TaskStatus.not_started unless task.submission_open?(on: task.submission_date&.to_date || Date.current)
+
+    submission_status_for(task)
+  end
+
+  def self.submission_status_for(task)
+    return TaskStatus.ready_for_feedback if task.submission_date.blank? || task.submitted_before_due?
 
     if task.unit.mark_late_submissions_as_assess_in_portfolio || task.task_definition.assess_in_portfolio_only
       TaskStatus.assess_in_portfolio

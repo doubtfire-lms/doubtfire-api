@@ -275,6 +275,92 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_not definition.unit.projects.exists?(user: student)
   end
 
+  def test_a_closed_module_placement_waits_for_a_new_submission
+    closed_unit, open_unit = Array.new(2) { create_empty_unit }
+    student = FactoryBot.create(:user, :student)
+    project = closed_unit.enrol_student(student, closed_unit.tutorials.first.campus)
+    project.update!(target_grade: 1)
+    open_project = open_unit.enrol_student(student, open_unit.tutorials.first.campus)
+    source = create_module_task
+    opening_date = Date.current + 1.day
+    placement = ModuleTaskPlacement.add!(unit: closed_unit, definition: source, settings: placement_settings.merge(submission_opens_on: opening_date))
+    open_placement = ModuleTaskPlacement.add!(unit: open_unit, definition: source, settings: placement_settings)
+    module_project = Project.for_module_student!(source.unit, student)
+
+    add_auth_header_for(user: student)
+    url = "/api/projects/#{module_project.id}/task_def_id/#{source.id}"
+    put_json url, { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response.body
+
+    task = project.tasks.find_by!(task_definition: placement)
+    open_task = open_project.tasks.find_by!(task_definition: open_placement)
+    shared = task.shared_task
+    assert_equal TaskStatus.ready_for_feedback, shared.task_status
+    assert_equal TaskStatus.not_started, task.task_status
+    assert_equal TaskStatus.ready_for_feedback, open_task.task_status
+    assert_not closed_unit.tasks_for_task_inbox(closed_unit.main_convenor_user).where(tasks: { id: task.id }).exists?
+
+    closed_url = "/api/projects/#{project.id}/task_def_id/#{placement.id}"
+    add_auth_header_for(user: closed_unit.main_convenor_user)
+    post_json "#{closed_url}/comments", { comment: 'Please update your solution.' }
+    assert_equal 201, last_response.status, last_response.body
+    put_json closed_url, { trigger: 'fix' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal TaskStatus.fix_and_resubmit, shared.reload.task_status
+    assert_equal TaskStatus.fix_and_resubmit, task.reload.task_status
+    assert_equal TaskStatus.fix_and_resubmit, open_task.reload.task_status
+
+    add_auth_header_for(user: student)
+    put_json closed_url, { trigger: 'ready_for_feedback' }
+    assert_equal 403, last_response.status, last_response.body
+    assert_match(/Submissions open on/, last_response_body.fetch('error'))
+
+    put_json "/api/projects/#{open_project.id}/task_def_id/#{open_placement.id}", { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal TaskStatus.ready_for_feedback, shared.reload.task_status
+    assert_equal TaskStatus.ready_for_feedback, open_task.reload.task_status
+    assert_equal TaskStatus.fix_and_resubmit, task.reload.task_status
+    assert_not closed_unit.tasks_for_task_inbox(closed_unit.main_convenor_user).where(tasks: { id: task.id }).exists?
+
+    travel_to(opening_date.in_time_zone + 1.hour) do
+      assert_equal TaskStatus.fix_and_resubmit, task.reload.task_status
+      put_json url, { trigger: 'ready_for_feedback' }
+
+      assert_equal 200, last_response.status, last_response.body
+      assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
+      assert closed_unit.tasks_for_task_inbox(closed_unit.main_convenor_user).where(tasks: { id: task.id }).exists?
+      assert_equal shared.reload.submission_date, task.submission_date
+      assert_equal 3, shared.task_submissions.count
+    end
+  end
+
+  def test_a_tutor_can_upload_before_a_module_placement_opens
+    unit = create_empty_unit
+    tutor = FactoryBot.create(:user, :tutor)
+    unit.employ_staff(tutor, Role.tutor)
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings.merge(submission_opens_on: Date.tomorrow))
+    task = project.task_for_task_definition(placement)
+    url = "/api/projects/#{project.id}/task_def_id/#{placement.id}/submission"
+    file_path = Rails.root.join('test_files/submissions/1.2P.pdf')
+
+    add_auth_header_for(user: student)
+    post url, { file0: Rack::Test::UploadedFile.new(file_path, 'application/pdf') }
+    assert_equal 403, last_response.status, last_response.body
+    assert_match(/Submissions open on/, last_response_body.fetch('error'))
+
+    add_auth_header_for(user: tutor)
+    post url, { file0: Rack::Test::UploadedFile.new(file_path, 'application/pdf'), accepted_tii_eula: false }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
+    assert_equal TaskStatus.ready_for_feedback, task.shared_task.task_status
+    assert_includes AcceptSubmissionJob.jobs.pluck('args'), [task.id, tutor.id, false, false]
+  ensure
+    FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
+  end
+
   def test_importing_a_dependant_while_its_prerequisite_is_backfilling
     unit = create_empty_unit
     prerequisite = create_module_task

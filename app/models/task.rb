@@ -605,9 +605,9 @@ class Task < ApplicationRecord
   end
 
   # Submissions open on the configured date, or earlier with tutor approval.
-  def submission_open?
+  def submission_open?(on: Date.current)
     opens_on = task_definition.submission_opens_on
-    opens_on.nil? || Date.current >= opens_on || submission_access_granted?
+    opens_on.nil? || on >= opens_on || submission_access_granted?
   end
 
   # Check eligibility before creating a request.
@@ -873,7 +873,14 @@ class Task < ApplicationRecord
     claim
   end
 
-  def transition_assignment_allowed?(by_user, role, system_transition)
+  def transition_assignment_allowed?(by_user, role, system_transition, status:)
+    if shared_task_id? && !role.in?(%i[tutor admin]) &&
+       [TaskStatus.ready_for_feedback, TaskStatus.assess_in_portfolio].include?(status) &&
+       (opening_error = submission_not_open_error)
+      errors.add(:task_status, opening_error)
+      return false
+    end
+
     return true if system_transition
 
     # Stream locking restricts who may assess the task, not who may submit it
@@ -940,12 +947,12 @@ class Task < ApplicationRecord
     # Protect closed states from student changes
     return nil if [:student, :group_member].include?(role) && task_submission_closed?
 
-    return nil unless transition_assignment_allowed?(by_user, role, system_transition)
     #
     # State transitions based upon the trigger
     #
 
     status = TaskStatus.status_for_name(trigger)
+    return nil unless transition_assignment_allowed?(by_user, role, system_transition, status: status)
 
     case status
     when nil
@@ -1065,7 +1072,7 @@ class Task < ApplicationRecord
       role.in?([:tutor, :admin]) &&
         task.task_status != TaskStatus.ready_for_feedback &&
         task.submission_date.present? && task.has_pdf &&
-        task.transition_assignment_allowed?(by_user, role, false)
+        task.transition_assignment_allowed?(by_user, role, false, status: TaskStatus.ready_for_feedback)
     end
     return nil unless eligible
 
@@ -1295,7 +1302,7 @@ class Task < ApplicationRecord
   def submit(by_user, submit_date = Time.zone.now)
     return submit_shared_task(by_user, submit_date) if shared_task
 
-    if self.task_status != TaskStatus.ready_for_feedback || self.submission_date.nil?
+    if module_source? || self.task_status != TaskStatus.ready_for_feedback || self.submission_date.nil?
       self.submission_date = submit_date
     end
 
@@ -1335,7 +1342,7 @@ class Task < ApplicationRecord
   def submit_shared_task(by_user, submit_date)
     self.submission_date = submit_date
     add_status_comment(by_user, TaskStatus.ready_for_feedback)
-    self.task_status = ModuleTaskSync.status_for(self, TaskStatus.ready_for_feedback)
+    self.task_status = ModuleTaskSync.submission_status_for(self)
     add_status_comment(tutor, task_status) unless ready_for_feedback?
     save!
     TaskEngagement.create!(task: self, engagement_time: Time.zone.now, engagement: task_status.name)
@@ -2134,6 +2141,9 @@ class Task < ApplicationRecord
       # Deletion checks the queue and stored work under this same definition lock.
       task_definition.lock!
       reload
+      if !role_for(current_user).in?(%i[tutor admin]) && (opening_error = submission_not_open_error)
+        ui.error!({ 'error' => opening_error }, 403)
+      end
     end
 
     # Ensure there is not a submission already in process
