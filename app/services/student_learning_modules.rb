@@ -26,6 +26,31 @@ class StudentLearningModules
                        .transform_values { |entries| entries.map(&:last).uniq }
   end
 
+  def comment_task(task, reply_to: nil)
+    return task unless task.module_source?
+
+    teaching_projects = projects.preload(:unit).index_by(&:unit_id)
+    placements = TaskDefinition.where(module_task_definition_id: task.task_definition_id, unit_id: teaching_projects.keys)
+                               .order(:unit_id).index_by(&:unit_id)
+    reply_unit_id = reply_to&.teaching_task&.project&.unit_id
+    submission_unit_id = task.task_submissions.where(source_unit_id: placements.keys)
+                             .order(submission_time: :desc, id: :desc).pick(:source_unit_id)
+
+    [reply_unit_id, submission_unit_id, *placements.keys].compact.uniq.each do |unit_id|
+      placement = placements[unit_id]
+      next unless placement
+
+      project = teaching_projects.fetch(unit_id)
+      tutor = project.tutor_for(placement)
+      next if tutor.nil? || tutor == @user
+
+      linked_task = project.link_module_task!(placement, task)
+      return linked_task if linked_task
+    end
+
+    nil
+  end
+
   private
 
   def projects

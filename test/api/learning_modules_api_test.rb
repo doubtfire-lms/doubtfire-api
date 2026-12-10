@@ -314,7 +314,11 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     post_json "#{url}/comments", { comment: 'My module comment' }
     assert_equal 201, last_response.status, last_response.body
-    assert teaching_task.all_comments.exists?(comment: 'My module comment')
+    comment = teaching_task.all_comments.find(last_response_body.fetch('id'))
+    assert_equal task, comment.task
+    assert_equal teaching_task, comment.teaching_task
+    assert_equal teaching_task.tutor, comment.recipient
+    assert teaching_unit.tasks_for_task_inbox(teaching_task.tutor).where(tasks: { id: teaching_task.id }).exists?
 
     put_json url, { trigger: 'ready_for_feedback' }
     assert_equal 200, last_response.status, last_response.body
@@ -326,6 +330,58 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     task.reload
     assert_nil task.target_start_date
     assert_nil task.target_due_date
+  end
+
+  def test_module_comments_follow_the_original_unit_or_latest_teaching_submission
+    student = FactoryBot.create(:user, :student)
+    source = create_module_task
+    first, second = Array.new(2) do
+      unit = create_empty_unit
+      project = unit.enrol_student(student, unit.tutorials.first.campus)
+      project.update!(target_grade: 1)
+      placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: placement_settings)
+      project.task_for_task_definition(placement)
+    end
+    shared = first.shared_task
+    shared.task_submissions.create!(submission_time: Time.current, source_unit: second.unit)
+    earlier_comment = first.add_text_comment(first.tutor, 'Check your output')
+    add_auth_header_for(user: student)
+    base_url = "/api/projects/#{shared.project_id}/task_def_id"
+
+    post_json "#{base_url}/#{source.id}/comments", { comment: 'Can you review my submission?' }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal second, shared.comments.find(last_response_body.fetch('id')).teaching_task
+
+    post_json "#{base_url}/#{source.id}/comments", { comment: 'Thanks for the feedback', reply_to_id: earlier_comment.id }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal first, shared.comments.find(last_response_body.fetch('id')).teaching_task
+
+    optional = source.unit.task_definitions.create!(name: 'Extra practice', abbreviation: 'GIT2', upload_requirements: [])
+    post_json "#{base_url}/#{optional.id}/comments", { comment: 'Can anyone review this?' }
+    assert_equal 422, last_response.status, last_response.body
+    assert_match(/No active teaching unit/, last_response_body.fetch('error'))
+    assert_not TaskComment.exists?(task_id: optional.tasks.select(:id))
+  end
+
+  def test_module_submission_notes_go_to_teaching_staff
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    project.update!(target_grade: 1)
+    source = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: placement_settings)
+    shared = Task.for_module_student!(source, student)
+    task = project.tasks.find_by!(task_definition: placement)
+    file = Rack::Test::UploadedFile.new(Rails.root.join('test_files/submissions/1.2P.pdf'), 'application/pdf')
+    add_auth_header_for(user: student)
+
+    post "/api/projects/#{shared.project_id}/task_def_id/#{source.id}/submission", { file0: file, comment: 'Please check my answer' }
+    assert_equal 201, last_response.status, last_response.body
+    comment = shared.comments.find_by!(comment: 'Please check my answer')
+    assert_equal task, comment.teaching_task
+    assert_equal task.tutor, comment.recipient
+  ensure
+    FileUtils.rm_rf(shared.student_work_dir(:new, false)) if shared
   end
 
   def test_a_module_with_only_above_target_tasks_is_hidden

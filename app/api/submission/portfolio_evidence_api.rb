@@ -81,7 +81,12 @@ module Submission
         error!({ error: 'Please provide a comment requesting specific feedback on your submission.' }, 422)
       end
 
-      task.add_text_comment(current_user, comment) if comment.present?
+      if comment.present?
+        comment_task = StudentLearningModules.new(current_user).comment_task(task)
+        error!({ error: 'No active teaching unit can receive comments on this module task.' }, 422) unless comment_task
+
+        comment_task.add_text_comment(current_user, comment)
+      end
 
       alignments = params[:alignment_data]
       upload_reqs = task.upload_requirements
