@@ -270,7 +270,8 @@ class Task < ApplicationRecord
   def module_unit_statuses
     return [] unless shared_task
 
-    shared_task.module_placements.includes(:task_status, :task_definition, project: :unit).map do |linked_task|
+    shared_task.module_placements.joins(:project).where(projects: { enrolled: true })
+               .includes(:task_status, :task_definition, project: :unit).map do |linked_task|
       {
         unit_id: linked_task.unit.id,
         unit_code: linked_task.unit.code,

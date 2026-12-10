@@ -6,21 +6,18 @@ class ModuleTaskPlacement
 
     unit.with_lock do
       seen = {}
-      add_with_prerequisites!(unit, definition, seen, settings.merge(tutorial_stream: settings[:tutorial_stream] || unit.tutorial_streams.first))
+      placement = add_with_prerequisites!(unit, definition, seen, settings.merge(tutorial_stream: settings[:tutorial_stream] || unit.tutorial_streams.first))
+      placement_ids = seen.values.map(&:id)
+      ActiveRecord.after_all_transactions_commit { BackfillModuleTasksJob.perform_async(unit.id, placement_ids) }
+      placement
     end
   end
 
   def self.add_with_prerequisites!(unit, definition, seen, options)
     return seen[definition.id] if seen.key?(definition.id)
 
-    placement = unit.task_definitions.find_by(module_task_definition: definition)
-    if placement.nil?
-      placement = unit.task_definitions.create!(options.merge(module_task_definition: definition))
-      unit.projects.find_each do |project|
-        next if project.task_for_task_definition(placement)
-
-        raise ActiveRecord::RecordNotSaved, "Could not create module task for project #{project.id}"
-      end
+    placement = unit.task_definitions.find_or_create_by!(module_task_definition: definition) do |task_definition|
+      task_definition.assign_attributes(options)
     end
     seen[definition.id] = placement
 

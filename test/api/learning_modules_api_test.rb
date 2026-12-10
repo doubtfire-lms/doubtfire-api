@@ -42,7 +42,15 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     placements = unit.task_definitions.where(module_task_definition_id: [first, second])
     assert_equal 2, placements.count
     assert(placements.all? { |placement| placement.target_grade == 1 && placement.group_set_id.nil? })
+    assert_not project.tasks.where(task_definition_id: placements.select(:id)).exists?
+    assert_not module_unit.projects.exists?(user: student)
+    args = BackfillModuleTasksJob.jobs.sole.fetch('args')
+    assert_equal unit.id, args.first
+    assert_equal placements.ids.sort, args.last.sort
+    BackfillModuleTasksJob.drain
+    BackfillModuleTasksJob.new.perform(*args)
     assert_equal 2, project.tasks.where(task_definition_id: placements.select(:id)).count
+    assert_equal 2, module_unit.projects.find_by!(user: student).tasks.count
 
     dependent = placements.find_by!(module_task_definition_id: second)
     prerequisite = dependent.task_prerequisites.sole
@@ -117,11 +125,14 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   end
 
   def test_shared_work_survives_removing_the_last_placement
-    unit = create_empty_unit
+    unit, second_unit = Array.new(2) { create_empty_unit }
     student = FactoryBot.create(:user, :student)
     project = unit.enrol_student(student, unit.tutorials.first.campus)
+    second_project = second_unit.enrol_student(student, second_unit.tutorials.first.campus)
     definition = create_module_task
     placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    second_placement = ModuleTaskPlacement.add!(unit: second_unit, definition: definition, settings: placement_settings)
+    BackfillModuleTasksJob.drain
     task = project.tasks.find_by!(task_definition: placement)
     shared = task.shared_task
     assert_equal definition, shared.task_definition
@@ -133,11 +144,37 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     comment = task.add_text_comment(student, 'My work from this unit')
     submission = shared.task_submissions.create!(submission_time: Time.current, source_unit: unit)
     shared.update!(task_status: TaskStatus.complete, completion_date: Date.current)
-    task.destroy!
 
+    add_auth_header_for(user: unit.main_convenor_user)
+    delete_json "/api/units/#{unit.id}/task_definitions/#{placement.id}"
+    assert_equal 200, last_response.status, last_response.body
+    BackfillModuleTasksJob.new.perform(unit.id, [placement.id])
+    assert_not project.tasks.exists?(task_definition_id: placement.id)
+
+    add_auth_header_for(user: student)
+    get "/api/module_tasks/#{shared.id}"
+    assert_equal 200, last_response.status, last_response.body
+    second_project.update!(enrolled: false)
+    get "/api/module_tasks/#{shared.id}"
+    assert_equal 403, last_response.status, last_response.body
+
+    add_auth_header_for(user: second_unit.main_convenor_user)
+    delete_json "/api/units/#{second_unit.id}/task_definitions/#{second_placement.id}"
+    assert_equal 200, last_response.status, last_response.body
+    second_project.update!(enrolled: true)
+    add_auth_header_for(user: student)
+    get "/api/module_tasks/#{shared.id}"
+    assert_equal 403, last_response.status, last_response.body
+
+    assert_not shared.reload.project.reload.enrolled?
     assert_equal shared.id, comment.reload.task_id
     assert_equal shared.id, submission.reload.task_id
-    replacement = project.task_for_task_definition(placement)
+
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    get "/api/module_tasks/#{shared.id}"
+    assert_equal 200, last_response.status, last_response.body
+    BackfillModuleTasksJob.drain
+    replacement = project.tasks.find_by!(task_definition: placement)
     assert_equal shared.id, replacement.shared_task_id
     assert_equal TaskStatus.complete, replacement.task_status
     assert replacement.all_comments.exists?(id: comment.id)
