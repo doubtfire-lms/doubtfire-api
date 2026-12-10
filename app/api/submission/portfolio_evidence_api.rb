@@ -222,17 +222,16 @@ module Submission
         error!({ error: "A submission for this task definition have never been created" }, 401)
       end
 
-      oa_id = timestamp = params[:oa_id]
-
-      oa = OverseerAssessment
-           .where(submission_history_id: task.related_submission_histories.select(:id))
-           .find(oa_id)
-      response = oa.send_to_overseer
-      if response[:error].present?
-        error!({ error: response[:error] }, 403)
+      assessment = OverseerAssessment
+                   .where(submission_history_id: task.related_submission_histories.select(:id))
+                   .find(params[:oa_id])
+      assessment_task = task.shared_task_id.present? ? task : assessment.task
+      result = assessment.send_to_overseer(task: assessment_task)
+      if result.is_a?(Hash) && result[:error].present?
+        error!({ error: result[:error] }, 403)
       end
 
-      present response[:comment].serialize(current_user), with: Grape::Presenters::Presenter
+      present assessment, with: Entities::OverseerAssessmentEntity
     end
 
     desc 'Get the result of the submission of a task made at the given timestamp'

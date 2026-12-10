@@ -139,7 +139,7 @@ class PdfFileDownloadAuthorizationsController < ApplicationController
     task = project.task_for_task_definition(task_definition)
     return :not_found unless task
 
-    comment = task.comments.find_by(id: route[:comment_id])
+    comment = task.all_comments.find_by(id: route[:comment_id])
     return :not_found unless comment && %w[audio image pdf].include?(comment.content_type)
 
     SessionTracker.record_assessment_activity(

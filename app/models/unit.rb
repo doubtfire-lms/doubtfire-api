@@ -2714,7 +2714,7 @@ class Unit < ApplicationRecord
   # Create a temp zip file with all submission PDFs for a task
   #
   def task_submissions_pdf_zip_path(current_user, td)
-    FileHelper.tmp_file("submissions-#{code}-#{td.abbreviation}-#{current_user.username}-pdfs.zip")
+    FileHelper.tmp_file("submissions-#{code}-#{id}-#{td.abbreviation}-#{current_user.username}-pdfs.zip")
   end
 
   def task_submissions_cache_current?(path, td)
@@ -2729,15 +2729,6 @@ class Unit < ApplicationRecord
     result = task_submissions_pdf_zip_path(current_user, td)
 
     tasks_with_files = td.related_tasks_with_files
-    if task_submissions_cache_current?(result, td)
-      progress_callback&.call(
-        message: "Initialising submission pdfs download",
-        total_rows: tasks_with_files.count,
-        rows_processed: tasks_with_files.count
-      )
-      return result
-    end
-
     zip_root_path = "#{td.abbreviation}-pdfs"
     pdf_entries = tasks_with_files.each_with_object({}) do |task, entries|
       path_part = if td.is_group_task? && task.group
@@ -2750,6 +2741,14 @@ class Unit < ApplicationRecord
     end
 
     total_pdfs = pdf_entries.count
+    if task_submissions_cache_current?(result, td)
+      cached_at = File.mtime(result)
+      if pdf_entries.values.all? { |path| File.file?(path) && File.mtime(path) <= cached_at }
+        progress_callback&.call(message: 'Initialising submission PDFs download', total_rows: total_pdfs, rows_processed: total_pdfs)
+        return result
+      end
+    end
+
     progress_callback&.call(
       message: "Adding submission PDFs to archive",
       total_rows: total_pdfs,
@@ -2787,7 +2786,7 @@ class Unit < ApplicationRecord
   # Create a temp zip file with all submissions for a task
   #
   def task_submissions_zip_path(current_user, td)
-    FileHelper.tmp_file("submissions-#{code}-#{td.abbreviation}-#{current_user.username}-named-files.zip")
+    FileHelper.tmp_file("submissions-#{code}-#{id}-#{td.abbreviation}-#{current_user.username}-named-files.zip")
   end
 
   def get_task_submissions_zip(current_user, td, progress_callback: nil)
@@ -2968,14 +2967,20 @@ class Unit < ApplicationRecord
       .select('tutorials.tutorial_stream_id as tutorial_stream_id', 'tutorials.id as tutorial_id', 'project_id', 'tutorials.unit_role_id as unit_role_id').to_sql
   end
 
+  # Shared comments live on the module task, while each request belongs to its teaching placement.
+  def task_comment_matches_placement(table)
+    "#{table}.task_id = COALESCE(tasks.shared_task_id, tasks.id) " \
+      "AND (tasks.shared_task_id IS NULL OR (#{table}.commentable_type = 'Task' AND #{table}.commentable_id = tasks.id))"
+  end
+
   # SQL condition for comments that count towards staff unread counts
   def staff_inbox_comment_condition(table)
     staff_attention = TaskComment.attention_audiences.fetch('staff')
-    "(#{table}.attention_audience IS NULL OR #{table}.attention_audience = #{staff_attention}) " \
+    "#{task_comment_matches_placement(table)} " \
+      "AND (#{table}.attention_audience IS NULL OR #{table}.attention_audience = #{staff_attention}) " \
       "AND (#{table}.type IS NULL OR #{table}.type <> 'TaskStatusComment') " \
       "AND (#{table}.content_type IS NULL OR (#{table}.content_type <> 'plan' " \
-      "AND #{table}.content_type <> 'discussed_in_class')) " \
-      "AND (tasks.shared_task_id IS NULL OR (#{table}.commentable_type = 'Task' AND #{table}.commentable_id = tasks.id))"
+      "AND #{table}.content_type <> 'discussed_in_class'))"
   end
 
   #
@@ -2996,7 +3001,7 @@ class Unit < ApplicationRecord
               joins("LEFT JOIN comment_read_cursors crc ON crc.task_id = COALESCE(tasks.shared_task_id, tasks.id) AND crc.user_id = #{user.id.to_i}").
               joins('LEFT JOIN comment_read_cursors tutor_crc ON tutor_crc.task_id = COALESCE(tasks.shared_task_id, tasks.id) ' \
                     'AND tutor_crc.user_id = task_tutor_roles.user_id').
-              joins("LEFT JOIN task_comments ON task_comments.task_id = COALESCE(tasks.shared_task_id, tasks.id) AND #{staff_inbox_comment_condition('task_comments')}").
+              joins("LEFT JOIN task_comments ON #{staff_inbox_comment_condition('task_comments')}").
               joins("LEFT JOIN task_pins ON task_pins.task_id = tasks.id AND task_pins.user_id = #{user.id}").
               joins("LEFT JOIN (#{similarity_stats}) task_similarity_stats ON task_similarity_stats.task_id = tasks.id").
               select(
@@ -3078,11 +3083,10 @@ class Unit < ApplicationRecord
     # Skip tasks that cannot match the HAVING below before their comments are joined
     inbox_candidate = 'tasks.task_status_id IN (:ids) ' \
                       'OR EXISTS (SELECT 1 FROM task_pins inbox_pins WHERE inbox_pins.task_id = tasks.id AND inbox_pins.user_id = :user_id) ' \
-                      'OR EXISTS (SELECT 1 FROM task_comments unread_comments WHERE unread_comments.task_id = COALESCE(tasks.shared_task_id, tasks.id) ' \
+                      "OR EXISTS (SELECT 1 FROM task_comments unread_comments WHERE #{staff_inbox_comment_condition('unread_comments')} " \
                       'AND unread_comments.id > COALESCE(crc.last_read_comment_id, 0) ' \
                       'AND unread_comments.id > COALESCE(tutor_crc.last_read_comment_id, 0) ' \
-                      'AND unread_comments.user_id <> :user_id ' \
-                      "AND #{staff_inbox_comment_condition('unread_comments')})"
+                      'AND unread_comments.user_id <> :user_id)'
     get_all_tasks_for(user, my_students_only)
       .where(inbox_candidate, ids: inbox_statuses, user_id: user.id)
       .select(Arel.sql("#{inbox_date} AS waiting_since"))
@@ -3637,7 +3641,7 @@ class Unit < ApplicationRecord
         end
 
         new_comment = task_entry['new comment'].to_s.strip
-        last_comment = task.comments.last&.comment.to_s.strip
+        last_comment = task.shared_work_task.comments.last&.comment.to_s.strip
         if new_comment.present? && last_comment != new_comment
           task.add_text_comment user, new_comment
           comment_added = true

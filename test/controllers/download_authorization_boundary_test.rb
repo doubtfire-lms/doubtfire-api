@@ -203,6 +203,30 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
     unit&.destroy
   end
 
+  def test_shared_module_comment_attachment_is_served_through_the_teaching_task
+    source = create_module_task
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, stream_count: 0)
+    settings = { target_grade: 0, weighting: 1, start_date: Date.current, target_date: 1.week.from_now }
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: settings)
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, nil)
+    task = project.tasks.find_by!(task_definition: placement)
+    comment = TaskComment.create!(task: task, user: student, recipient: unit.main_convenor_user,
+                                  content_type: :image, attachment_extension: '.jpg')
+    write_file(comment.attachment_path, File.binread(Rails.root.join('test_files/submissions/Deakin_Logo.jpeg')))
+    assert_equal task.shared_task_id, comment.task_id
+
+    add_auth_header_for(user: student)
+    request_internal_download(
+      '/api/internal/downloads/pdf-file',
+      "/api/projects/#{project.id}/task_def_id/#{placement.id}/comments/#{comment.id}?as_attachment=false"
+    )
+
+    assert_equal 200, last_response.status
+    assert_equal 'image/jpeg', last_response.headers['X-OnTrack-Content-Type']
+    assert_safe_relative_file_header(comment.attachment_path)
+  end
+
   def test_unit_content_download_requires_content_cookie_and_confines_the_file
     unit, site = create_content_site
     content_token = unit.main_convenor_user.generate_content_authentication_token!
@@ -262,9 +286,9 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
   end
 
   def test_versioned_module_site_assets_require_access_to_an_importing_unit
-    module_unit = Unit.create!(learning_module: true, active: false, name: 'Git basics', code: 'GIT', description: 'Git basics')
+    source = create_module_task
+    module_unit = source.unit
     _, site = create_content_site(module_unit)
-    source = module_unit.task_definitions.create!(name: 'Intro to Git', abbreviation: 'MT1', upload_requirements: [])
     module_unit.unit_content_links.create!(unit_content_site: site, context_type: 'task_definition', context_key: source.abbreviation, route: '/')
     style_path = File.join(site.served_dir, '_astro', 'site.css')
     stylesheet = 'body { color: black }'
@@ -437,6 +461,11 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
     task_definition = unit.task_definitions.first
     task = project.task_for_task_definition(task_definition)
     [unit, project, task_definition, task]
+  end
+
+  def create_module_task
+    unit = Unit.create!(learning_module: true, active: false, name: 'Git basics', code: 'GIT', description: 'Git basics')
+    unit.task_definitions.create!(name: 'Intro to Git', abbreviation: 'MT1', upload_requirements: [])
   end
 
   def create_content_site(unit = FactoryBot.create(:unit, with_students: false, task_count: 0, stream_count: 0))

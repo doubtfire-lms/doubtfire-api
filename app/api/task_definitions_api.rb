@@ -578,7 +578,7 @@ class TaskDefinitionsApi < Grape::API
     result = unit.student_tasks
                  .joins(:project)
                  .joins(:task_status)
-                 .joins("LEFT JOIN task_comments ON task_comments.task_id = tasks.id AND (task_comments.type IS NULL OR task_comments.type <> 'TaskStatusComment')")
+                 .joins("LEFT JOIN task_comments ON #{unit.task_comment_matches_placement('task_comments')} AND task_comments.type IN ('ExtensionComment', 'SubmissionComment')")
                  .joins("LEFT OUTER JOIN (#{subquery}) as sq ON sq.project_id = projects.id")
                  .joins('LEFT OUTER JOIN task_similarities ON tasks.id = task_similarities.task_id')
                  .joins("LEFT JOIN task_pins ON task_pins.task_id = tasks.id AND task_pins.user_id = #{current_user.id}")

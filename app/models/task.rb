@@ -1775,7 +1775,7 @@ class Task < ApplicationRecord
 
     def init(task, is_retry)
       @task = task
-      @submission_date = task.submission_date || task.file_uploaded_at || task.task_submissions.maximum(:submission_time)
+      @submission_date = task.submission_date || task.file_uploaded_at || task.submission_records.maximum(:submission_time)
       @files = task.in_process_files_for_task(is_retry)
       @image_path = LatexHelper::LATEX_ASSET_IMAGE_PATH
       @institution_name = Doubtfire::Application.config.institution[:name]

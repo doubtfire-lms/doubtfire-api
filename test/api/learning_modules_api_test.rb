@@ -182,6 +182,70 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_includes last_response.body, 'Attempt limit has been reached'
   end
 
+  def test_staff_task_list_reads_shared_requests_from_their_own_placement
+    student = FactoryBot.create(:user, :student)
+    definition = create_module_task
+    first, second = Array.new(2) do
+      unit = create_empty_unit
+      placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+      unit.enrol_student(student, nil).tasks.find_by!(task_definition: placement)
+    end
+
+    request = first.apply_for_submission_access(student, 'Please allow me to submit early.')
+    ExtensionComment.create!(task: first, user: student, recipient: first.tutor,
+                             content_type: :extension, extension_weeks: 1)
+    assert second.all_comments.exists?(id: request.id)
+
+    [first, second].each_with_index do |task, index|
+      add_auth_header_for(user: task.unit.main_convenor_user)
+      get "/api/units/#{task.unit.id}/task_definitions/#{task.task_definition_id}/tasks"
+
+      assert_equal 200, last_response.status, last_response.body
+      entry = last_response_body.sole
+      assert_equal 1 - index, entry['has_extensions']
+      assert_equal 1 - index, entry['has_submission_requests']
+    end
+  end
+
+  def test_shared_overseer_retry_uses_the_teaching_task_and_its_image
+    unit = create_empty_unit
+    image = FactoryBot.create(:overseer_image)
+    unit.update!(assessment_enabled: true, overseer_image: image)
+    definition = create_module_task(assessment_enabled: true, upload_requirements: [
+                                      { 'key' => 'file0', 'name' => 'source.rb', 'type' => 'code', 'submission_history' => true }
+                                    ])
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
+    task = project.tasks.find_by!(task_definition: placement)
+    history = FactoryBot.create(:submission_history, task: task.shared_task)
+    assessment = FactoryBot.create(:overseer_assessment, submission_history: history)
+    done_path = task.zip_file_path_for_done_task
+    FileUtils.mkdir_p([history.output_path, File.dirname(done_path)])
+    Zip::File.open(history.archive_file_name, create: true) do |zip|
+      zip.get_output_stream("#{history.submission_entry_prefix}000-code.rb") { |entry| entry.write('Student submission') }
+    end
+    FileUtils.cp(history.archive_file_name, done_path)
+
+    enqueue = lambda do |task_id, _output, image_tag, *arguments|
+      assert_equal task.id, task_id
+      assert_equal image.tag, image_tag
+      assert_equal assessment.id, arguments.last
+      'queued-job-id'
+    end
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    AcceptOverseerJob.stub(:perform_async, enqueue) do
+      put_json "/api/projects/#{project.id}/task_def_id/#{placement.id}/overseer_assessment/#{assessment.id}/trigger", {}
+    end
+
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal assessment.id, last_response_body['id']
+    assert_equal task.shared_task_id, last_response_body['task_id']
+  ensure
+    FileUtils.rm_f(history.archive_file_name) if history
+    FileUtils.rm_f(done_path) if done_path
+  end
+
   def test_students_can_download_task_resources_but_cannot_download_assessment_resources
     unit = create_empty_unit
     student = FactoryBot.create(:user, :student)
