@@ -74,6 +74,23 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 1, dependent.target_grade
   end
 
+  def test_updating_a_module_ignores_teaching_dates
+    add_auth_header_for(user: FactoryBot.create(:user, :convenor))
+    post_json '/api/units', { unit: { name: 'Git basics', code: 'GIT', learning_module: true } }
+    assert_equal 201, last_response.status, last_response.body
+    assert_nil last_response_body['last_teaching_date']
+    module_unit = Unit.find(last_response_body['id'])
+
+    put_json "/api/units/#{module_unit.id}", {
+      unit: { name: 'Git fundamentals', start_date: '2026-07-01', end_date: '2026-10-01', last_teaching_date: '1970-01-01' }
+    }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 'Git fundamentals', module_unit.reload.name
+    assert_nil module_unit.start_date
+    assert_nil module_unit.end_date
+    assert_nil module_unit.last_teaching_date
+  end
+
   def test_bulk_import_saves_selected_tasks_and_prerequisites_with_one_backfill_per_task
     unit = create_empty_unit
     student = FactoryBot.create(:user, :student)

@@ -168,7 +168,9 @@ class UnitsApi < Grape::API
                                                           grade_definitions: [:id, :value, :label, :abbreviation]
                                                           )
 
-    if unit.teaching_period_id.present? && (unit_parameters.key?(:start_date) || unit_parameters['teaching_period_id'] == -1)
+    if unit.learning_module?
+      unit_parameters = unit_parameters.except(:teaching_period_id, :start_date, :end_date, :last_teaching_date)
+    elsif unit.teaching_period_id.present? && (unit_parameters.key?(:start_date) || unit_parameters['teaching_period_id'] == -1)
       unit.teaching_period = nil
       unit_parameters.delete('teaching_period_id')
     end
