@@ -292,8 +292,7 @@ class Project < ApplicationRecord
   def tutor_for(task_definition)
     return if unit.learning_module?
 
-    tutorial = tutorial_for(task_definition)
-    (tutorial.present? and tutorial.tutor.present?) ? tutorial.tutor : main_convenor_user
+    tutorial_for(task_definition)&.tutor || unit.main_convenor&.user
   end
 
   delegate :main_convenor_user, to: :unit

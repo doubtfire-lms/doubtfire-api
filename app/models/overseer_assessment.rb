@@ -127,19 +127,25 @@ class OverseerAssessment < ApplicationRecord
     @teaching_task || task
   end
 
+  def comment_author
+    submitting_task = teaching_task
+    submitting_task.tutor || submitting_task.unit.main_convenor&.user
+  end
+
   def add_assessment_comment(text = 'Automated Assessment Started')
     task = teaching_task
     text = text.strip
     return nil if text.blank?
 
-    tutor = task.tutor
+    author = comment_author
+    return nil if author.nil?
 
     # Need to ensure all group members have a task...
     task.ensured_group_submission if task.group_task? && task.group
 
     comment = AssessmentComment.create
     comment.task = task
-    comment.user = tutor
+    comment.user = author
     comment.comment = text
     comment.recipient = task.student
     comment.commentable = self

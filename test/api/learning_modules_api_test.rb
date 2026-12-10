@@ -324,6 +324,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     travel_to(opening_date.in_time_zone + 1.hour) do
       assert_equal TaskStatus.fix_and_resubmit, task.reload.task_status
+      add_auth_header_for(user: student)
       put_json url, { trigger: 'ready_for_feedback' }
 
       assert_equal 200, last_response.status, last_response.body

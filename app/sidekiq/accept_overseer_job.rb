@@ -98,13 +98,14 @@ class AcceptOverseerJob
     end
 
     oa.update_assessment_comment("Tests complete: #{steps_passed} / #{active_overseer_steps.count}")
+    comment_author = oa.comment_author
 
     if steps_attempted == steps_passed && assessment_pass
       Notification.resolve_task_kinds(task, 'overseer_failed')
       unless success_status.nil?
         # TODO: have an override status setting for the step? eg. if the task is overdue, let it remain overdue, otherwise use this task status
         task.update!(task_status: success_status)
-        task.add_status_comment(task.project.tutor_for(task.task_definition), success_status)
+        task.add_status_comment(comment_author, success_status) if comment_author
 
         oa.update!(result_task_status: success_status.status_key.to_s)
       end
@@ -115,11 +116,11 @@ class AcceptOverseerJob
       unless failure_status.nil? # || preserve_status_on_failure
         # TODO: have an override status setting for the step? eg. if the task is overdue, let it remain overdue, otherwise use this task status
         task.update!(task_status: failure_status)
-        task.add_status_comment(task.project.tutor_for(task.task_definition), failure_status)
+        task.add_status_comment(comment_author, failure_status) if comment_author
         oa.update!(result_task_status: failure_status.status_key.to_s)
       end
       task.add_text_comment(
-        task.project.tutor_for(task.task_definition),
+        comment_author,
         "**Automated comment**: Some tests did not pass for this submission. Please review the Overseer report, verify your output, and resubmit.",
         attention_audience: :student
       )
