@@ -417,20 +417,6 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_09_053902) do
     t.index ["task_id"], name: "index_moderated_tasks_on_task_id"
   end
 
-  create_table "module_tasks", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "user_id", null: false
-    t.bigint "module_task_definition_id", null: false
-    t.bigint "task_status_id", default: 1, null: false
-    t.datetime "submission_date"
-    t.date "completion_date"
-    t.integer "quality_pts", default: -1, null: false
-    t.datetime "created_at", null: false
-    t.datetime "updated_at", null: false
-    t.index ["module_task_definition_id"], name: "index_module_tasks_on_module_task_definition_id"
-    t.index ["task_status_id"], name: "index_module_tasks_on_task_status_id"
-    t.index ["user_id", "module_task_definition_id"], name: "idx_module_tasks_on_student_and_definition", unique: true
-  end
-
   create_table "notification_settings", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.bigint "user_id", null: false
     t.text "channels", size: :long, null: false, collation: "utf8mb4_bin"
@@ -669,19 +655,16 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_09_053902) do
   end
 
   create_table "submission_histories", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "task_id"
+    t.bigint "task_id", null: false
     t.string "submission_timestamp", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.bigint "module_task_id"
-    t.index ["module_task_id", "submission_timestamp"], name: "idx_module_submission_histories_on_task_and_time", unique: true
-    t.index ["module_task_id"], name: "index_submission_histories_on_module_task_id"
     t.index ["task_id", "submission_timestamp"], name: "index_submission_histories_on_task_and_timestamp", unique: true
     t.index ["task_id"], name: "index_submission_histories_on_task_id"
   end
 
   create_table "task_comments", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "task_id"
+    t.bigint "task_id", null: false
     t.bigint "user_id", null: false
     t.string "comment", limit: 4096
     t.datetime "created_at", null: false
@@ -705,15 +688,11 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_09_053902) do
     t.integer "attention_audience"
     t.datetime "submission_assessed_at"
     t.boolean "submission_granted"
-    t.bigint "module_task_id"
-    t.bigint "source_unit_id"
     t.index ["assessor_id"], name: "index_task_comments_on_assessor_id"
     t.index ["commentable_type", "commentable_id"], name: "index_task_comments_on_commentable_type_and_commentable_id"
     t.index ["discussion_comment_id"], name: "index_task_comments_on_discussion_comment_id"
-    t.index ["module_task_id"], name: "index_task_comments_on_module_task_id"
     t.index ["recipient_id"], name: "fk_rails_1dbb49165b"
     t.index ["reply_to_id"], name: "index_task_comments_on_reply_to_id"
-    t.index ["source_unit_id"], name: "index_task_comments_on_source_unit_id"
     t.index ["task_id"], name: "index_task_comments_on_task_id"
     t.index ["task_status_id"], name: "index_task_comments_on_task_status_id"
     t.index ["user_id"], name: "index_task_comments_on_user_id"
@@ -847,11 +826,8 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_09_053902) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.bigint "assessor_id"
-    t.bigint "module_task_id"
     t.bigint "source_unit_id"
     t.index ["assessor_id"], name: "index_task_submissions_on_assessor_id"
-    t.index ["module_task_id", "submission_time"], name: "idx_task_submissions_on_module_task_and_time"
-    t.index ["source_unit_id"], name: "index_task_submissions_on_source_unit_id"
     t.index ["task_id"], name: "index_task_submissions_on_task_id"
   end
 
@@ -881,11 +857,11 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_09_053902) do
     t.datetime "moved_to_discuss_at"
     t.datetime "notified_discuss_warning_at"
     t.datetime "notified_discuss_expiry_at"
-    t.bigint "module_task_id"
+    t.bigint "shared_task_id"
     t.index ["group_submission_id"], name: "index_tasks_on_group_submission_id"
-    t.index ["module_task_id", "project_id"], name: "idx_tasks_on_module_task_and_project", unique: true
     t.index ["project_id", "task_definition_id"], name: "tasks_uniq_proj_task_def", unique: true
     t.index ["project_id"], name: "index_tasks_on_project_id"
+    t.index ["shared_task_id", "project_id"], name: "index_tasks_on_shared_task_id_and_project_id", unique: true
     t.index ["task_definition_id"], name: "index_tasks_on_task_definition_id"
     t.index ["task_status_id", "moved_to_discuss_at"], name: "index_tasks_on_task_status_id_and_moved_to_discuss_at"
     t.index ["task_status_id", "notified_discuss_expiry_at"], name: "index_tasks_on_task_status_id_and_notified_discuss_expiry_at"
