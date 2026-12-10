@@ -236,7 +236,10 @@ module Submission
                    .where(submission_history_id: task.related_submission_histories.select(:id))
                    .find(params[:oa_id])
       assessment_task = task.shared_task_id.present? ? task : assessment.task
-      result = assessment.send_to_overseer(test_submission: assessment_task.module_source?, task: assessment_task)
+      test_submission = task.module_source? &&
+                        authorise_module_test_project?(current_user, project, :reprocess_submission) &&
+                        !project.module_student?(current_user)
+      result = assessment.send_to_overseer(test_submission: test_submission, task: assessment_task)
       if result.is_a?(Hash) && result[:error].present?
         error!({ error: result[:error] }, 403)
       end

@@ -194,9 +194,10 @@ class OverseerAssessment < ApplicationRecord
     unit = task_definition.unit
 
     assessment_resources_path = task_definition.task_assessment_resources
+    assessment_definition = task_definition.module_task_definition || task_definition
 
     unless (unit.assessment_enabled || (test_submission && task.module_source?)) &&
-           (task_definition.assessment_enabled || test_submission) &&
+           (assessment_definition.assessment_enabled || test_submission) &&
            # task_definition.has_task_assessment_script? &&
            (task.has_new_files? || task.has_done_file?)
 

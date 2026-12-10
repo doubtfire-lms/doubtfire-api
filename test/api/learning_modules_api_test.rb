@@ -912,37 +912,63 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
     project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
     task = project.task_for_task_definition(placement)
-    history = FactoryBot.create(:submission_history, task: task.shared_task)
-    assessment = FactoryBot.create(:overseer_assessment, submission_history: history)
-    done_path = task.zip_file_path_for_done_task
-    FileUtils.mkdir_p([history.output_path, File.dirname(done_path)])
-    Zip::File.open(history.archive_file_name, create: true) do |zip|
-      zip.get_output_stream("#{history.submission_entry_prefix}000-code.rb") { |entry| entry.write('Student submission') }
-    end
-    FileUtils.cp(history.archive_file_name, done_path)
-
-    enqueue = lambda do |task_id, _output, image_tag, *arguments|
-      assert_equal task.id, task_id
-      assert_equal image.tag, image_tag
-      assert_equal assessment.id, arguments.last
-      'queued-job-id'
-    end
-
     add_auth_header_for(user: unit.main_convenor_user)
-    AcceptOverseerJob.stub(:perform_async, enqueue) do
-      put_json "/api/projects/#{project.id}/task_def_id/#{placement.id}/overseer_assessment/#{assessment.id}/trigger", {}
-    end
 
-    assert_equal 200, last_response.status, last_response.body
-    assert_equal assessment.id, last_response_body['id']
-    assert_equal task.shared_task_id, last_response_body['task_id']
-  ensure
-    FileUtils.rm_f(history.archive_file_name) if history
-    FileUtils.rm_f(done_path) if done_path
+    with_archived_overseer_assessment(task) do |assessment|
+      enqueue = lambda do |task_id, _output, image_tag, *arguments|
+        assert_equal task.id, task_id
+        assert_equal image.tag, image_tag
+        assert_equal assessment.id, arguments.last
+        'queued-job-id'
+      end
+
+      AcceptOverseerJob.stub(:perform_async, enqueue) do
+        put_json "/api/projects/#{project.id}/task_def_id/#{placement.id}/overseer_assessment/#{assessment.id}/trigger", {}
+      end
+
+      assert_equal 200, last_response.status, last_response.body
+      assert_equal assessment.id, last_response_body['id']
+      assert_equal task.shared_task_id, last_response_body['task_id']
+    end
+  end
+
+  def test_student_module_overseer_retry_requires_assessment_to_be_enabled
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    project.update!(target_grade: 1)
+    definition = create_module_task(assessment_enabled: false, overseer_image: FactoryBot.create(:overseer_image), upload_requirements: [
+                                      { 'key' => 'file0', 'name' => 'source.rb', 'type' => 'code', 'submission_history' => true }
+                                    ])
+    module_unit = definition.unit
+    module_unit.update!(assessment_enabled: true)
+    ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    task = Task.for_module_student!(definition, student)
+    add_auth_header_for(user: student)
+
+    with_archived_overseer_assessment(task) do |assessment|
+      url = "/api/projects/#{task.project_id}/task_def_id/#{definition.id}/overseer_assessment/#{assessment.id}/trigger"
+      unexpected_enqueue = ->(*) { flunk 'A student rerun must honor the unit and task assessment settings' }
+      AcceptOverseerJob.stub(:perform_async, unexpected_enqueue) do
+        put_json url, {}
+        assert_equal 403, last_response.status, last_response.body
+
+        definition.update!(assessment_enabled: true)
+        module_unit.update!(assessment_enabled: false)
+        put_json url, {}
+        assert_equal 403, last_response.status, last_response.body
+      end
+
+      module_unit.update!(assessment_enabled: true)
+      AcceptOverseerJob.stub(:perform_async, 'queued-job-id') { put_json url, {} }
+      assert_equal 200, last_response.status, last_response.body
+      assert_equal assessment.id, last_response_body['id']
+    end
   end
 
   def test_module_overseer_test_uses_the_convenors_internal_project
-    definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document', 'submission_history' => true }])
+    definition = create_module_task(overseer_image: FactoryBot.create(:overseer_image),
+                                    upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document', 'submission_history' => true }])
     unit = definition.unit
     convenor = FactoryBot.create(:user, :convenor)
     unit.employ_staff(convenor, Role.convenor)
@@ -973,6 +999,17 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     add_auth_header_for(user: other_convenor)
     get history_url
     assert_equal 401, last_response.status, last_response.body
+
+    with_archived_overseer_assessment(task) do |assessment|
+      retry_url = "/api/projects/#{task.project_id}/task_def_id/#{definition.id}/overseer_assessment/#{assessment.id}/trigger"
+      put_json retry_url, {}
+      assert_equal 401, last_response.status, last_response.body
+
+      add_auth_header_for(user: convenor)
+      AcceptOverseerJob.stub(:perform_async, 'queued-job-id') { put_json retry_url, {} }
+      assert_equal 200, last_response.status, last_response.body
+      assert_equal assessment.id, last_response_body['id']
+    end
   ensure
     FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
   end
@@ -1005,6 +1042,20 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   end
 
   private
+
+  def with_archived_overseer_assessment(task)
+    history = FactoryBot.create(:submission_history, task: task.shared_work_task)
+    done_path = task.zip_file_path_for_done_task
+    FileUtils.mkdir_p([history.output_path, File.dirname(done_path)])
+    Zip::File.open(history.archive_file_name, create: true) do |zip|
+      zip.get_output_stream("#{history.submission_entry_prefix}000-code.rb") { |entry| entry.write('Archived submission') }
+    end
+    FileUtils.cp(history.archive_file_name, done_path)
+    yield FactoryBot.create(:overseer_assessment, submission_history: history, status: :passed)
+  ensure
+    FileUtils.rm_f(history.archive_file_name) if history
+    FileUtils.rm_f(done_path) if done_path
+  end
 
   def create_empty_unit
     FactoryBot.create(:unit, with_students: false, task_count: 0, outcome_count: 0)
