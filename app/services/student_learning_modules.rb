@@ -9,10 +9,6 @@ class StudentLearningModules
     modules.exists?(id: unit_id)
   end
 
-  def list
-    catalogue
-  end
-
   def module_for(unit_id)
     modules.find_by(id: unit_id)
   end
@@ -30,9 +26,30 @@ class StudentLearningModules
     placement_details(module_unit.task_definitions.select(:id), projects.preload(:unit).index_by(&:unit_id))
   end
 
-  def comment_task(task, reply_to: nil)
-    return task unless task.module_source?
+  def list
+    units = modules.includes(:task_definitions).order(:name, :id).to_a
+    return [] if units.empty?
 
+    projects_by_unit = projects.preload(:unit).index_by(&:unit_id)
+    source_ids = units.flat_map { |unit| unit.task_definitions.map(&:id) }
+    placements = placement_details(source_ids, projects_by_unit)
+    statuses = Task.joins(:project)
+                   .where(projects: { user_id: @user.id, unit_id: units.map(&:id) }, task_definition_id: source_ids)
+                   .pluck(:task_definition_id, :task_status_id).to_h
+
+    units.map do |unit|
+      unit.slice(:id, :code, :name, :description).merge(
+        tasks: unit.task_definitions.map do |definition|
+          definition.slice(:id, :name, :abbreviation).merge(
+            status: TaskStatus.id_to_key(statuses[definition.id]),
+            placements: placements.fetch(definition.id, [])
+          )
+        end
+      )
+    end
+  end
+
+  def comment_task(task, reply_to: nil)
     teaching_projects = projects.preload(:unit).index_by(&:unit_id)
     placements = TaskDefinition.where(module_task_definition_id: task.task_definition_id, unit_id: teaching_projects.keys)
                                .order(:unit_id).index_by(&:unit_id)
@@ -93,29 +110,6 @@ class StudentLearningModules
         }
       end
       links.sort_by { |placement| [placement[:unit_code], placement[:project_id]] }
-    end
-  end
-
-  def catalogue
-    units = modules.includes(:task_definitions).order(:name, :id).to_a
-    return [] if units.empty?
-
-    projects_by_unit = projects.preload(:unit).index_by(&:unit_id)
-    source_ids = units.flat_map { |unit| unit.task_definitions.map(&:id) }
-    placements = placement_details(source_ids, projects_by_unit)
-    statuses = Task.joins(:project)
-                   .where(projects: { user_id: @user.id, unit_id: units.map(&:id) }, task_definition_id: source_ids)
-                   .pluck(:task_definition_id, :task_status_id).to_h
-
-    units.map do |unit|
-      unit.slice(:id, :code, :name, :description).merge(
-        tasks: unit.task_definitions.map do |definition|
-          definition.slice(:id, :name, :abbreviation).merge(
-            status: TaskStatus.id_to_key(statuses[definition.id]),
-            placements: placements.fetch(definition.id, [])
-          )
-        end
-      )
     end
   end
 end

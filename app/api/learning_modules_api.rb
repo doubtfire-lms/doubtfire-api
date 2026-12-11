@@ -5,10 +5,6 @@ class LearningModulesApi < Grape::API
   helpers AuthorisationHelpers
   before { authenticated? }
 
-  rescue_from SidekiqUniqueJobs::Conflict do
-    error!({ error: 'A module task in this selection is already being updated. Try again when its job finishes.' }, 409)
-  end
-
   helpers do
     def teaching_unit_for_placement
       unit = Unit.find(params[:unit_id])

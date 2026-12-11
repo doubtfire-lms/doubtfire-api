@@ -31,8 +31,10 @@ class TaskCommentsApi < Grape::API
     reply_to = task.all_comments.find_by(id: reply_to_id) if reply_to_id.present?
     error!({ error: 'Original comment is not in this task.' }, 404) if reply_to_id.present? && reply_to.nil?
 
-    task = StudentLearningModules.new(current_user).comment_task(task, reply_to: reply_to)
-    error!({ error: 'No active teaching unit can receive comments on this module task.' }, 422) unless task
+    if task.module_source?
+      task = StudentLearningModules.new(current_user).comment_task(task, reply_to: reply_to)
+      error!({ error: 'No active teaching unit can receive comments on this module task.' }, 422) unless task
+    end
 
     if task.active_overflow_task_claim
       unit_role = task.unit.unit_role_for(current_user)

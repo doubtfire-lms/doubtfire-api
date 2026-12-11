@@ -280,14 +280,6 @@ class Task < ApplicationRecord
     shared_work_task.scorm_extensions
   end
 
-  def submission_record_attributes
-    { task: shared_work_task }
-  end
-
-  def submission_record_creation_attributes
-    shared_task ? submission_record_attributes.merge(source_unit: unit) : submission_record_attributes
-  end
-
   def module_unit_statuses
     return [] unless shared_task || module_source?
 
@@ -1257,13 +1249,13 @@ class Task < ApplicationRecord
       # Grab the submission for the task if the user made one
       submission = submission_records.order(submission_time: :desc, id: :desc).first
       # Prepare the attributes of the submission
-      submission_attributes = submission_record_attributes.merge(assessment_time: assess_date, assessor: assessor, outcome: task_status.name)
+      submission_attributes = { assessment_time: assess_date, assessor: assessor, outcome: task_status.name }
 
       # Create or update the submission depending on whether one was made
       if submission.nil?
         submission_attributes[:submission_time] = assess_date
         submission_attributes[:source_unit] = unit if shared_task
-        submission = TaskSubmission.create! submission_attributes
+        submission = submission_records.create!(submission_attributes)
       else
         # we have an existing submission
         if submission.assessment_time.nil?
@@ -1274,7 +1266,7 @@ class Task < ApplicationRecord
           # it was assessed... so lets create a new assessment
           submission_attributes[:submission_time] = submission.submission_time
           submission_attributes[:source_unit] = submission.source_unit if shared_task
-          submission = TaskSubmission.create! submission_attributes
+          submission = submission_records.create!(submission_attributes)
         end
       end
     end
@@ -1326,16 +1318,10 @@ class Task < ApplicationRecord
       TaskEngagement.create!(task: self, engagement_time: Time.zone.now, engagement: task_status.name)
       submission = submission_records.order(:submission_time).reverse_order.first
 
-      if submission.nil?
-        TaskSubmission.create!(submission_record_creation_attributes.merge(submission_time: submit_date))
+      if submission&.submission_time && submit_date < submission.submission_time + 1.hour && submission.assessor.nil?
+        submission.update!(submission_time: submit_date)
       else
-        if (!submission.submission_time.nil?) && submit_date < submission.submission_time + 1.hour && submission.assessor.nil?
-          # update old submission if within time window
-          submission.submission_time = submit_date
-          submission.save!
-        else
-          TaskSubmission.create!(submission_record_creation_attributes.merge(submission_time: submit_date))
-        end
+        submission_records.create!(submission_time: submit_date)
       end
     end
   end
@@ -1347,7 +1333,7 @@ class Task < ApplicationRecord
     add_status_comment(tutor, task_status) unless ready_for_feedback?
     save_submission!(submit_date)
     TaskEngagement.create!(task: self, engagement_time: Time.zone.now, engagement: task_status.name)
-    TaskSubmission.create!(submission_record_creation_attributes.merge(submission_time: submit_date))
+    submission_records.create!(submission_time: submit_date, source_unit: unit)
   end
 
   def save_submission!(submitted_at)

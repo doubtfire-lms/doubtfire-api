@@ -1031,15 +1031,24 @@ class Unit < ApplicationRecord
 
   # Adds a user to this project.
   def enrol_student(user, campus)
-    with_lock do
-      existing_project = projects.find_by(user: user)
-      if existing_project
-        existing_project.update!(enrolled: true, campus: campus) unless existing_project.enrolled?
-        next existing_project
+    # Validates that a student is not already assigned to the unit
+    existing_project = projects.where('user_id=:user_id', user_id: user.id).first
+    if existing_project
+      if existing_project.enrolled == false
+        existing_project.enrolled = true
+        existing_project.campus = campus
+        existing_project.save!
       end
 
-      projects.create!(user: user, task_stats: Project::DEFAULT_TASK_STATS, campus: campus)
+      return existing_project
     end
+
+    Project.create!(
+      user_id: user.id,
+      unit_id: id,
+      task_stats: Project::DEFAULT_TASK_STATS,
+      campus: campus
+    )
   end
 
   def tutorial_with_abbr(abbr)
