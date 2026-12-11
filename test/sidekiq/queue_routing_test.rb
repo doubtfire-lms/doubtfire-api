@@ -59,6 +59,7 @@ class QueueRoutingTest < ActiveSupport::TestCase
     SyncLmsIntegrationsJob
     TiiActionJob
     TiiCheckProgressJob
+    TiiCredentialAlertJob
     TiiRegisterWebHookJob
   ].freeze
 
