@@ -846,6 +846,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status, last_response.body
     assert_not TaskDefinition.exists?(placement.id)
     assert_not Task.exists?(task.id)
+    assert_equal TaskStatus.complete, second_project.tasks.find_by!(task_definition: second_placement).task_status
     BackfillModuleTasksJob.new.perform(unit.id, [placement.id])
     assert_not project.tasks.exists?(task_definition_id: placement.id)
 
@@ -874,6 +875,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status, last_response.body
     BackfillModuleTasksJob.drain
     replacement = project.tasks.find_by!(task_definition: placement)
+    assert_not_equal task.id, replacement.id
     assert_equal shared.id, replacement.shared_task_id
     assert_equal TaskStatus.complete, replacement.task_status
     assert replacement.all_comments.exists?(id: comment.id)
@@ -957,7 +959,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     SubmissionHistory.clear_pending(task) if task
   end
 
-  def test_backfill_restores_a_task_from_a_deleted_placement
+  def test_reimport_replaces_an_orphaned_local_task_and_keeps_the_shared_work
     unit = create_empty_unit
     student = FactoryBot.create(:user, :student)
     project = unit.enrol_student(student, nil)
@@ -965,17 +967,20 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     old_placement = place_module_task(unit, definition)
     BackfillModuleTasksJob.drain
     original_task = project.task_for_task_definition(old_placement)
+    original_task.update!(task_status: TaskStatus.discuss)
     shared_task_id = original_task.shared_task_id
     comment = original_task.add_text_comment(student, 'Keep my module work')
 
-    old_placement.delete
+    old_placement.delete # Simulate an old deletion that bypassed dependent: :destroy.
     placement = place_module_task(unit, definition)
     BackfillModuleTasksJob.drain
 
-    restored_task = project.tasks.find_by!(task_definition: placement)
-    assert_equal original_task.id, restored_task.id
-    assert_equal shared_task_id, restored_task.shared_task_id
-    assert restored_task.all_comments.exists?(comment.id)
+    new_task = project.tasks.find_by!(task_definition: placement)
+    assert_not Task.exists?(original_task.id)
+    assert_equal shared_task_id, new_task.shared_task_id
+    assert_equal TaskStatus.fix_and_resubmit, new_task.task_status
+    assert_equal TaskStatus.discuss, new_task.shared_task.task_status
+    assert new_task.all_comments.exists?(comment.id)
   end
 
   def test_enrolling_after_placement_inherits_completion
@@ -1009,30 +1014,86 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     destination = create_empty_unit
     destination.update!(mark_late_submissions_as_assess_in_portfolio: true)
-    destination.enrol_student(original.student, nil)
+    resubmitting_project = destination.enrol_student(original.student, nil)
     completed_project = destination.enrol_student(FactoryBot.create(:user, :student), nil)
     completed = Task.for_module_student!(definition, completed_project.student)
     completed.update!(task_status: TaskStatus.complete, completion_date: Date.current)
     placement = place_module_task(destination, definition)
 
     BackfillModuleTasksJob.new.perform(destination.id, [placement.id], definition.id)
+    assert_equal TaskStatus.fix_and_resubmit, resubmitting_project.tasks.find_by!(task_definition: placement).task_status
+    assert_equal TaskStatus.feedback_exceeded, earlier_task.reload.task_status
+    assert_equal TaskStatus.feedback_exceeded, earlier_task.shared_task.task_status
     assert_equal TaskStatus.complete, completed_project.tasks.find_by!(task_definition: placement).task_status
   end
 
-  def test_a_new_placement_applies_its_own_deadline_to_existing_work
-    unit = create_empty_unit
-    unit.update!(mark_late_submissions_as_assess_in_portfolio: false, allow_flexible_dates: false)
-    student = FactoryBot.create(:user, :student)
-    project = unit.enrol_student(student, nil)
+  def test_importing_after_late_submissions_preserves_each_previous_units_outcome
+    first = create_teaching_project
+    second = create_teaching_project(first.student)
+    first.unit.update!(mark_late_submissions_as_assess_in_portfolio: false)
+    second.unit.update!(mark_late_submissions_as_assess_in_portfolio: true)
     definition = create_module_task
-    shared = Task.for_module_student!(definition, student)
-    shared.update!(task_status: TaskStatus.ready_for_feedback, submission_date: Time.current)
     due_date = Date.current - 2.days
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings(target_date: due_date, due_date: due_date))
+    overdue = placement_settings(target_date: due_date, due_date: due_date)
+    first_placement = place_module_task(first.unit, definition, settings: overdue)
+    second_placement = place_module_task(second.unit, definition, settings: overdue)
+    first_task = first.task_for_task_definition(first_placement)
+    second_task = second.task_for_task_definition(second_placement)
+    assert first_task.trigger_transition(trigger: 'ready_for_feedback', by_user: first.student)
+    assert second_task.reload.trigger_transition(trigger: 'ready_for_feedback', by_user: second.student)
 
+    destination = create_teaching_project(first.student)
+    placement = place_module_task(destination.unit, definition)
     BackfillModuleTasksJob.drain
-    assert_equal TaskStatus.time_exceeded, project.tasks.find_by!(task_definition: placement).task_status
-    assert_equal TaskStatus.ready_for_feedback, shared.reload.task_status
+    imported = destination.tasks.find_by!(task_definition: placement)
+    assert_equal TaskStatus.fix_and_resubmit, imported.task_status
+    assert_equal TaskStatus.time_exceeded, first_task.reload.task_status
+    assert_equal TaskStatus.assess_in_portfolio, second_task.reload.task_status
+    assert_equal TaskStatus.ready_for_feedback, imported.shared_task.task_status
+    assert_equal 2, imported.submission_records.count
+
+    assert imported.trigger_transition(trigger: 'ready_for_feedback', by_user: destination.student)
+    assert_equal TaskStatus.ready_for_feedback, imported.reload.task_status
+    assert_equal 3, imported.submission_records.count
+  end
+
+  def test_new_enrolment_requires_resubmission_for_discuss_and_inherits_a_later_completion
+    original = create_teaching_project
+    definition = create_module_task
+    original_task = original.task_for_task_definition(place_module_task(original.unit, definition))
+    original_task.update!(task_status: TaskStatus.discuss, submission_date: 1.day.ago)
+
+    destination = create_empty_unit
+    placement = place_module_task(destination, definition)
+    project = destination.enrol_student(original.student, nil)
+    imported = project.tasks.find_by!(task_definition: placement)
+    assert_equal TaskStatus.fix_and_resubmit, imported.task_status
+    assert_equal TaskStatus.discuss, original_task.reload.task_status
+    assert_equal TaskStatus.discuss, imported.shared_task.task_status
+
+    original_task.update!(task_status: TaskStatus.complete, completion_date: Date.current)
+    assert_equal TaskStatus.complete, imported.reload.task_status
+    assert_equal TaskStatus.complete, imported.shared_task.task_status
+    assert_equal original_task.completion_date, imported.completion_date
+  end
+
+  def test_importing_preserves_a_pending_submission_in_the_original_tutors_inbox
+    original = create_teaching_project(target_grade: 1)
+    definition = create_module_task
+    pending = original.task_for_task_definition(place_module_task(original.unit, definition))
+    assert pending.trigger_transition(trigger: 'ready_for_feedback', by_user: original.student)
+    submitted_at = pending.reload.submission_date
+
+    destination = create_teaching_project(original.student, target_grade: 1)
+    placement = place_module_task(destination.unit, definition)
+    BackfillModuleTasksJob.drain
+
+    imported = destination.tasks.find_by!(task_definition: placement)
+    assert_equal TaskStatus.fix_and_resubmit, imported.task_status
+    assert_not destination.unit.tasks_for_task_inbox(destination.unit.main_convenor_user).where(tasks: { id: imported.id }).exists?
+    assert_equal TaskStatus.ready_for_feedback, pending.reload.task_status
+    assert_equal submitted_at, pending.submission_date
+    assert original.unit.tasks_for_task_inbox(original.unit.main_convenor_user).where(tasks: { id: pending.id }).exists?
   end
 
   def test_reopening_a_shared_submission_allows_another_assessment

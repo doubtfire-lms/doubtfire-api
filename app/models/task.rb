@@ -222,7 +222,7 @@ class Task < ApplicationRecord
 
     self.submission_date = shared.submission_date
     self.file_uploaded_at = shared.file_uploaded_at
-    self.task_status = ModuleTaskSync.status_for(self, shared.task_status)
+    self.task_status = shared.submitted_status? && !shared.complete? ? TaskStatus.fix_and_resubmit : shared.task_status
     self.completion_date = shared.completion_date
     self.quality_pts = shared.quality_pts
     self.assessment_date = shared.assessment_date

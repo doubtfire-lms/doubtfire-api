@@ -767,14 +767,11 @@ class Project < ApplicationRecord
       next current if current
 
       previous = tasks.lock.find_by(shared_task_id: shared.id)
-      if previous && previous.task_definition.nil?
-        previous.update!(task_definition: placement)
-        linked = previous
-      else
-        linked = tasks.build(task_definition: placement)
-        linked.initialize_from_shared_task(shared)
-        linked.save!
-      end
+      previous.destroy! if previous && previous.task_definition.nil?
+
+      linked = tasks.build(task_definition: placement)
+      linked.initialize_from_shared_task(shared)
+      linked.save!
       # The worker acquires this project lock before counting, so it sees the committed link.
       with_lock { RefreshProjectTaskStatsJob.perform_async(id) } if queue_stats
       linked
