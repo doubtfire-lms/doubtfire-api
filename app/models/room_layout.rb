@@ -3,6 +3,7 @@ class RoomLayout < ApplicationRecord
   belongs_to :created_by, class_name: 'User'
   has_many :room_tables, -> { order(:id) }, inverse_of: :room_layout, dependent: :destroy
   has_many :room_mask_points, -> { order(:position) }, inverse_of: :room_layout, dependent: :destroy
+  has_many :tutorial_sessions, dependent: :nullify
 
   validates :source, inclusion: { in: %w[floor image] }, uniqueness: { scope: :room_id }
   validates :rotation, numericality: { only_integer: true, in: -360..360 }

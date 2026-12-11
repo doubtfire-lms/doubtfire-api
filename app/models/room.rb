@@ -5,6 +5,7 @@ class Room < ApplicationRecord
   belongs_to :active_room_layout, class_name: 'RoomLayout', optional: true
   has_many :room_layouts, inverse_of: :room, dependent: :destroy
   has_many :tutorials, dependent: :restrict_with_exception
+  has_many :tutorial_sessions, dependent: :nullify
 
   normalizes :room_code, with: ->(value) { value.strip }
   validates :loc_code, length: { maximum: 255 }, allow_nil: true

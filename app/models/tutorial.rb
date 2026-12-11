@@ -10,6 +10,7 @@ class Tutorial < ApplicationRecord
 
   has_many   :groups, dependent: :restrict_with_exception
   has_many   :tutorial_enrolments, dependent: :destroy
+  has_many   :tutorial_sessions, dependent: :destroy
   has_many   :projects, through: :tutorial_enrolments
 
   # Callbacks - methods called are private

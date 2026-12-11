@@ -83,5 +83,77 @@ class CreateCampusBuildingsAndRoomLayouts < ActiveRecord::Migration[8.0]
     end
 
     add_reference :tutorials, :room, null: true
+
+    create_table :tutorial_sessions do |t|
+      t.references :tutorial, null: false, index: false
+      t.references :room
+      t.references :room_layout
+      t.date :week_start_on, null: false
+      t.datetime :opened_at, null: false
+      t.datetime :closed_at
+
+      t.timestamps
+      t.index [:tutorial_id, :week_start_on], unique: true
+    end
+
+    create_table :tutorial_session_tables do |t|
+      t.references :tutorial_session, null: false, index: false
+      t.references :room_table
+      t.string :label, null: false
+      t.decimal :x, precision: 7, scale: 6, null: false
+      t.decimal :y, precision: 7, scale: 6, null: false
+      t.string :access, null: false, limit: 13, default: 'open'
+
+      t.timestamps
+      t.index [:tutorial_session_id, :label], unique: true
+      t.check_constraint 'x BETWEEN 0 AND 1 AND y BETWEEN 0 AND 1', name: 'tutorial_session_tables_coordinates_in_bounds'
+    end
+
+    create_table :tutorial_session_participants do |t|
+      t.references :tutorial_session, null: false, index: false
+      t.references :user, null: false
+      t.string :role, null: false, limit: 7
+      t.datetime :checked_in_at
+
+      t.timestamps
+      t.index [:tutorial_session_id, :user_id], unique: true
+    end
+
+    create_table :tutorial_session_table_visits do |t|
+      t.references :tutorial_session_participant, null: false, index: false
+      t.references :tutorial_session_table, null: false
+      t.references :checked_in_by
+      t.datetime :started_at, null: false
+      t.datetime :ended_at
+      t.bigint :active_participant_id, as: 'CASE WHEN ended_at IS NULL THEN tutorial_session_participant_id END', stored: true
+
+      t.timestamps
+      t.index :active_participant_id, unique: true
+      t.index [:tutorial_session_participant_id, :started_at], name: 'index_tutorial_table_visits_on_participant_and_start'
+      t.check_constraint 'ended_at IS NULL OR ended_at >= started_at', name: 'tutorial_table_visit_ends_after_start'
+    end
+
+    create_table :tutorial_queue_entries do |t|
+      t.references :tutorial_session, null: false, index: false
+      t.references :tutorial_session_participant, null: false
+      t.references :tutor, index: false
+      t.references :claimed_by
+      t.references :queued_by, null: false
+      t.references :task
+      t.string :status, null: false, limit: 9, default: 'waiting'
+      t.string :source, null: false, limit: 7, default: 'student'
+      t.text :note
+      t.datetime :queued_at, null: false
+      t.datetime :claimed_at
+      t.datetime :closed_at
+
+      # Completed entries can share a participant. Only waiting and claimed entries reserve a slot.
+      t.bigint :active_participant_id,
+               as: "CASE WHEN status IN ('waiting', 'claimed') THEN tutorial_session_participant_id END",
+               stored: true
+      t.timestamps
+      t.index :active_participant_id, unique: true
+      t.index [:tutorial_session_id, :status, :tutor_id, :queued_at], name: 'index_tutorial_queue_entries_on_queue_order'
+    end
   end
 end
