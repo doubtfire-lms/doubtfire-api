@@ -20,9 +20,7 @@ class FloorPlanSave
       building = @campus.buildings.find_or_initialize_by(code: @plan[:building].strip)
       building.full_name ||= building.code
       building.save! if building.new_record?
-      @floor = building.building_floors.find_or_create_by!(code: @plan[:level].strip) do |floor|
-        floor.display_name = floor.code
-      end
+      @floor = building.find_or_create_floor!(@plan[:level])
       if @plan[:revision] && FloorPlanSnapshot.new(@floor, @plan[:id]).revision != @plan[:revision]
         raise Stale, 'This floor plan changed. Reopen the saved layout before updating it.'
       end

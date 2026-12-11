@@ -48,6 +48,20 @@ class RoomLayoutsApi < Grape::API
       rooms.joins(:room_layout).where("JSON_VALUE(room_layouts.geometry, '$.image_file_key') IS NOT NULL")
     end
 
+    def send_plan_image(key, unavailable_message, attachment: false)
+      path = File.join(FileHelper.student_work_dir, key)
+      error!({ error: unavailable_message }, 404) unless File.file?(path)
+
+      mime = RoomPlanImage::TYPES.fetch(File.extname(key).delete_prefix('.')) { MimeCheckHelpers.mime_type(path).split(';').first }
+      content_type mime
+      header 'Content-Disposition', 'attachment' if attachment
+      header 'Cache-Control', 'private, no-store'
+      header 'Content-Security-Policy', "sandbox; default-src 'none'"
+      header 'X-Content-Type-Options', 'nosniff'
+      env['api.format'] = :binary
+      sendfile path
+    end
+
     def update_room_details!(room, details)
       campus = Campus.find(details[:campus_id])
       building = campus.buildings.find_or_initialize_by(code: details[:building].strip)
@@ -58,9 +72,7 @@ class RoomLayoutsApi < Grape::API
         error!({ error: "Use the saved building name: #{building.full_name}." }, 400)
       end
 
-      floor = building.building_floors.find_or_create_by!(code: details[:level].strip) do |record|
-        record.display_name = record.code
-      end
+      floor = building.find_or_create_floor!(details[:level])
       room.update!(building_floor: floor, room_code: details[:room_code])
     end
 
@@ -83,9 +95,7 @@ class RoomLayoutsApi < Grape::API
         elsif building_name.present? && building.full_name != building_name
           error!({ error: 'Use the saved name for this building code.' }, 400)
         end
-        floor = building.building_floors.find_or_create_by!(code: params[:level].strip) do |record|
-          record.display_name = record.code
-        end
+        floor = building.find_or_create_floor!(params[:level])
         record = floor.rooms.find_or_initialize_by(room_code: params[:room_code].strip)
         if record.new_record?
           record.save!
@@ -205,18 +215,10 @@ class RoomLayoutsApi < Grape::API
     plan_id = layout.geometry['plan_id']
     key = layer.file_key
     unless plan_id.present? && layer.alignment&.fetch('plan_id', nil) == plan_id &&
-           key.match?(%r{\Afloor-plans/[0-9a-f-]{36}\.(?:png|jpg|svg|img)\z})
+           FloorPlanLayer::FILE_KEY.match?(key)
       error!({ error: 'Floor layer unavailable.' }, 404)
     end
-    path = File.join(FileHelper.student_work_dir, key)
-    error!({ error: 'Floor layer unavailable.' }, 404) unless File.file?(path)
-    content_type RoomPlanImage::TYPES.fetch(File.extname(key).delete_prefix('.')) { MimeCheckHelpers.mime_type(path).split(';').first }
-    header 'Content-Disposition', 'attachment'
-    header 'Cache-Control', 'private, no-store'
-    header 'Content-Security-Policy', "sandbox; default-src 'none'"
-    header 'X-Content-Type-Options', 'nosniff'
-    env['api.format'] = :binary
-    sendfile path
+    send_plan_image(key, 'Floor layer unavailable.', attachment: true)
   end
 
   desc 'Delete a saved room mask and its table assignments'
@@ -246,7 +248,7 @@ class RoomLayoutsApi < Grape::API
       end
     end
     removed_keys.each do |key|
-      FileUtils.rm_f(File.join(FileHelper.student_work_dir, key)) if key.match?(%r{\Afloor-plans/[0-9a-f-]{36}\.(?:png|jpg|svg|img)\z})
+      FileUtils.rm_f(File.join(FileHelper.student_work_dir, key)) if FloorPlanLayer::FILE_KEY.match?(key)
     end
     { revision: revision }
   end
@@ -346,17 +348,8 @@ class RoomLayoutsApi < Grape::API
             desc 'Download the image attached to the room layout'
             get :image do
               key = current_layout.image_file_key.to_s
-              match = RoomPlanImage::FILE_KEY.match(key)
-              error!({ error: 'Room image unavailable.' }, 404) unless match
-              path = File.join(FileHelper.student_work_dir, key)
-              error!({ error: 'Room image unavailable.' }, 404) unless File.file?(path)
-
-              content_type RoomPlanImage::TYPES.fetch(match[1])
-              header 'Cache-Control', 'private, no-store'
-              header 'Content-Security-Policy', "sandbox; default-src 'none'"
-              header 'X-Content-Type-Options', 'nosniff'
-              env['api.format'] = :binary
-              sendfile path
+              error!({ error: 'Room image unavailable.' }, 404) unless RoomPlanImage::FILE_KEY.match?(key)
+              send_plan_image(key, 'Room image unavailable.')
             end
 
             desc 'Delete a saved image layout and its tables'

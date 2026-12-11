@@ -1,4 +1,6 @@
 class FloorPlanLayer < ApplicationRecord
+  FILE_KEY = %r{\Afloor-plans/[0-9a-f-]{36}\.(?:png|jpg|svg|img)\z}
+
   belongs_to :building_floor
 
   attribute :alignment, :json
