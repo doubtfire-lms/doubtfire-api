@@ -26,16 +26,13 @@ class LearningModulesApi < Grape::API
     end
 
     Unit.where(learning_module: true).includes(task_definitions: :task_prerequisites).order(:name).map do |unit|
-      {
-        id: unit.id,
-        name: unit.name,
-        description: unit.description,
+      unit.slice(:id, :name, :description).merge(
         task_definitions: unit.task_definitions.sort_by(&:name).map do |definition|
           definition.slice(:id, :name, :abbreviation, :description, :lock_assessments_to_tutorial_stream).merge(
             prerequisite_ids: definition.task_prerequisites.map(&:prerequisite_id)
           )
         end
-      }
+      )
     end
   end
 
@@ -64,24 +61,12 @@ class LearningModulesApi < Grape::API
       error!({ error: 'Not authorised to read this module task' }, 403)
     end
 
-    {
-      id: module_task.id,
+    module_task.slice(:id, :status, :submission_date, :completion_date, :quality_pts).merge(
       module_task_definition_id: module_task.task_definition_id,
-      status: module_task.status,
-      submission_date: module_task.submission_date,
-      completion_date: module_task.completion_date,
-      quality_pts: module_task.quality_pts,
       submissions: module_task.task_submissions.order(:submission_time).map do |submission|
-        {
-          id: submission.id,
-          submission_time: submission.submission_time,
-          assessment_time: submission.assessment_time,
-          outcome: submission.outcome,
-          source_unit_id: submission.source_unit_id,
-          assessor_id: submission.assessor_id
-        }
+        submission.slice(:id, :submission_time, :assessment_time, :outcome, :source_unit_id, :assessor_id)
       end
-    }
+    )
   end
 
   desc 'Place a module task in a unit with all required prerequisites'
@@ -98,15 +83,8 @@ class LearningModulesApi < Grape::API
     unit = teaching_unit_for_placement
     definition = module_task_definitions.find(params[:id])
     stream = params[:tutorial_stream_abbr].present? ? unit.tutorial_streams.find_by!(abbreviation: params[:tutorial_stream_abbr]) : nil
-    settings = {
-      target_grade: params[:target_grade],
-      weighting: params[:weighting],
-      start_date: params[:start_date],
-      target_date: params[:target_date],
-      due_date: params[:due_date],
-      submission_opens_on: params[:submission_opens_on],
-      tutorial_stream: stream
-    }
+    settings = params.slice(:target_grade, :weighting, :start_date, :target_date, :due_date, :submission_opens_on)
+                     .merge(tutorial_stream: stream)
     placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: settings)
     present placement, with: Entities::TaskDefinitionEntity, my_role: unit.role_for(current_user)
   end

@@ -80,15 +80,7 @@ class ModuleTaskPlacement
 
   def self.refresh_prerequisites!(definition)
     definition.module_placements.includes(:unit).find_each do |placement|
-      settings = {
-        target_grade: placement.target_grade,
-        weighting: placement.weighting,
-        start_date: placement.start_date,
-        target_date: placement.target_date,
-        due_date: placement.due_date,
-        submission_opens_on: placement.submission_opens_on,
-        tutorial_stream: placement.tutorial_stream
-      }
+      settings = placement.slice(:target_grade, :weighting, :start_date, :target_date, :due_date, :submission_opens_on, :tutorial_stream).symbolize_keys
       add!(unit: placement.unit, definition: definition, settings: settings, retry_existing: false)
       required_ids = definition.task_prerequisites.pluck(:prerequisite_id)
       placement.task_prerequisites.includes(:prerequisite).find_each do |row|

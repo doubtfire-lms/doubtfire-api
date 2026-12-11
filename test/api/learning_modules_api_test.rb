@@ -11,9 +11,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
   def test_convenor_can_create_a_module_and_another_convenor_can_import_it
     module_convenor = FactoryBot.create(:user, :convenor)
-    unit = create_empty_unit
-    student = FactoryBot.create(:user, :student)
-    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    project = create_teaching_project
+    unit = project.unit
+    student = project.student
     add_auth_header_for(user: module_convenor)
 
     post_json '/api/units', { unit: { name: 'Git basics', code: 'GIT', learning_module: true } }
@@ -92,9 +92,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   end
 
   def test_bulk_import_saves_selected_tasks_and_prerequisites_with_one_backfill_per_task
-    unit = create_empty_unit
-    student = FactoryBot.create(:user, :student)
-    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    project = create_teaching_project
+    unit = project.unit
+    student = project.student
     prerequisite = create_module_task
     selected = %w[GIT2 GIT3].map do |abbreviation|
       definition = prerequisite.unit.task_definitions.create!(name: abbreviation, abbreviation: abbreviation, upload_requirements: [])
@@ -129,9 +129,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   end
 
   def test_retrying_an_import_recovers_an_existing_placement_after_enqueue_fails
-    unit = create_empty_unit
-    student = FactoryBot.create(:user, :student)
-    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    project = create_teaching_project
+    unit = project.unit
+    student = project.student
     definition = create_module_task
     shared = Task.for_module_student!(definition, student)
     shared.update!(task_status: TaskStatus.complete, completion_date: Date.current)
@@ -183,8 +183,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     Task.for_module_student!(definition, withdrawn_student)
 
     placement = BackfillModuleTasksJob.stub(:perform_async, nil) do
-      ModuleTaskPlacement.add!(unit: archived_unit, definition: definition, settings: placement_settings)
-      ModuleTaskPlacement.add!(unit: active_unit, definition: definition, settings: placement_settings)
+      place_module_task(archived_unit, definition)
+      place_module_task(active_unit, definition)
     end
     reconciler = ReconcileModuleTaskLinksJob.new
     reconciler.perform
@@ -238,8 +238,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     required = create_module_task
     optional = required.unit.task_definitions.create!(name: 'Git merges', abbreviation: 'GIT2', upload_requirements: [])
     unplaced = required.unit.task_definitions.create!(name: 'Git branches', abbreviation: 'GIT3', upload_requirements: [])
-    ModuleTaskPlacement.add!(unit: unit_a, definition: required, settings: placement_settings)
-    ModuleTaskPlacement.add!(unit: unit_b, definition: required, settings: placement_settings)
+    place_module_task(unit_a, required)
+    place_module_task(unit_b, required)
     ModuleTaskPlacement.add!(unit: unit_b, definition: optional, settings: placement_settings.merge(target_grade: 2))
     Task.for_module_student!(required, student).update!(task_status: TaskStatus.complete, completion_date: Date.current)
     other_student = FactoryBot.create(:user, :student)
@@ -323,7 +323,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     teaching_project = teaching_unit.enrol_student(student, teaching_unit.tutorials.first.campus)
     teaching_project.update!(target_grade: 1)
     source = create_module_task
-    definition = ModuleTaskPlacement.add!(unit: teaching_unit, definition: source, settings: placement_settings)
+    definition = place_module_task(teaching_unit, source)
 
     add_auth_header_for(user: student)
     post "/api/learning_modules/enrolled/#{source.unit_id}/project"
@@ -374,11 +374,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     student = FactoryBot.create(:user, :student)
     source = create_module_task
     first, second = Array.new(2) do
-      unit = create_empty_unit
-      project = unit.enrol_student(student, unit.tutorials.first.campus)
-      project.update!(target_grade: 1)
-      placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: placement_settings)
-      project.task_for_task_definition(placement)
+      project = create_teaching_project(student, target_grade: 1)
+      project.task_for_task_definition(place_module_task(project.unit, source))
     end
     shared = first.shared_task
     shared.task_submissions.create!(submission_time: Time.current, source_unit: second.unit)
@@ -402,25 +399,24 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   end
 
   def test_module_dashboard_rejects_uploads_and_teaching_unit_accepts_them
-    unit = create_empty_unit
-    student = FactoryBot.create(:user, :student)
-    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    project = create_teaching_project
+    unit = project.unit
+    student = project.student
     project.update!(target_grade: 1)
     source = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: placement_settings)
+    placement = place_module_task(unit, source)
     shared = Task.for_module_student!(source, student)
     task = project.tasks.find_by!(task_definition: placement)
-    file_path = Rails.root.join('test_files/submissions/1.2P.pdf')
     note = 'Please check my answer'
     add_auth_header_for(user: student)
 
     post "/api/projects/#{shared.project_id}/task_def_id/#{source.id}/submission",
-         { file0: Rack::Test::UploadedFile.new(file_path, 'application/pdf'), comment: note }
+         { file0: submission_pdf, comment: note }
     assert_equal 403, last_response.status, last_response.body
     assert_not shared.comments.exists?(comment: note)
 
     post "/api/projects/#{project.id}/task_def_id/#{placement.id}/submission",
-         { file0: Rack::Test::UploadedFile.new(file_path, 'application/pdf'), comment: note }
+         { file0: submission_pdf, comment: note }
     assert_equal 201, last_response.status, last_response.body
     comment = shared.comments.find_by!(comment: note)
     assert_equal task, comment.teaching_task
@@ -430,9 +426,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   end
 
   def test_a_module_with_only_above_target_tasks_is_hidden
-    unit = create_empty_unit
-    student = FactoryBot.create(:user, :student)
-    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    project = create_teaching_project
+    unit = project.unit
+    student = project.student
     project.update!(target_grade: 1)
     definition = create_module_task
     ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings.merge(target_grade: 2))
@@ -458,7 +454,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     source = create_module_task
     opening_date = Date.current + 1.day
     placement = ModuleTaskPlacement.add!(unit: closed_unit, definition: source, settings: placement_settings.merge(submission_opens_on: opening_date))
-    open_placement = ModuleTaskPlacement.add!(unit: open_unit, definition: source, settings: placement_settings)
+    open_placement = place_module_task(open_unit, source)
 
     add_auth_header_for(user: student)
     open_url = "/api/projects/#{open_project.id}/task_def_id/#{open_placement.id}"
@@ -518,15 +514,14 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings.merge(submission_opens_on: Date.tomorrow))
     task = project.task_for_task_definition(placement)
     url = "/api/projects/#{project.id}/task_def_id/#{placement.id}/submission"
-    file_path = Rails.root.join('test_files/submissions/1.2P.pdf')
 
     add_auth_header_for(user: student)
-    post url, { file0: Rack::Test::UploadedFile.new(file_path, 'application/pdf') }
+    post url, { file0: submission_pdf }
     assert_equal 403, last_response.status, last_response.body
     assert_match(/Submissions open on/, last_response_body.fetch('error'))
 
     add_auth_header_for(user: tutor)
-    post url, { file0: Rack::Test::UploadedFile.new(file_path, 'application/pdf'), accepted_tii_eula: false }
+    post url, { file0: submission_pdf, accepted_tii_eula: false }
     assert_equal 201, last_response.status, last_response.body
     assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
     assert_equal TaskStatus.ready_for_feedback, task.shared_task.task_status
@@ -540,18 +535,15 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     source = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
     settings = placement_settings(target_date: Date.tomorrow, due_date: Date.tomorrow)
     task, other_task = Array.new(2) do
-      unit = create_empty_unit
-      project = unit.enrol_student(student, unit.tutorials.first.campus)
-      placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: settings)
-      project.task_for_task_definition(placement)
+      project = create_teaching_project(student)
+      project.task_for_task_definition(place_module_task(project.unit, source, settings: settings))
     end
     assert task.trigger_transition(trigger: 'ready_for_feedback', by_user: student)
     accepted_at = task.reload.submission_date
 
     travel 4.days do
       add_auth_header_for(user: student)
-      file = Rack::Test::UploadedFile.new(Rails.root.join('test_files/submissions/1.2P.pdf'), 'application/pdf')
-      post "/api/projects/#{task.project_id}/task_def_id/#{task.task_definition_id}/submission", { file0: file }
+      post "/api/projects/#{task.project_id}/task_def_id/#{task.task_definition_id}/submission", { file0: submission_pdf }
 
       assert_equal 201, last_response.status, last_response.body
       shared = task.shared_task
@@ -573,8 +565,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     project = unit.enrol_student(student, unit.tutorials.first.campus)
     other_project = other_unit.enrol_student(student, other_unit.tutorials.first.campus)
     definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
-    other_placement = ModuleTaskPlacement.add!(unit: other_unit, definition: definition, settings: placement_settings)
+    placement = place_module_task(unit, definition)
+    other_placement = place_module_task(other_unit, definition)
     task = project.task_for_task_definition(placement)
     other_task = other_project.tasks.find_by!(task_definition: other_placement)
     shared = task.shared_task
@@ -592,8 +584,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     add_auth_header_for(user: student)
     url = "/api/projects/#{project.id}/task_def_id/#{placement.id}/submission"
-    file = Rack::Test::UploadedFile.new(Rails.root.join('test_files/submissions/1.2P.pdf'), 'application/pdf')
-    post url, { file0: file }
+    post url, { file0: submission_pdf }
 
     assert_equal 201, last_response.status, last_response.body
     assert_not TaskSimilarity.exists?(id: old_results.map(&:id))
@@ -643,14 +634,13 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   end
 
   def test_opening_a_module_task_links_it_to_other_enrolled_units
-    unit_a = create_empty_unit
-    unit_b = create_empty_unit
     student = FactoryBot.create(:user, :student)
-    project_a = unit_a.enrol_student(student, unit_a.tutorials.first.campus)
-    project_b = unit_b.enrol_student(student, unit_b.tutorials.first.campus)
+    project_a, project_b = Array.new(2) { create_teaching_project(student) }
+    unit_a = project_a.unit
+    unit_b = project_b.unit
     definition = create_module_task
-    placement_a = ModuleTaskPlacement.add!(unit: unit_a, definition: definition, settings: placement_settings)
-    placement_b = ModuleTaskPlacement.add!(unit: unit_b, definition: definition, settings: placement_settings)
+    placement_a = place_module_task(unit_a, definition)
+    placement_b = place_module_task(unit_b, definition)
     BackfillModuleTasksJob.drain
     assert_not definition.unit.projects.exists?(user: student)
 
@@ -670,16 +660,15 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   end
 
   def test_submission_feedback_and_comments_are_shared_but_deadlines_are_local
-    unit_a = create_empty_unit
-    unit_b = create_empty_unit
     student = FactoryBot.create(:user, :student)
-    project_a = unit_a.enrol_student(student, unit_a.tutorials.first.campus)
-    project_b = unit_b.enrol_student(student, unit_b.tutorials.first.campus)
+    project_a, project_b = Array.new(2) { create_teaching_project(student) }
+    unit_a = project_a.unit
+    unit_b = project_b.unit
     definition = create_module_task
 
     overdue = placement_settings(target_date: Date.current - 3.days, due_date: Date.current - 3.days)
     placement_a = ModuleTaskPlacement.add!(unit: unit_a, definition: definition, settings: overdue)
-    placement_b = ModuleTaskPlacement.add!(unit: unit_b, definition: definition, settings: placement_settings)
+    placement_b = place_module_task(unit_b, definition)
 
     task_a = project_a.task_for_task_definition(placement_a)
     task_b = project_b.tasks.find_by!(task_definition: placement_b)
@@ -737,8 +726,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     project = unit.enrol_student(student, unit.tutorials.first.campus)
     other_project = other_unit.enrol_student(student, other_unit.tutorials.first.campus)
     definition = create_module_task
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
-    other_placement = ModuleTaskPlacement.add!(unit: other_unit, definition: definition, settings: placement_settings)
+    placement = place_module_task(unit, definition)
+    other_placement = place_module_task(other_unit, definition)
     task = project.task_for_task_definition(placement)
     other_task = other_project.tasks.find_by!(task_definition: other_placement)
     tutor_comment = task.add_text_comment(tutor, 'Feedback from this unit')
@@ -769,8 +758,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     project = unit.enrol_student(student, unit.tutorials.first.campus)
     second_project = second_unit.enrol_student(student, second_unit.tutorials.first.campus)
     definition = create_module_task
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
-    second_placement = ModuleTaskPlacement.add!(unit: second_unit, definition: definition, settings: placement_settings)
+    placement = place_module_task(unit, definition)
+    second_placement = place_module_task(second_unit, definition)
     BackfillModuleTasksJob.drain
     task = project.task_for_task_definition(placement)
     shared = task.shared_task
@@ -812,7 +801,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal shared.id, comment.reload.task_id
     assert_equal shared.id, submission.reload.task_id
 
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    placement = place_module_task(unit, definition)
     get "/api/module_tasks/#{shared.id}"
     assert_equal 200, last_response.status, last_response.body
     BackfillModuleTasksJob.drain
@@ -825,9 +814,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   def test_backfill_blocks_inline_removal_until_it_finishes
     unit = create_empty_unit
     definition = create_module_task
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    placement = place_module_task(unit, definition)
     unrelated_definition = definition.unit.task_definitions.create!(name: 'Git branches', abbreviation: 'GIT2', upload_requirements: [])
-    unrelated = ModuleTaskPlacement.add!(unit: unit, definition: unrelated_definition, settings: placement_settings)
+    unrelated = place_module_task(unit, unrelated_definition)
     add_auth_header_for(user: unit.main_convenor_user)
     url = "/api/units/#{unit.id}/task_definitions/#{placement.id}"
     unrelated_url = "/api/units/#{unit.id}/task_definitions/#{unrelated.id}"
@@ -875,7 +864,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     unit = create_empty_unit
     definition = create_module_task
     project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    placement = place_module_task(unit, definition)
     BackfillModuleTasksJob.drain
     task = project.task_for_task_definition(placement)
     SubmissionHistory.mark_pending(task)
@@ -905,14 +894,14 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     student = FactoryBot.create(:user, :student)
     project = unit.enrol_student(student, nil)
     definition = create_module_task
-    old_placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    old_placement = place_module_task(unit, definition)
     BackfillModuleTasksJob.drain
     original_task = project.task_for_task_definition(old_placement)
     shared_task_id = original_task.shared_task_id
     comment = original_task.add_text_comment(student, 'Keep my module work')
 
     old_placement.delete
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    placement = place_module_task(unit, definition)
     BackfillModuleTasksJob.drain
 
     restored_task = project.tasks.find_by!(task_definition: placement)
@@ -927,7 +916,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     definition = create_module_task
     shared = Task.for_module_student!(definition, student)
     shared.update!(task_status: TaskStatus.complete, completion_date: 2.years.ago)
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    placement = place_module_task(unit, definition)
 
     project = unit.enrol_student(student, unit.tutorials.first.campus)
     task = project.tasks.find_by!(task_definition: placement)
@@ -961,7 +950,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     unit = create_empty_unit
     definition = create_module_task
     project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    placement = place_module_task(unit, definition)
     task = project.task_for_task_definition(placement)
     tutor = unit.main_convenor_user
     submitted_at = 1.hour.ago
@@ -986,7 +975,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     student = FactoryBot.create(:user, :student)
     definition = create_module_task(name: 'Git quiz', abbreviation: 'GITQ', scorm_enabled: true, scorm_attempt_limit: 1)
     attempts_a, attempts_b = [unit_a, unit_b].map do |unit|
-      placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+      placement = place_module_task(unit, definition)
       project = unit.enrol_student(student, unit.tutorials.first.campus)
       project.update!(target_grade: 1)
       "/api/projects/#{project.id}/task_def_id/#{placement.id}/test_attempts"
@@ -1023,7 +1012,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     definition = create_module_task
     first, second = Array.new(2) do
       unit = create_empty_unit
-      placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+      placement = place_module_task(unit, definition)
       unit.enrol_student(student, nil).task_for_task_definition(placement)
     end
 
@@ -1050,7 +1039,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     definition = create_module_task(assessment_enabled: true, upload_requirements: [
                                       { 'key' => 'file0', 'name' => 'source.rb', 'type' => 'code', 'submission_history' => true }
                                     ])
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    placement = place_module_task(unit, definition)
     project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
     task = project.task_for_task_definition(placement)
     add_auth_header_for(user: unit.main_convenor_user)
@@ -1074,16 +1063,16 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   end
 
   def test_student_module_overseer_retry_requires_assessment_to_be_enabled
-    unit = create_empty_unit
-    student = FactoryBot.create(:user, :student)
-    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    project = create_teaching_project
+    unit = project.unit
+    student = project.student
     project.update!(target_grade: 1)
     definition = create_module_task(assessment_enabled: false, overseer_image: FactoryBot.create(:overseer_image), upload_requirements: [
                                       { 'key' => 'file0', 'name' => 'source.rb', 'type' => 'code', 'submission_history' => true }
                                     ])
     module_unit = definition.unit
     module_unit.update!(assessment_enabled: true)
-    ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    place_module_task(unit, definition)
     task = Task.for_module_student!(definition, student)
     add_auth_header_for(user: student)
 
@@ -1120,7 +1109,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status, last_response.body
     assert_nil last_response_body['project_id']
 
-    file = Rack::Test::UploadedFile.new(Rails.root.join('test_files/submissions/1.2P.pdf'), 'application/pdf')
+    file = submission_pdf
     Doubtfire::Application.config.stub(:overseer_enabled, true) { post url, { file0: file } }
     assert_equal 201, last_response.status, last_response.body
     task = Task.find(last_response_body['id'])
@@ -1160,7 +1149,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     student = FactoryBot.create(:user, :student)
     unit.enrol_student(student, unit.tutorials.first.campus)
     definition = create_module_task
-    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings)
+    placement = place_module_task(unit, definition)
     File.binwrite(definition.task_resources, 'Student resources')
     File.binwrite(definition.task_assessment_resources, 'Assessment resources')
     url = "/api/units/#{unit.id}/task_definitions/#{placement.id}"
@@ -1200,6 +1189,21 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
   def create_empty_unit
     FactoryBot.create(:unit, with_students: false, task_count: 0, outcome_count: 0)
+  end
+
+  def create_teaching_project(student = FactoryBot.create(:user, :student), target_grade: nil)
+    unit = create_empty_unit
+    unit.enrol_student(student, unit.tutorials.first.campus).tap do |project|
+      project.update!(target_grade: target_grade) if target_grade
+    end
+  end
+
+  def place_module_task(unit, definition, settings: placement_settings)
+    ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: settings)
+  end
+
+  def submission_pdf
+    Rack::Test::UploadedFile.new(Rails.root.join('test_files/submissions/1.2P.pdf'), 'application/pdf')
   end
 
   def create_module_task(**attributes)

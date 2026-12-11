@@ -11,27 +11,20 @@ class ModuleTaskSync
 
     shared.with_lock do
       shared_status = LOCAL_DEADLINE_STATUSES.include?(source.status.to_s) ? TaskStatus.ready_for_feedback : source.task_status
+      progress = source.slice(:completion_date, :quality_pts, :assessment_date, :times_assessed)
       unless source.module_source?
         shared.submission_date = source.submission_date unless awaiting_feedback_for_existing_submission?(shared, shared_status)
-        shared.assign_attributes(
-          task_status: shared_status,
-          completion_date: source.completion_date,
-          quality_pts: source.quality_pts,
-          assessment_date: source.assessment_date,
-          times_assessed: source.times_assessed
-        )
+        shared.assign_attributes(progress.merge(task_status: shared_status))
         shared.save!(validate: false)
       end
 
+      progress.merge!(shared.slice(:completion_date, :quality_pts))
       shared.module_placements.where.not(id: source.id).find_each do |task|
         unless awaiting_feedback_for_existing_submission?(task, shared_status)
           task.submission_date = submitted_at || shared.submission_date
           task.task_status = status_for(task, shared_status)
         end
-        task.completion_date = shared.completion_date
-        task.quality_pts = shared.quality_pts
-        task.assessment_date = source.assessment_date
-        task.times_assessed = source.times_assessed
+        task.assign_attributes(progress)
         task.save!(validate: false)
       end
     end

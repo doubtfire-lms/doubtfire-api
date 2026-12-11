@@ -1293,16 +1293,14 @@ class Task < ApplicationRecord
   # Default submission time to current time.
   #
   def submit(by_user, submit_date = Time.zone.now)
-    return submit_shared_task(by_user, submit_date) if shared_task
-
-    if self.task_status != TaskStatus.ready_for_feedback || self.submission_date.nil?
-      self.submission_date = submit_date
-    end
-
+    self.submission_date = submit_date unless ready_for_feedback? && submission_date.present?
     add_status_comment(by_user, TaskStatus.ready_for_feedback)
 
     # If it is submitted before the due date, or student has already made a submission before the due date
-    if submitted_before_due? || self.task_status == TaskStatus.ready_for_feedback
+    if shared_task
+      self.task_status = ModuleTaskSync.submission_status_for(self) unless ready_for_feedback?
+      add_status_comment(tutor, task_status) unless ready_for_feedback?
+    elsif submitted_before_due? || ready_for_feedback?
       self.task_status = TaskStatus.ready_for_feedback
     else
       if unit.mark_late_submissions_as_assess_in_portfolio || task_definition.assess_in_portfolio_only
@@ -1314,35 +1312,25 @@ class Task < ApplicationRecord
       grade_task(-1) if task_definition.is_graded? && self.grade.nil?
     end
 
-    if save_submission!(submit_date)
-      TaskEngagement.create!(task: self, engagement_time: Time.zone.now, engagement: task_status.name)
-      submission = submission_records.order(:submission_time).reverse_order.first
-
-      if submission&.submission_time && submit_date < submission.submission_time + 1.hour && submission.assessor.nil?
-        submission.update!(submission_time: submit_date)
-      else
-        submission_records.create!(submission_time: submit_date)
-      end
-    end
+    record_submission!(submit_date)
   end
 
-  def submit_shared_task(by_user, submit_date)
-    self.submission_date = submit_date unless ready_for_feedback? && submission_date.present?
-    add_status_comment(by_user, TaskStatus.ready_for_feedback)
-    self.task_status = ModuleTaskSync.submission_status_for(self) unless ready_for_feedback?
-    add_status_comment(tutor, task_status) unless ready_for_feedback?
-    save_submission!(submit_date)
-    TaskEngagement.create!(task: self, engagement_time: Time.zone.now, engagement: task_status.name)
-    submission_records.create!(submission_time: submit_date, source_unit: unit)
-  end
-
-  def save_submission!(submitted_at)
-    @submitted_at_for_module_sync = submitted_at
+  def record_submission!(submit_date)
+    @submitted_at_for_module_sync = submit_date
     save!
+    TaskEngagement.create!(task: self, engagement_time: Time.zone.now, engagement: task_status.name)
+    return submission_records.create!(submission_time: submit_date, source_unit: unit) if shared_task
+
+    submission = submission_records.order(:submission_time).reverse_order.first
+    if submission&.submission_time && submit_date < submission.submission_time + 1.hour && submission.assessor.nil?
+      submission.update!(submission_time: submit_date)
+    else
+      submission_records.create!(submission_time: submit_date)
+    end
   ensure
     @submitted_at_for_module_sync = nil
   end
-  private :save_submission!
+  private :record_submission!
 
   def assessed?
     redo? ||
