@@ -50,6 +50,7 @@ class QueueRoutingTest < ActiveSupport::TestCase
     PullDockerImageJob
     ReconcileModuleTaskLinksJob
     RefreshModerationFeedbackTimestampsJob
+    RefreshProjectTaskStatsJob
     RefreshTaskCompletionSnapshotStatsJob
     RefreshUnitProjectTaskStatsJob
     SendDiscussTimeoutEmailJob

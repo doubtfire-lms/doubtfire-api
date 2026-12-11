@@ -1746,10 +1746,10 @@ class Task < ApplicationRecord
     end
   end
 
-  def move_files_on_abbreviation_change(old_abbreviation)
+  def move_files_on_abbreviation_change(old_abbreviation, new_abbreviation = task_definition.abbreviation)
     # Move files from old abbreviation to new abbreviation
     old_path = final_pdf_path(abbr: old_abbreviation)
-    new_path = final_pdf_path(ignore_portfolio_evidence: true)
+    new_path = final_pdf_path(abbr: new_abbreviation, ignore_portfolio_evidence: true)
 
     return if old_path == new_path || !File.exist?(old_path)
 

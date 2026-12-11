@@ -141,7 +141,7 @@ class TestAttemptsApi < Grape::API
     end
 
     if params[:success_status].present?
-      unless authorise? current_user, test, :override_success_status
+      unless test.staff_can_manage?(current_user, :override_success_status)
         error!({ error: 'Not authorised to override the success status of this scorm attempt' }, 403)
       end
 
@@ -172,7 +172,7 @@ class TestAttemptsApi < Grape::API
   delete 'test_attempts/:id' do
     test = TestAttempt.find(params[:id])
 
-    unless authorise? current_user, test, :delete_attempt
+    unless test.staff_can_manage?(current_user, :delete_attempt)
       error!({ error: 'Not authorised to delete this scorm attempt' }, 403)
     end
 

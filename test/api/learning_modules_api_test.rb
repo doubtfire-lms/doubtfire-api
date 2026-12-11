@@ -38,7 +38,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     add_auth_header_for(user: unit.main_convenor_user)
     get '/api/learning_modules'
     assert_equal 200, last_response.status, last_response.body
-    assert_includes last_response_body.pluck('id'), module_id
+    assert_equal 'GIT', last_response_body.find { |entry| entry['id'] == module_id }.fetch('code')
     post_json "/api/units/#{unit.id}/module_task_definitions/#{second}", placement_settings
     assert_equal 201, last_response.status, last_response.body
 
@@ -74,6 +74,43 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 1, dependent.target_grade
   end
 
+  def test_refusing_to_delete_an_imported_definition_keeps_its_files
+    definition = create_module_task
+    placement = place_module_task(create_empty_unit, definition)
+    sheet = definition.task_sheet
+    File.binwrite(sheet, 'shared sheet')
+
+    assert_not definition.destroy
+    assert_equal 'shared sheet', File.binread(sheet)
+
+    placement.destroy!
+    definition.reload.destroy!
+    assert_not File.exist?(sheet)
+  ensure
+    FileUtils.rm_f(sheet) if sheet
+  end
+
+  def test_a_rejected_abbreviation_change_leaves_shared_files_at_the_original_path
+    unit = create_empty_unit
+    definition = create_module_task
+    placement = place_module_task(unit, definition)
+    settings = placement_settings.merge(name: 'Conflicting task', abbreviation: 'GIT2', tutorial_stream: unit.tutorial_streams.first)
+    conflict = unit.task_definitions.create!(settings)
+    sheet = definition.task_sheet
+    File.binwrite(sheet, 'shared sheet')
+
+    assert_raises(ActiveRecord::RecordInvalid) { definition.update!(abbreviation: conflict.abbreviation) }
+    assert_equal 'GIT1', definition.reload.abbreviation
+    assert_equal 'shared sheet', File.binread(placement.reload.task_sheet)
+
+    definition.update!(abbreviation: 'GIT3')
+    renamed_sheet = placement.reload.task_sheet
+    assert_not File.exist?(sheet)
+    assert_equal 'shared sheet', File.binread(renamed_sheet)
+  ensure
+    FileUtils.rm_f([sheet, renamed_sheet].compact)
+  end
+
   def test_updating_a_module_ignores_teaching_dates
     add_auth_header_for(user: FactoryBot.create(:user, :convenor))
     post_json '/api/units', { unit: { name: 'Git basics', code: 'GIT', learning_module: true } }
@@ -101,8 +138,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
       TaskPrerequisite.create!(task_definition: definition, prerequisite: prerequisite, task_status_id: TaskStatus.complete.id)
       definition
     end
-    shared = Task.for_module_student!(selected.first, student)
-    shared.update!(task_status: TaskStatus.complete, completion_date: Date.current)
+    shared = selected.map do |definition|
+      Task.for_module_student!(definition, student).tap { |task| task.update!(task_status: TaskStatus.complete, completion_date: Date.current) }
+    end
 
     add_auth_header_for(user: unit.main_convenor_user)
     post_json "/api/units/#{unit.id}/module_task_definitions", { task_definition_ids: selected.map(&:id) }
@@ -121,11 +159,23 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     jobs = BackfillModuleTasksJob.jobs.pluck('args')
     assert_equal placements.map { |placement| [unit.id, [placement.id], placement.module_task_definition_id] }.sort, jobs.sort
 
-    BackfillModuleTasksJob.drain
-    task = project.tasks.sole
-    assert_equal shared.id, task.shared_task_id
-    assert_equal TaskStatus.complete, task.task_status
-    assert_equal [shared.id], shared.project.tasks.ids
+    calculations = 0
+    calculate_stats = Project.method(:create_task_stats_from)
+    count_calculations = lambda do |*args|
+      calculations += 1
+      calculate_stats.call(*args)
+    end
+    Project.stub(:create_task_stats_from, count_calculations) do
+      RefreshUnitProjectTaskStatsJob.drain
+      BackfillModuleTasksJob.drain
+      assert_equal [[project.id]], RefreshProjectTaskStatsJob.jobs.pluck('args')
+      RefreshProjectTaskStatsJob.drain
+    end
+
+    assert_equal 1, calculations
+    assert_equal shared.map(&:id).sort, project.tasks.pluck(:shared_task_id).sort
+    assert_equal [TaskStatus.complete.id], project.tasks.distinct.pluck(:task_status_id)
+    assert_equal shared.map(&:id).sort, shared.first.project.tasks.ids.sort
   end
 
   def test_retrying_an_import_recovers_an_existing_placement_after_enqueue_fails
@@ -162,9 +212,11 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal shared.id, project.tasks.sole.shared_task_id
     assert_equal TaskStatus.complete, project.tasks.sole.task_status
 
+    RefreshUnitProjectTaskStatsJob.drain
     post_json url, payload
     assert_equal 201, last_response.status, last_response.body
     assert_empty BackfillModuleTasksJob.jobs
+    assert_empty RefreshUnitProjectTaskStatsJob.jobs
   end
 
   def test_hourly_reconciliation_queues_only_missing_links_in_active_units
@@ -633,6 +685,22 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 1.0, JSON.parse(project.reload.task_stats).fetch('green_pct')
   end
 
+  def test_changing_a_placements_target_grade_refreshes_the_affected_projects
+    project = create_teaching_project(target_grade: 0)
+    placement = place_module_task(project.unit, create_module_task)
+    project.task_for_task_definition(placement).update!(task_status: TaskStatus.complete)
+    RefreshUnitProjectTaskStatsJob.drain
+    assert_equal 0.0, JSON.parse(project.reload.task_stats).fetch('green_pct')
+
+    placement.update!(target_grade: 0)
+    RefreshUnitProjectTaskStatsJob.drain
+    assert_equal 1.0, JSON.parse(project.reload.task_stats).fetch('green_pct')
+
+    placement.update!(target_grade: 1)
+    RefreshUnitProjectTaskStatsJob.drain
+    assert_equal 0.0, JSON.parse(project.reload.task_stats).fetch('green_pct')
+  end
+
   def test_opening_a_module_task_links_it_to_other_enrolled_units
     student = FactoryBot.create(:user, :student)
     project_a, project_b = Array.new(2) { create_teaching_project(student) }
@@ -930,6 +998,27 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_not definition.unit.projects.exists?(user: new_student)
   end
 
+  def test_backfill_with_feedback_exceeded_still_links_the_next_students_completed_work
+    definition = create_module_task
+    original = create_teaching_project
+    original.unit.update!(mark_late_submissions_as_assess_in_portfolio: false)
+    earlier_placement = place_module_task(original.unit, definition)
+    earlier_task = original.task_for_task_definition(earlier_placement)
+    earlier_task.update!(task_status: TaskStatus.feedback_exceeded)
+    assert_equal TaskStatus.feedback_exceeded, earlier_task.shared_task.reload.task_status
+
+    destination = create_empty_unit
+    destination.update!(mark_late_submissions_as_assess_in_portfolio: true)
+    destination.enrol_student(original.student, nil)
+    completed_project = destination.enrol_student(FactoryBot.create(:user, :student), nil)
+    completed = Task.for_module_student!(definition, completed_project.student)
+    completed.update!(task_status: TaskStatus.complete, completion_date: Date.current)
+    placement = place_module_task(destination, definition)
+
+    BackfillModuleTasksJob.new.perform(destination.id, [placement.id], definition.id)
+    assert_equal TaskStatus.complete, completed_project.tasks.find_by!(task_definition: placement).task_status
+  end
+
   def test_a_new_placement_applies_its_own_deadline_to_existing_work
     unit = create_empty_unit
     unit.update!(mark_late_submissions_as_assess_in_portfolio: false, allow_flexible_dates: false)
@@ -968,6 +1057,33 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert reopened.reload.assessment_time.present?
   ensure
     FileUtils.rm_f(pdf) if pdf
+  end
+
+  def test_only_assessing_staff_can_change_a_shared_scorm_attempt
+    project = create_teaching_project
+    definition = create_module_task(scorm_enabled: true)
+    placement = place_module_task(project.unit, definition)
+    attempt = TestAttempt.create!(task: project.task_for_task_definition(placement).shared_task)
+    staff = FactoryBot.create(:user, :convenor)
+    project.unit.employ_staff(staff, Role.convenor).update!(observer_only: true)
+    url = "/api/test_attempts/#{attempt.id}"
+    add_auth_header_for(user: staff)
+    patch url, { success_status: true }
+    assert_equal 403, last_response.status, last_response.body
+    delete url
+    assert_equal 403, last_response.status, last_response.body
+    assert_not attempt.reload.success_status
+
+    other = create_teaching_project(project.student)
+    other.unit.employ_staff(staff, Role.convenor)
+    other.task_for_task_definition(place_module_task(other.unit, definition))
+    attempt.update!(score_scaled: 1)
+    patch url, { success_status: true }
+    assert_equal 200, last_response.status, last_response.body
+    assert_predicate attempt.reload, :success_status?
+    delete url
+    assert_predicate last_response, :successful?, last_response.body
+    assert_not TestAttempt.exists?(attempt.id)
   end
 
   def test_scorm_attempt_limit_is_shared_across_unit_placements

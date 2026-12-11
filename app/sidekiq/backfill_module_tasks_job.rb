@@ -34,13 +34,13 @@ class BackfillModuleTasksJob
     end
     projects = unit.projects.where(enrolled: true)
     unit.task_definitions.where(id: placement_ids).find_each do |placement|
+      linked_projects = Task.where(task_definition: placement).where.not(project_id: nil).select(:project_id)
+      missing_projects = projects.where.not(id: linked_projects)
       shared_tasks = Task.joins(:project).includes(:project)
-                         .where(task_definition_id: placement.module_task_definition_id, projects: { user_id: projects.select(:user_id) })
+                         .where(task_definition_id: placement.module_task_definition_id, projects: { user_id: missing_projects.select(:user_id) })
       shared_tasks.find_each do |shared|
         project = projects.find_by(user_id: shared.project.user_id)
-        next unless project&.link_module_task!(placement, shared)
-
-        project.with_lock { project.update_task_stats }
+        project&.link_module_task!(placement, shared)
       end
     end
   end

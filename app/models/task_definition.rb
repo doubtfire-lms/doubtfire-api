@@ -63,7 +63,7 @@ class TaskDefinition < ApplicationRecord
   before_validation :normalize_upload_requirement_keys
   before_destroy :ensure_not_used_as_prerequisite, prepend: true
   before_destroy :preserve_shared_tasks, prepend: true
-  before_destroy :delete_associated_files
+  after_destroy_commit :delete_associated_files, unless: :module_task_definition_id?
 
   after_update :move_files_on_abbreviation_change, if: :saved_change_to_abbreviation?
   after_update :remove_old_group_submissions, if: :has_removed_group?
@@ -96,6 +96,7 @@ class TaskDefinition < ApplicationRecord
   before_validation :inherit_module_task_definition, if: :module_task_definition
   before_validation :clear_module_teaching_settings, if: :module_source?
   after_update :update_module_placements, if: :module_source?
+  after_update :refresh_placement_grade_stats, if: -> { module_task_definition_id? && saved_change_to_target_grade? }
 
   has_many :tasks, dependent:  :destroy # Destroying a task definition will also nuke any instances
   has_many :group_submissions, dependent: :destroy # Destroying a task definition will also nuke any group submissions
@@ -168,6 +169,11 @@ class TaskDefinition < ApplicationRecord
     return unless saved_changes.keys.intersect?(SHARED_TASK_ATTRIBUTES)
 
     module_placements.find_each(&:save!)
+  end
+
+  def refresh_placement_grade_stats
+    low, high = saved_change_to_target_grade.minmax
+    ActiveRecord.after_all_transactions_commit { RefreshUnitProjectTaskStatsJob.perform_async(unit_id, (low...high).to_a) }
   end
 
   def effective_overseer_steps
@@ -434,31 +440,17 @@ class TaskDefinition < ApplicationRecord
   end
 
   def move_files_on_abbreviation_change
-    old_abbr = saved_change_to_abbreviation[0] # 0 is original abbreviation
+    old_abbr, new_abbr = saved_change_to_abbreviation
     unit.unit_content_links
         .where(context_type: %w[task_definition task_definition_resource], context_key: old_abbr)
-        .find_each { |link| link.update!(context_key: abbreviation) }
+        .find_each { |link| link.update!(context_key: new_abbr) }
+    return if module_task_definition_id?
 
-    unless module_task_definition
-      if File.exist? task_sheet_with_abbreviation(old_abbr, false)
-        FileUtils.mv(task_sheet_with_abbreviation(old_abbr), task_sheet())
+    ActiveRecord.after_all_transactions_commit do
+      definition_file_paths(old_abbr).zip(definition_file_paths(new_abbr)).each do |from, to|
+        FileUtils.mv(from, to) if from != to && File.file?(from)
       end
-
-      if File.exist? task_resources_with_abbreviation(old_abbr, false)
-        FileUtils.mv(task_resources_with_abbreviation(old_abbr), task_resources())
-      end
-
-      if File.exist? task_assessment_resources_with_abbreviation(old_abbr, false)
-        FileUtils.mv(task_assessment_resources_with_abbreviation(old_abbr), task_assessment_resources())
-      end
-
-      if File.exist? task_scorm_data_with_abbreviation(old_abbr, false)
-        FileUtils.mv(task_scorm_data_with_abbreviation(old_abbr), task_scorm_data())
-      end
-    end
-
-    tasks.find_each do |task|
-      task.move_files_on_abbreviation_change(old_abbr)
+      tasks.find_each { |task| task.move_files_on_abbreviation_change(old_abbr, new_abbr) }
     end
   end
 
@@ -1264,13 +1256,18 @@ class TaskDefinition < ApplicationRecord
     errors.add(:target_grade, 'is not enabled for this unit')
   end
 
-  def delete_associated_files()
-    return if module_task_definition
+  def definition_file_paths(abbr)
+    [
+      task_sheet_with_abbreviation(abbr, false),
+      task_resources_with_abbreviation(abbr, false),
+      task_assessment_resources_with_abbreviation(abbr, false),
+      task_assessment_script_with_abbreviation(abbr, false),
+      task_scorm_data_with_abbreviation(abbr, false)
+    ]
+  end
 
-    remove_task_sheet()
-    remove_task_resources()
-    remove_task_assessment_resources()
-    remove_scorm_data()
+  def delete_associated_files
+    definition_file_paths(abbreviation).each { |path| File.delete(path) if File.file?(path) }
   end
 
   # Calculate the path to the task sheet using the provided abbreviation

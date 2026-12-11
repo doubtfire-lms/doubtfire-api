@@ -26,7 +26,7 @@ class LearningModulesApi < Grape::API
     end
 
     Unit.where(learning_module: true).includes(task_definitions: :task_prerequisites).order(:name).map do |unit|
-      unit.slice(:id, :name, :description).merge(
+      unit.slice(:id, :code, :name, :description).merge(
         task_definitions: unit.task_definitions.sort_by(&:name).map do |definition|
           definition.slice(:id, :name, :abbreviation, :description, :lock_assessments_to_tutorial_stream).merge(
             prerequisite_ids: definition.task_prerequisites.map(&:prerequisite_id)

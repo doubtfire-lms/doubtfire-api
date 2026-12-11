@@ -59,7 +59,7 @@ class Project < ApplicationRecord
                        .where(task_definition_id: placements.select(:module_task_definition_id), projects: { user_id: user_id })
                        .index_by(&:task_definition_id)
     placements.where(module_task_definition_id: shared_tasks.keys).find_each do |placement|
-      link_module_task!(placement, shared_tasks.fetch(placement.module_task_definition_id))
+      link_module_task!(placement, shared_tasks.fetch(placement.module_task_definition_id), queue_stats: false)
     end
     update_task_stats if shared_tasks.any?
   end
@@ -755,7 +755,7 @@ class Project < ApplicationRecord
   end
   private :module_task_for_definition!
 
-  def link_module_task!(definition, shared)
+  def link_module_task!(definition, shared, queue_stats: true)
     current = tasks.find_by(task_definition: definition)
     return current if current
 
@@ -769,13 +769,15 @@ class Project < ApplicationRecord
       previous = tasks.lock.find_by(shared_task_id: shared.id)
       if previous && previous.task_definition.nil?
         previous.update!(task_definition: placement)
-        previous
+        linked = previous
       else
-        task = tasks.build(task_definition: placement)
-        task.initialize_from_shared_task(shared)
-        task.save!
-        task
+        linked = tasks.build(task_definition: placement)
+        linked.initialize_from_shared_task(shared)
+        linked.save!
       end
+      # The worker acquires this project lock before counting, so it sees the committed link.
+      with_lock { RefreshProjectTaskStatsJob.perform_async(id) } if queue_stats
+      linked
     end
   end
 

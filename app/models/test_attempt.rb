@@ -19,6 +19,16 @@ class TestAttempt < ApplicationRecord
     related_enrolled_tasks.filter_map { |placement| placement.role_for(user) }.first
   end
 
+  def staff_can_manage?(user, action)
+    return false if task.module_source? && task.project.module_student?(user)
+
+    teaching_tasks = task.module_source? ? related_enrolled_tasks : [task]
+    teaching_tasks.any? do |placement|
+      self.class.permissions.fetch(placement.role_for(user), []).include?(action) &&
+        AuthorisationHelpers.authorise?(user, placement.project, :assess)
+    end
+  end
+
   def related_enrolled_tasks
     task.module_placements.joins(:project).where(projects: { enrolled: true })
   end

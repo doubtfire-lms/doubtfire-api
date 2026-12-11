@@ -14,6 +14,8 @@ class ModuleTaskPlacement
       definitions.each { |definition| add_with_prerequisites!(unit, definition, seen, options) }
       placements = seen.values
       new_placement_ids = placements.select(&:previously_new_record?).map(&:id)
+      # Queue the new task count under the import lock. An enqueue failure can then be retried with the import.
+      RefreshUnitProjectTaskStatsJob.perform_async(unit.id, nil, new_placement_ids) if new_placement_ids.any?
       placement_ids = retry_existing ? placements.map(&:id) : new_placement_ids
       enqueue_backfills(unit, placement_ids, new_placement_ids) if placement_ids.any?
       placements
@@ -54,7 +56,6 @@ class ModuleTaskPlacement
           BackfillModuleTasksJob.enqueue_for(placement)
         end
       end
-      RefreshUnitProjectTaskStatsJob.perform_async(unit.id)
     end
   end
   private_class_method :enqueue_backfills
