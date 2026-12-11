@@ -176,10 +176,43 @@ class RoomLayoutsApiTest < ActiveSupport::TestCase
     end
   end
 
+  def test_switching_saved_sources_keeps_both_plans_and_their_own_tables
+    floor = create_floor
+    path = "#{@buildings_path}/#{floor.building_id}/floors/#{floor.id}"
+
+    Dir.mktmpdir do |storage|
+      FileHelper.stub(:student_work_dir, storage) do
+        post "#{path}/layers", { name: 'Floor plan', image: svg_upload }
+        assert_equal 201, last_response.status, last_response.body
+        room_path = create_room(path, '101')
+        shared = save_layout(room_path, source: 'floor', mask_points: mask(0.1), tables: [{ label: '1', x: 0.2, y: 0.2 }])
+        uploaded = save_layout(room_path, source: 'image', image: svg_upload, tables: [{ label: '2', x: 0.6, y: 0.4 }])
+
+        get room_path
+        assert_equal uploaded, last_response_body.fetch('layout')
+        layouts = last_response_body.fetch('layouts').sort_by { |layout| layout.fetch('id') }
+        assert_equal [shared, uploaded], layouts
+        selected = save_layout(room_path, **shared.slice('id', 'lock_version', 'source', 'tables', 'mask_points'))
+        get room_path
+        assert_equal selected, last_response_body.fetch('layout')
+        image_layout = last_response_body.fetch('layouts').find { |layout| layout.fetch('source') == 'image' }
+        assert_equal uploaded, image_layout
+        get "#{room_path}/layout/image"
+        assert_equal SVG, last_response.body
+
+        delete "#{room_path}/layout", selected.slice('id', 'lock_version')
+        assert_equal 204, last_response.status, last_response.body
+        get room_path
+        assert_equal uploaded, last_response_body.fetch('layout')
+        assert_equal [uploaded], last_response_body.fetch('layouts')
+      end
+    end
+  end
+
   def test_deleting_a_room_requires_reassigning_its_tutorials_first
     floor = create_floor
     room = floor.rooms.create!(room_code: '101')
-    layout = room.create_room_layout!(source: 'floor', created_by: FactoryBot.create(:user, :admin))
+    layout = room.room_layouts.create!(source: 'floor', created_by: FactoryBot.create(:user, :admin))
     table = layout.room_tables.create!(label: '1', x: 0.2, y: 0.3)
     tutorial = FactoryBot.create(:tutorial, campus: @campus, room: room)
     path = "#{@buildings_path}/#{floor.building_id}/floors/#{floor.id}/rooms/#{room.id}"

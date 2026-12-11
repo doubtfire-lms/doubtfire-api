@@ -672,7 +672,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["created_by_id"], name: "index_room_layouts_on_created_by_id"
-    t.index ["room_id"], name: "index_room_layouts_on_room_id", unique: true
+    t.index ["room_id", "source"], name: "index_room_layouts_on_room_id_and_source", unique: true
   end
 
   create_table "room_mask_points", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -699,6 +699,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
 
   create_table "rooms", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.bigint "building_floor_id", null: false
+    t.bigint "active_room_layout_id"
     t.string "loc_code"
     t.string "room_code", null: false
     t.datetime "created_at", null: false

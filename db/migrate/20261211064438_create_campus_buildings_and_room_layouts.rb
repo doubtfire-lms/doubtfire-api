@@ -39,6 +39,7 @@ class CreateCampusBuildingsAndRoomLayouts < ActiveRecord::Migration[8.0]
 
     create_table :rooms do |t|
       t.references :building_floor, null: false, index: false
+      t.references :active_room_layout, index: false
       t.string :loc_code
       t.string :room_code, null: false
 
@@ -47,7 +48,7 @@ class CreateCampusBuildingsAndRoomLayouts < ActiveRecord::Migration[8.0]
     end
 
     create_table :room_layouts do |t|
-      t.references :room, null: false, index: { unique: true }
+      t.references :room, null: false, index: false
       t.references :created_by, null: false
       t.string :source, null: false
       t.string :image_file_key
@@ -56,6 +57,7 @@ class CreateCampusBuildingsAndRoomLayouts < ActiveRecord::Migration[8.0]
       t.integer :lock_version, null: false, default: 0
 
       t.timestamps
+      t.index [:room_id, :source], unique: true
     end
 
     create_table :room_mask_points do |t|

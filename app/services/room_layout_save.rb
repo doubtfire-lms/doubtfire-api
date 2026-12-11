@@ -27,12 +27,12 @@ class RoomLayoutSave
   private
 
   def save_layout!(file_key, points)
-    layout = @room.room_layout
+    layout = @room.room_layouts.find_by(source: @plan[:source])
     unless [@plan[:id], @plan[:lock_version]] == [layout&.id, layout&.lock_version]
       raise Conflict, 'The room plan changed. Reopen the room before saving.'
     end
 
-    layout ||= @room.build_room_layout(created_by: @user)
+    layout ||= @room.room_layouts.build(created_by: @user)
     old_key = layout.image_file_key
     floor_source = @plan[:source] == 'floor'
     if floor_source && !@room.building_floor.floor_plan_layers.exists?
@@ -47,6 +47,7 @@ class RoomLayoutSave
     layout.room_mask_points.destroy_all
     points.each_with_index { |point, position| layout.room_mask_points.create!(**point, position: position) }
     save_tables!(layout)
+    @room.update!(active_room_layout: layout) if @room.active_room_layout_id != layout.id
     [old_key, layout.reload]
   end
 
