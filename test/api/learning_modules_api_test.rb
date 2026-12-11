@@ -310,7 +310,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
                    'task_abbreviation' => first_placement.abbreviation,
                    'required' => true,
                    'submission_opens_on' => Date.tomorrow.iso8601,
-                   'unit_feedback_deadline' => first_placement.due_date.iso8601
+                   'unit_feedback_deadline' => first_placement.due_date.as_json
                  }, links.fetch(first.id))
     assert_equal false, links.fetch(second.id).fetch('required')
   end
