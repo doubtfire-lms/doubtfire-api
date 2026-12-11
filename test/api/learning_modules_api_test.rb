@@ -294,7 +294,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
       project.update!(target_grade: 1)
       project
     end
-    first_placement = ModuleTaskPlacement.add!(unit: first.unit, definition: source, settings: placement_settings.merge(submission_opens_on: Date.tomorrow))
+    first_target = Date.current + 3.days
+    first_placement = ModuleTaskPlacement.add!(unit: first.unit, definition: source, settings: placement_settings(target_date: first_target).merge(submission_opens_on: Date.tomorrow))
     ModuleTaskPlacement.add!(unit: second.unit, definition: source, settings: placement_settings.merge(target_grade: 2))
     module_project = Project.for_module_student!(source.unit, student)
 
@@ -310,7 +311,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
                    'task_abbreviation' => first_placement.abbreviation,
                    'required' => true,
                    'submission_opens_on' => Date.tomorrow.iso8601,
-                   'unit_feedback_deadline' => first_placement.due_date.as_json
+                   'start_date' => first_placement.start_date.to_date.iso8601,
+                   'target_date' => first_target.iso8601
                  }, links.fetch(first.id))
     assert_equal false, links.fetch(second.id).fetch('required')
   end

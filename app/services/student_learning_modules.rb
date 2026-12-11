@@ -78,7 +78,7 @@ class StudentLearningModules
 
   def placement_details(source_ids, projects_by_unit)
     TaskDefinition.where(unit_id: projects_by_unit.keys, module_task_definition_id: source_ids)
-                  .select(:unit_id, :module_task_definition_id, :target_grade, :abbreviation, :submission_opens_on, :due_date)
+                  .select(:unit_id, :module_task_definition_id, :target_grade, :abbreviation, :submission_opens_on, :start_date, :target_date)
                   .group_by(&:module_task_definition_id).transform_values do |placements|
       links = placements.map do |placement|
         project = projects_by_unit.fetch(placement.unit_id)
@@ -88,7 +88,8 @@ class StudentLearningModules
           task_abbreviation: placement.abbreviation,
           required: placement.target_grade <= project.target_grade,
           submission_opens_on: placement.submission_opens_on,
-          unit_feedback_deadline: placement[:due_date] || project.unit.end_date
+          start_date: placement.start_date&.strftime('%Y-%m-%d'),
+          target_date: placement.target_date&.strftime('%Y-%m-%d')
         }
       end
       links.sort_by { |placement| [placement[:unit_code], placement[:project_id]] }
