@@ -369,7 +369,6 @@ class Project < ApplicationRecord
           status: TaskStatus.id_to_key(r.status_id),
           task_definition_id: r.task_definition_id,
           shared_task_id: t.shared_task_id,
-          module_unit_statuses: user == student ? t.module_unit_statuses : nil,
           include_in_portfolio: r.include_in_portfolio,
           times_assessed: r.times_assessed,
           grade: r.grade,

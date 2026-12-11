@@ -280,20 +280,6 @@ class Task < ApplicationRecord
     shared_work_task.scorm_extensions
   end
 
-  def module_unit_statuses
-    return [] unless shared_task || module_source?
-
-    scope = shared_work_task.module_placements.joins(:project).where(projects: { enrolled: true })
-    scope.includes(:task_status, :task_definition, project: :unit).map do |linked_task|
-      {
-        unit_id: linked_task.unit.id,
-        unit_code: linked_task.unit.code,
-        task_definition_id: linked_task.task_definition_id,
-        status: linked_task.status
-      }
-    end
-  end
-
   def prevent_complete_if_assess_in_portfolio_only
     return if new_record? && shared_task&.task_status == TaskStatus.complete
 
