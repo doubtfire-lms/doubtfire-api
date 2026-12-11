@@ -1,0 +1,1409 @@
+require 'test_helper'
+
+class LearningModulesApiTest < ActiveSupport::TestCase
+  include Rack::Test::Methods
+  include TestHelpers::AuthHelper
+  include TestHelpers::JsonHelper
+
+  def app
+    Rails.application
+  end
+
+  def test_convenor_can_create_a_module_and_another_convenor_can_import_it
+    module_convenor = FactoryBot.create(:user, :convenor)
+    project = create_teaching_project
+    unit = project.unit
+    student = project.student
+    add_auth_header_for(user: module_convenor)
+
+    post_json '/api/units', { unit: { name: 'Git basics', code: 'GIT', learning_module: true } }
+    assert_equal 201, last_response.status, last_response.body
+    assert last_response_body['learning_module']
+    assert_nil last_response_body['teaching_period_id']
+    assert_nil last_response_body['start_date']
+    module_id = last_response_body['id']
+    module_unit = Unit.find(module_id)
+    assert_raises(ActiveRecord::RecordInvalid) { module_unit.enrol_student(student, project.campus) }
+
+    first = create_definition_via_api(module_id, 'Intro to Git', 'GIT1')
+    second = create_definition_via_api(module_id, 'Learning about merges', 'GIT2')
+
+    prerequisites_url = "/api/units/#{module_id}/task_definitions/#{second}/prerequisites"
+    post_json prerequisites_url, { prerequisite_id: first }
+    assert_equal 201, last_response.status, last_response.body
+    requirement_id = last_response_body['id']
+    put_json "#{prerequisites_url}/#{requirement_id}", { task_status_required: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response.body
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    get '/api/learning_modules'
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 'GIT', last_response_body.find { |entry| entry['id'] == module_id }.fetch('code')
+    post_json "/api/units/#{unit.id}/module_task_definitions/#{second}", placement_settings
+    assert_equal 201, last_response.status, last_response.body
+
+    placements = unit.task_definitions.where(module_task_definition_id: [first, second])
+    assert_equal 2, placements.count
+    assert(placements.all? { |placement| placement.target_grade == 1 && placement.group_set_id.nil? })
+    assert_not project.tasks.where(task_definition_id: placements.select(:id)).exists?
+    assert_not module_unit.projects.exists?(user: student)
+    jobs = BackfillModuleTasksJob.jobs.pluck('args')
+    assert_equal placements.map { |placement| [unit.id, [placement.id], placement.module_task_definition_id] }.sort, jobs.sort
+    BackfillModuleTasksJob.drain
+    BackfillModuleTasksJob.new.perform(unit.id, placements.ids)
+    assert_not project.tasks.where(task_definition_id: placements.select(:id)).exists?
+    assert_not module_unit.projects.exists?(user: student)
+
+    dependent = placements.find_by!(module_task_definition_id: second)
+    prerequisite = dependent.task_prerequisites.sole
+    assert_equal first, prerequisite.prerequisite.module_task_definition_id
+    assert_equal TaskStatus.ready_for_feedback.id, prerequisite.task_status_id
+
+    delete_json "/api/units/#{unit.id}/task_definitions/#{prerequisite.prerequisite_id}"
+    assert_equal 403, last_response.status, last_response.body
+    assert TaskDefinition.exists?(prerequisite.prerequisite_id)
+
+    add_auth_header_for(user: module_convenor)
+    put_json "#{prerequisites_url}/#{requirement_id}", { task_status_required: 'complete' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal TaskStatus.complete.id, prerequisite.reload.task_status_id
+
+    put_json "/api/units/#{module_id}/task_definitions/#{second}", { task_def: { name: 'Git merges' } }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 'Git merges', dependent.reload.name
+    assert_equal 1, dependent.target_grade
+  end
+
+  def test_refusing_to_delete_an_imported_definition_keeps_its_files
+    definition = create_module_task
+    placement = place_module_task(create_empty_unit, definition)
+    sheet = definition.task_sheet
+    File.binwrite(sheet, 'shared sheet')
+
+    assert_not definition.destroy
+    assert_equal 'shared sheet', File.binread(sheet)
+
+    placement.destroy!
+    definition.reload.destroy!
+    assert_not File.exist?(sheet)
+  ensure
+    FileUtils.rm_f(sheet) if sheet
+  end
+
+  def test_a_rejected_abbreviation_change_leaves_shared_files_at_the_original_path
+    unit = create_empty_unit
+    definition = create_module_task
+    placement = place_module_task(unit, definition)
+    settings = placement_settings.merge(name: 'Conflicting task', abbreviation: 'GIT2', tutorial_stream: unit.tutorial_streams.first)
+    conflict = unit.task_definitions.create!(settings)
+    sheet = definition.task_sheet
+    File.binwrite(sheet, 'shared sheet')
+
+    assert_raises(ActiveRecord::RecordInvalid) { definition.update!(abbreviation: conflict.abbreviation) }
+    assert_equal 'GIT1', definition.reload.abbreviation
+    assert_equal 'shared sheet', File.binread(placement.reload.task_sheet)
+
+    definition.update!(abbreviation: 'GIT3')
+    renamed_sheet = placement.reload.task_sheet
+    assert_not File.exist?(sheet)
+    assert_equal 'shared sheet', File.binread(renamed_sheet)
+  ensure
+    FileUtils.rm_f([sheet, renamed_sheet].compact)
+  end
+
+  def test_updating_a_module_ignores_teaching_dates
+    add_auth_header_for(user: FactoryBot.create(:user, :convenor))
+    post_json '/api/units', { unit: { name: 'Git basics', code: 'GIT', learning_module: true } }
+    assert_equal 201, last_response.status, last_response.body
+    assert_nil last_response_body['last_teaching_date']
+    module_unit = Unit.find(last_response_body['id'])
+
+    put_json "/api/units/#{module_unit.id}", {
+      unit: { name: 'Git fundamentals', start_date: '2026-07-01', end_date: '2026-10-01', last_teaching_date: '1970-01-01' }
+    }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 'Git fundamentals', module_unit.reload.name
+    assert_nil module_unit.start_date
+    assert_nil module_unit.end_date
+    assert_nil module_unit.last_teaching_date
+  end
+
+  def test_bulk_import_saves_selected_tasks_and_prerequisites_with_one_backfill_per_task
+    project = create_teaching_project
+    unit = project.unit
+    student = project.student
+    prerequisite = create_module_task
+    selected = %w[GIT2 GIT3].map do |abbreviation|
+      definition = prerequisite.unit.task_definitions.create!(name: abbreviation, abbreviation: abbreviation, upload_requirements: [])
+      TaskPrerequisite.create!(task_definition: definition, prerequisite: prerequisite, task_status_id: TaskStatus.complete.id)
+      definition
+    end
+    shared = selected.map do |definition|
+      Task.for_module_student!(definition, student).tap { |task| task.update!(task_status: TaskStatus.complete, completion_date: Date.current) }
+    end
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    post_json "/api/units/#{unit.id}/module_task_definitions", { task_definition_ids: selected.map(&:id) }
+    assert_equal 201, last_response.status, last_response.body
+    source_ids = [prerequisite.id, *selected.map(&:id)]
+    assert_equal source_ids.sort, last_response_body.pluck('module_task_definition_id').sort
+
+    placements = unit.task_definitions
+    assert_equal 3, placements.count
+    placements.each do |placement|
+      assert_equal unit.grade_values.first, placement.target_grade
+      assert_equal 4, placement.weighting
+      assert_equal unit.end_date.to_date, placement.due_date.to_date
+    end
+    assert_not project.tasks.exists?
+    jobs = BackfillModuleTasksJob.jobs.pluck('args')
+    assert_equal placements.map { |placement| [unit.id, [placement.id], placement.module_task_definition_id] }.sort, jobs.sort
+
+    calculations = 0
+    calculate_stats = Project.method(:create_task_stats_from)
+    count_calculations = lambda do |*args|
+      calculations += 1
+      calculate_stats.call(*args)
+    end
+    Project.stub(:create_task_stats_from, count_calculations) do
+      RefreshUnitProjectTaskStatsJob.drain
+      BackfillModuleTasksJob.drain
+      assert_equal [[project.id]], RefreshProjectTaskStatsJob.jobs.pluck('args')
+      RefreshProjectTaskStatsJob.drain
+    end
+
+    assert_equal 1, calculations
+    assert_equal shared.map(&:id).sort, project.tasks.pluck(:shared_task_id).sort
+    assert_equal [TaskStatus.complete.id], project.tasks.distinct.pluck(:task_status_id)
+    assert_equal shared.map(&:id).sort, shared.first.project.tasks.ids.sort
+  end
+
+  def test_retrying_an_import_recovers_an_existing_placement_after_enqueue_fails
+    project = create_teaching_project
+    unit = project.unit
+    student = project.student
+    definition = create_module_task
+    shared = Task.for_module_student!(definition, student)
+    shared.update!(task_status: TaskStatus.complete, completion_date: Date.current)
+
+    failed_enqueue = ->(*) { raise RedisClient::ConnectionError, 'Backfill could not be queued' }
+    BackfillModuleTasksJob.stub(:perform_async, failed_enqueue) do
+      assert_raises(RedisClient::ConnectionError) do
+        ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings.merge(weighting: 7))
+      end
+    end
+
+    placement = unit.task_definitions.sole
+    assert_not project.tasks.exists?
+    assert_empty BackfillModuleTasksJob.jobs
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    url = "/api/units/#{unit.id}/module_task_definitions"
+    payload = { task_definition_ids: [definition.id] }
+    2.times do
+      post_json url, payload
+      assert_equal 201, last_response.status, last_response.body
+      assert_equal [placement.id], last_response_body.pluck('id')
+      assert_equal [[unit.id, [placement.id], definition.id]], BackfillModuleTasksJob.jobs.pluck('args')
+    end
+    assert_equal 7, placement.reload.weighting
+
+    BackfillModuleTasksJob.drain
+    assert_equal shared.id, project.tasks.sole.shared_task_id
+    assert_equal TaskStatus.complete, project.tasks.sole.task_status
+
+    RefreshUnitProjectTaskStatsJob.drain
+    post_json url, payload
+    assert_equal 201, last_response.status, last_response.body
+    assert_empty BackfillModuleTasksJob.jobs
+    assert_empty RefreshUnitProjectTaskStatsJob.jobs
+  end
+
+  def test_hourly_reconciliation_queues_only_missing_links_in_active_units
+    active_unit, archived_unit = Array.new(2) { create_empty_unit }
+    archived_unit.update!(active: false)
+    student = FactoryBot.create(:user, :student)
+    no_shared_work = FactoryBot.create(:user, :student)
+    active_project = active_unit.enrol_student(student, active_unit.tutorials.first.campus)
+    other_project = active_unit.enrol_student(no_shared_work, active_unit.tutorials.first.campus)
+    archived_project = archived_unit.enrol_student(student, archived_unit.tutorials.first.campus)
+    withdrawn_student = FactoryBot.create(:user, :student)
+    withdrawn_project = active_unit.enrol_student(withdrawn_student, active_unit.tutorials.first.campus)
+    withdrawn_project.update!(enrolled: false)
+    definition = create_module_task
+    shared = Task.for_module_student!(definition, student)
+    Task.for_module_student!(definition, withdrawn_student)
+
+    placement = BackfillModuleTasksJob.stub(:perform_async, nil) do
+      place_module_task(archived_unit, definition)
+      place_module_task(active_unit, definition)
+    end
+    reconciler = ReconcileModuleTaskLinksJob.new
+    reconciler.perform
+    assert_equal [[active_unit.id, [placement.id], definition.id]], BackfillModuleTasksJob.jobs.pluck('args')
+
+    BackfillModuleTasksJob.drain
+    assert_equal shared.id, active_project.tasks.sole.shared_task_id
+    assert_not other_project.tasks.exists?
+    assert_not archived_project.tasks.exists?
+    assert_not withdrawn_project.tasks.exists?
+    assert_not definition.unit.projects.exists?(user: no_shared_work)
+
+    reconciler.perform
+    assert_empty BackfillModuleTasksJob.jobs
+  end
+
+  def test_module_source_editing_requires_the_convenor_unit_role
+    definition = create_module_task
+    unit = definition.unit
+    unit.employ_staff(FactoryBot.create(:user, :convenor), Role.convenor)
+    staff = FactoryBot.create(:user, :convenor)
+    url = "/api/units/#{unit.id}/task_definitions/#{definition.id}"
+    add_auth_header_for(user: staff)
+
+    put_json url, { task_def: { name: 'Git branches' } }
+    assert_equal 403, last_response.status, last_response.body
+
+    staff_role = unit.employ_staff(staff, Role.tutor)
+    put_json url, { task_def: { name: 'Git branches' } }
+    assert_equal 403, last_response.status, last_response.body
+
+    staff_role.update!(role: Role.convenor)
+    put_json url, { task_def: { name: 'Git branches' } }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 'Git branches', definition.reload.name
+
+    get '/api/unit_roles'
+    assert_equal 200, last_response.status, last_response.body
+    assert_includes last_response_body.pluck('id'), staff_role.id
+  end
+
+  def test_students_see_current_module_requirements_and_their_shared_progress
+    student = FactoryBot.create(:user, :student)
+    unit_a = create_empty_unit
+    unit_b = create_empty_unit
+    project_a = unit_a.enrol_student(student, unit_a.tutorials.first.campus)
+    project_b = unit_b.enrol_student(student, unit_b.tutorials.first.campus)
+    project_a.update!(target_grade: 1)
+    project_b.update!(target_grade: 1)
+
+    required = create_module_task
+    optional = required.unit.task_definitions.create!(name: 'Git merges', abbreviation: 'GIT2', upload_requirements: [])
+    unplaced = required.unit.task_definitions.create!(name: 'Git branches', abbreviation: 'GIT3', upload_requirements: [])
+    place_module_task(unit_a, required)
+    place_module_task(unit_b, required)
+    ModuleTaskPlacement.add!(unit: unit_b, definition: optional, settings: placement_settings.merge(target_grade: 2))
+    Task.for_module_student!(required, student).update!(task_status: TaskStatus.complete, completion_date: Date.current)
+    other_student = FactoryBot.create(:user, :student)
+    Task.for_module_student!(unplaced, other_student).update!(task_status: TaskStatus.complete, completion_date: Date.current)
+
+    add_auth_header_for(user: student)
+    assert_no_difference 'Task.count' do
+      get '/api/learning_modules/enrolled'
+    end
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [required.unit_id], last_response_body.pluck('id')
+    tasks = last_response_body.first.fetch('tasks').index_by { |task| task.fetch('id') }
+    assert_equal 'complete', tasks.fetch(required.id).fetch('status')
+    assert_equal [project_a.id, project_b.id].sort, tasks.fetch(required.id).fetch('placements').pluck('project_id').sort
+    assert(tasks.fetch(required.id).fetch('placements').all? { |placement| placement.fetch('required') })
+    assert_equal [false], tasks.fetch(optional.id).fetch('placements').pluck('required')
+    assert_empty tasks.fetch(unplaced.id).fetch('placements')
+    assert_equal 'not_started', tasks.fetch(unplaced.id).fetch('status')
+
+    module_project = required.unit.projects.find_by!(user: student)
+    assert_no_difference ['Project.count', 'Task.count'] do
+      post "/api/learning_modules/enrolled/#{required.unit_id}/project"
+      assert_equal 201, last_response.status, last_response.body
+      assert_equal module_project.id, last_response_body.fetch('project_id')
+    end
+    get "/api/projects/#{module_project.id}"
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [unit_a.code, unit_b.code].sort, last_response_body.fetch('required_module_tasks').fetch(required.id.to_s).sort
+
+    add_auth_header_for(user: other_student)
+    get "/api/projects/#{module_project.id}"
+    assert_equal 403, last_response.status, last_response.body
+    post "/api/learning_modules/enrolled/#{required.unit_id}/project"
+    assert_equal 404, last_response.status, last_response.body
+
+    add_auth_header_for(user: student)
+    project_a.update!(enrolled: false)
+    unit_b.update!(active: false)
+    get '/api/learning_modules/enrolled'
+    assert_equal 200, last_response.status, last_response.body
+    assert_empty last_response_body
+    get "/api/projects/#{module_project.id}"
+    assert_equal 403, last_response.status, last_response.body
+  end
+
+  def test_module_dashboard_links_to_teaching_tasks
+    student = FactoryBot.create(:user, :student)
+    source = create_module_task
+    first, second = Array.new(2) do
+      unit = create_empty_unit
+      project = unit.enrol_student(student, unit.tutorials.first.campus)
+      project.update!(target_grade: 1)
+      project
+    end
+    first_target = Date.current + 3.days
+    first_placement = ModuleTaskPlacement.add!(unit: first.unit, definition: source, settings: placement_settings(target_date: first_target).merge(submission_opens_on: Date.tomorrow))
+    ModuleTaskPlacement.add!(unit: second.unit, definition: source, settings: placement_settings.merge(target_grade: 2))
+    module_project = Project.for_module_student!(source.unit, student)
+
+    add_auth_header_for(user: student)
+    get "/api/projects/#{module_project.id}"
+    assert_equal 200, last_response.status, last_response.body
+
+    links = last_response_body.fetch('module_task_placements').fetch(source.id.to_s).index_by { |placement| placement.fetch('project_id') }
+    assert_equal [first.id, second.id].sort, links.keys.sort
+    assert_equal({
+                   'unit_code' => first.unit.code,
+                   'project_id' => first.id,
+                   'task_abbreviation' => first_placement.abbreviation,
+                   'required' => true,
+                   'submission_opens_on' => Date.tomorrow.iso8601,
+                   'start_date' => first_placement.start_date.to_date.iso8601,
+                   'target_date' => first_target.iso8601
+                 }, links.fetch(first.id))
+    assert_equal false, links.fetch(second.id).fetch('required')
+  end
+
+  def test_module_project_uses_shared_tasks_and_keeps_personal_dates
+    teaching_unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    teaching_project = teaching_unit.enrol_student(student, teaching_unit.tutorials.first.campus)
+    teaching_project.update!(target_grade: 1)
+    source = create_module_task
+    definition = place_module_task(teaching_unit, source)
+
+    add_auth_header_for(user: student)
+    post "/api/learning_modules/enrolled/#{source.unit_id}/project"
+    assert_equal 201, last_response.status, last_response.body
+    module_project = Project.find(last_response_body.fetch('project_id'))
+    assert_not module_project.enrolled?
+    assert_empty module_project.tasks
+    url = "/api/projects/#{module_project.id}/task_def_id/#{source.id}"
+
+    put_json "#{url}/target_dates", { target_start_date: Date.current, target_due_date: 5.days.from_now.to_date }
+    assert_equal 200, last_response.status, last_response.body
+    task = module_project.tasks.find_by!(task_definition: source)
+    teaching_task = teaching_project.tasks.find_by!(task_definition: definition)
+    assert_equal task.id, teaching_task.shared_task_id
+    assert_equal 5.days.from_now.to_date, task.target_due_date
+    assert_nil teaching_task.target_due_date
+
+    put_json "#{url}/plan", { extensions: 1 }
+    assert_equal 403, last_response.status, last_response.body
+
+    post_json "#{url}/comments", { comment: 'My module comment' }
+    assert_equal 201, last_response.status, last_response.body
+    comment = teaching_task.all_comments.find(last_response_body.fetch('id'))
+    assert_equal task, comment.task
+    assert_equal teaching_task, comment.teaching_task
+    assert_equal teaching_task.tutor, comment.recipient
+    assert teaching_unit.tasks_for_task_inbox(teaching_task.tutor).where(tasks: { id: teaching_task.id }).exists?
+
+    ['ready_for_feedback', 'rff', 'assess in portfolio'].each do |trigger|
+      put_json url, { trigger: trigger }
+      assert_equal 403, last_response.status, last_response.body
+    end
+    assert_equal TaskStatus.not_started, task.reload.task_status
+
+    put_json "/api/projects/#{teaching_project.id}/task_def_id/#{definition.id}", { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
+    assert_equal ModuleTaskSync.status_for(teaching_task.reload, TaskStatus.ready_for_feedback), teaching_task.task_status
+
+    put_json "/api/projects/#{module_project.id}/reset_target_dates", {}
+    assert_equal 200, last_response.status, last_response.body
+    task.reload
+    assert_nil task.target_start_date
+    assert_nil task.target_due_date
+  end
+
+  def test_module_comments_follow_the_original_unit_or_latest_teaching_submission
+    student = FactoryBot.create(:user, :student)
+    source = create_module_task
+    first, second = Array.new(2) do
+      project = create_teaching_project(student, target_grade: 1)
+      project.task_for_task_definition(place_module_task(project.unit, source))
+    end
+    shared = first.shared_task
+    shared.task_submissions.create!(submission_time: Time.current, source_unit: second.unit)
+    earlier_comment = first.add_text_comment(first.tutor, 'Check your output')
+    add_auth_header_for(user: student)
+    base_url = "/api/projects/#{shared.project_id}/task_def_id"
+
+    post_json "#{base_url}/#{source.id}/comments", { comment: 'Can you review my submission?' }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal second, shared.comments.find(last_response_body.fetch('id')).teaching_task
+
+    post_json "#{base_url}/#{source.id}/comments", { comment: 'Thanks for the feedback', reply_to_id: earlier_comment.id }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal first, shared.comments.find(last_response_body.fetch('id')).teaching_task
+
+    optional = source.unit.task_definitions.create!(name: 'Extra practice', abbreviation: 'GIT2', upload_requirements: [])
+    post_json "#{base_url}/#{optional.id}/comments", { comment: 'Can anyone review this?' }
+    assert_equal 422, last_response.status, last_response.body
+    assert_match(/No active teaching unit/, last_response_body.fetch('error'))
+    assert_not TaskComment.exists?(task_id: optional.tasks.select(:id))
+  end
+
+  def test_module_dashboard_rejects_uploads_and_teaching_unit_accepts_them
+    project = create_teaching_project
+    unit = project.unit
+    student = project.student
+    project.update!(target_grade: 1)
+    source = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    placement = place_module_task(unit, source)
+    shared = Task.for_module_student!(source, student)
+    task = project.tasks.find_by!(task_definition: placement)
+    note = 'Please check my answer'
+    add_auth_header_for(user: student)
+
+    post "/api/projects/#{shared.project_id}/task_def_id/#{source.id}/submission",
+         { file0: submission_pdf, comment: note }
+    assert_equal 403, last_response.status, last_response.body
+    assert_not shared.comments.exists?(comment: note)
+
+    post "/api/projects/#{project.id}/task_def_id/#{placement.id}/submission",
+         { file0: submission_pdf, comment: note }
+    assert_equal 201, last_response.status, last_response.body
+    comment = shared.comments.find_by!(comment: note)
+    assert_equal task, comment.teaching_task
+    assert_equal task.tutor, comment.recipient
+  ensure
+    FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
+  end
+
+  def test_a_module_with_only_above_target_tasks_is_hidden
+    project = create_teaching_project
+    unit = project.unit
+    student = project.student
+    project.update!(target_grade: 1)
+    definition = create_module_task
+    ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings.merge(target_grade: 2))
+
+    add_auth_header_for(user: student)
+    get '/api/learning_modules/enrolled'
+    assert_equal 200, last_response.status, last_response.body
+    assert_empty last_response_body
+
+    project.update!(target_grade: 2)
+    get '/api/learning_modules/enrolled'
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [definition.unit_id], last_response_body.pluck('id')
+    assert_not definition.unit.projects.exists?(user: student)
+  end
+
+  def test_a_closed_module_placement_waits_for_a_new_submission
+    closed_unit, open_unit = Array.new(2) { create_empty_unit }
+    student = FactoryBot.create(:user, :student)
+    project = closed_unit.enrol_student(student, closed_unit.tutorials.first.campus)
+    project.update!(target_grade: 1)
+    open_project = open_unit.enrol_student(student, open_unit.tutorials.first.campus)
+    source = create_module_task
+    opening_date = Date.current + 1.day
+    placement = ModuleTaskPlacement.add!(unit: closed_unit, definition: source, settings: placement_settings.merge(submission_opens_on: opening_date))
+    open_placement = place_module_task(open_unit, source)
+
+    add_auth_header_for(user: student)
+    open_url = "/api/projects/#{open_project.id}/task_def_id/#{open_placement.id}"
+    put_json open_url, { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response.body
+
+    task = project.tasks.find_by!(task_definition: placement)
+    open_task = open_project.tasks.find_by!(task_definition: open_placement)
+    shared = task.shared_task
+    assert_equal TaskStatus.ready_for_feedback, shared.task_status
+    assert_equal TaskStatus.not_started, task.task_status
+    assert_equal TaskStatus.ready_for_feedback, open_task.task_status
+    assert_not closed_unit.tasks_for_task_inbox(closed_unit.main_convenor_user).where(tasks: { id: task.id }).exists?
+
+    closed_url = "/api/projects/#{project.id}/task_def_id/#{placement.id}"
+    add_auth_header_for(user: closed_unit.main_convenor_user)
+    post_json "#{closed_url}/comments", { comment: 'Please update your solution.' }
+    assert_equal 201, last_response.status, last_response.body
+    put_json closed_url, { trigger: 'fix' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal TaskStatus.fix_and_resubmit, shared.reload.task_status
+    assert_equal TaskStatus.fix_and_resubmit, task.reload.task_status
+    assert_equal TaskStatus.fix_and_resubmit, open_task.reload.task_status
+
+    add_auth_header_for(user: student)
+    put_json closed_url, { trigger: 'ready_for_feedback' }
+    assert_equal 403, last_response.status, last_response.body
+    assert_match(/Submissions open on/, last_response_body.fetch('error'))
+
+    put_json open_url, { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal TaskStatus.ready_for_feedback, shared.reload.task_status
+    assert_equal TaskStatus.ready_for_feedback, open_task.reload.task_status
+    assert_equal TaskStatus.fix_and_resubmit, task.reload.task_status
+    assert_not closed_unit.tasks_for_task_inbox(closed_unit.main_convenor_user).where(tasks: { id: task.id }).exists?
+
+    travel_to(opening_date.in_time_zone + 1.hour) do
+      assert_equal TaskStatus.fix_and_resubmit, task.reload.task_status
+      add_auth_header_for(user: student)
+      put_json open_url, { trigger: 'ready_for_feedback' }
+
+      assert_equal 200, last_response.status, last_response.body
+      assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
+      assert closed_unit.tasks_for_task_inbox(closed_unit.main_convenor_user).where(tasks: { id: task.id }).exists?
+      assert_equal Time.current, task.submission_date
+      assert_equal 3, shared.task_submissions.count
+    end
+  end
+
+  def test_a_tutor_can_upload_before_a_module_placement_opens
+    unit = create_empty_unit
+    tutor = FactoryBot.create(:user, :tutor)
+    unit.employ_staff(tutor, Role.tutor)
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings.merge(submission_opens_on: Date.tomorrow))
+    task = project.task_for_task_definition(placement)
+    url = "/api/projects/#{project.id}/task_def_id/#{placement.id}/submission"
+
+    add_auth_header_for(user: student)
+    post url, { file0: submission_pdf }
+    assert_equal 403, last_response.status, last_response.body
+    assert_match(/Submissions open on/, last_response_body.fetch('error'))
+
+    add_auth_header_for(user: tutor)
+    post url, { file0: submission_pdf, accepted_tii_eula: false }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
+    assert_equal TaskStatus.ready_for_feedback, task.shared_task.task_status
+    assert_includes AcceptSubmissionJob.jobs.pluck('args'), [task.id, tutor.id, false, false]
+  ensure
+    FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
+  end
+
+  def test_replacing_module_files_after_the_deadline_keeps_accepted_placements_ready
+    student = FactoryBot.create(:user, :student)
+    source = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    settings = placement_settings(target_date: Date.tomorrow, due_date: Date.tomorrow)
+    task, other_task = Array.new(2) do
+      project = create_teaching_project(student)
+      project.task_for_task_definition(place_module_task(project.unit, source, settings: settings))
+    end
+    assert task.trigger_transition(trigger: 'ready_for_feedback', by_user: student)
+    accepted_at = task.reload.submission_date
+
+    travel 4.days do
+      add_auth_header_for(user: student)
+      post "/api/projects/#{task.project_id}/task_def_id/#{task.task_definition_id}/submission", { file0: submission_pdf }
+
+      assert_equal 201, last_response.status, last_response.body
+      shared = task.shared_task
+      [task, other_task, shared].each do |placement_task|
+        placement_task.reload
+        assert_equal TaskStatus.ready_for_feedback, placement_task.task_status
+        assert_equal accepted_at, placement_task.submission_date
+        assert_equal Time.current, placement_task.file_uploaded_at
+      end
+      assert_equal Time.current, shared.task_submissions.order(:submission_time).last.submission_time
+    end
+  ensure
+    FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
+  end
+
+  def test_replacing_module_submission_clears_similarity_results_across_placements
+    unit, other_unit = Array.new(2) { create_empty_unit }
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    other_project = other_unit.enrol_student(student, other_unit.tutorials.first.campus)
+    definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    placement = place_module_task(unit, definition)
+    other_placement = place_module_task(other_unit, definition)
+    task = project.task_for_task_definition(placement)
+    other_task = other_project.tasks.find_by!(task_definition: other_placement)
+    shared = task.shared_task
+    peer_project = other_unit.enrol_student(FactoryBot.create(:user, :student), other_unit.tutorials.first.campus)
+    peer_task = peer_project.task_for_task_definition(other_placement)
+
+    old_results = [
+      TaskSimilarity.create!(task: task, pct: 95, flagged: true),
+      TaskSimilarity.create!(task: shared, pct: 95, flagged: true),
+      JplagTaskSimilarity.create!(task: other_task, other_task: peer_task, pct: 95, flagged: true),
+      JplagTaskSimilarity.create!(task: peer_task, other_task: other_task, pct: 95, flagged: true),
+      MossTaskSimilarity.create!(task: peer_task, other_task: other_task, pct: 95, flagged: true)
+    ]
+    unrelated = TaskSimilarity.create!(task: peer_task, pct: 95, flagged: true)
+
+    add_auth_header_for(user: student)
+    url = "/api/projects/#{project.id}/task_def_id/#{placement.id}/submission"
+    post url, { file0: submission_pdf }
+
+    assert_equal 201, last_response.status, last_response.body
+    assert_not TaskSimilarity.exists?(id: old_results.map(&:id))
+    assert TaskSimilarity.exists?(unrelated.id)
+    assert_equal task.reload.file_uploaded_at, other_task.reload.file_uploaded_at
+    assert_equal task.file_uploaded_at, shared.reload.file_uploaded_at
+    assert_nil peer_task.reload.file_uploaded_at
+  ensure
+    FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
+  end
+
+  def test_importing_a_dependant_while_its_prerequisite_is_backfilling
+    unit = create_empty_unit
+    prerequisite = create_module_task
+    dependent = prerequisite.unit.task_definitions.create!(name: 'Git branches', abbreviation: 'GIT2', upload_requirements: [])
+    TaskPrerequisite.create!(task_definition: dependent, prerequisite: prerequisite, task_status_id: TaskStatus.complete.id)
+    add_auth_header_for(user: unit.main_convenor_user)
+
+    post_json "/api/units/#{unit.id}/module_task_definitions", { task_definition_ids: [prerequisite.id] }
+    assert_equal 201, last_response.status, last_response.body
+    post_json "/api/units/#{unit.id}/module_task_definitions", { task_definition_ids: [dependent.id] }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal [prerequisite.id, dependent.id].sort, BackfillModuleTasksJob.jobs.pluck('args').pluck(2).sort
+  end
+
+  def test_adding_and_removing_a_module_task_refreshes_stats_without_creating_work
+    unit = create_empty_unit
+    project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
+    regular = unit.task_definitions.create!(
+      name: 'Regular task', abbreviation: 'T1', target_grade: project.target_grade, weighting: 1,
+      start_date: Date.current, target_date: Date.current + 1.week, tutorial_stream: unit.tutorial_streams.first
+    )
+    project.task_for_task_definition(regular).update!(task_status: TaskStatus.complete)
+    definition = create_module_task
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: placement_settings.merge(target_grade: project.target_grade))
+
+    RefreshUnitProjectTaskStatsJob.drain
+    assert_equal 0.5, JSON.parse(project.reload.task_stats).fetch('green_pct')
+    assert_not definition.unit.projects.exists?(user: project.user)
+
+    BackfillModuleTasksJob.drain
+    add_auth_header_for(user: unit.main_convenor_user)
+    delete_json "/api/units/#{unit.id}/task_definitions/#{placement.id}"
+    assert_equal 200, last_response.status, last_response.body
+    RefreshUnitProjectTaskStatsJob.drain
+    assert_equal 1.0, JSON.parse(project.reload.task_stats).fetch('green_pct')
+  end
+
+  def test_changing_a_placements_target_grade_refreshes_the_affected_projects
+    project = create_teaching_project(target_grade: 0)
+    placement = place_module_task(project.unit, create_module_task)
+    project.task_for_task_definition(placement).update!(task_status: TaskStatus.complete)
+    RefreshUnitProjectTaskStatsJob.drain
+    assert_equal 0.0, JSON.parse(project.reload.task_stats).fetch('green_pct')
+
+    placement.update!(target_grade: 0)
+    RefreshUnitProjectTaskStatsJob.drain
+    assert_equal 1.0, JSON.parse(project.reload.task_stats).fetch('green_pct')
+
+    placement.update!(target_grade: 1)
+    RefreshUnitProjectTaskStatsJob.drain
+    assert_equal 0.0, JSON.parse(project.reload.task_stats).fetch('green_pct')
+  end
+
+  def test_opening_a_module_task_links_it_to_other_enrolled_units
+    student = FactoryBot.create(:user, :student)
+    project_a, project_b = Array.new(2) { create_teaching_project(student) }
+    unit_a = project_a.unit
+    unit_b = project_b.unit
+    definition = create_module_task
+    placement_a = place_module_task(unit_a, definition)
+    placement_b = place_module_task(unit_b, definition)
+    BackfillModuleTasksJob.drain
+    assert_not definition.unit.projects.exists?(user: student)
+
+    add_auth_header_for(user: student)
+    url = "/api/projects/#{project_a.id}/task_def_id/#{placement_a.id}/module_task"
+    post_json url, {}
+    assert_equal 201, last_response.status, last_response.body
+    task_a = project_a.tasks.find_by!(task_definition: placement_a)
+    task_b = project_b.tasks.find_by!(task_definition: placement_b)
+    assert_equal task_a.id, last_response_body['id']
+    assert_equal task_a.shared_task_id, last_response_body['module_task_id']
+    assert_equal task_a.shared_task_id, task_b.shared_task_id
+
+    post_json url, {}
+    assert_equal task_a.id, last_response_body['id']
+    assert_equal [task_a.shared_task_id], task_a.shared_task.project.tasks.ids
+  end
+
+  def test_submission_feedback_and_comments_are_shared_but_deadlines_are_local
+    student = FactoryBot.create(:user, :student)
+    project_a, project_b = Array.new(2) { create_teaching_project(student) }
+    unit_a = project_a.unit
+    unit_b = project_b.unit
+    definition = create_module_task
+
+    overdue = placement_settings(target_date: Date.current - 3.days, due_date: Date.current - 3.days)
+    placement_a = ModuleTaskPlacement.add!(unit: unit_a, definition: definition, settings: overdue)
+    placement_b = place_module_task(unit_b, definition)
+
+    task_a = project_a.task_for_task_definition(placement_a)
+    task_b = project_b.tasks.find_by!(task_definition: placement_b)
+    assert_equal task_a.shared_task_id, task_b.shared_task_id
+
+    add_auth_header_for(user: student)
+    put_json "/api/projects/#{project_a.id}/task_def_id/#{placement_a.id}", { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal TaskStatus.time_exceeded, task_a.reload.task_status
+    assert_equal TaskStatus.ready_for_feedback, task_b.reload.task_status
+    assert_not unit_a.tasks_for_task_inbox(unit_a.main_convenor_user).where(tasks: { id: task_a.id }).exists?
+    assert unit_b.tasks_for_task_inbox(unit_b.main_convenor_user).where(tasks: { id: task_b.id }).exists?
+    assert_equal 'ready_for_feedback', task_a.shared_task.reload.status.to_s
+    assert_equal 1, task_a.shared_task.task_submissions.count
+    assert_equal unit_a.id, task_a.shared_task.task_submissions.last.source_unit_id
+    accepted_at = task_b.submission_date
+
+    travel 1.minute do
+      put_json "/api/projects/#{project_b.id}/task_def_id/#{placement_b.id}", { trigger: 'ready_for_feedback' }
+      assert_equal 200, last_response.status, last_response.body
+      submissions = task_a.shared_task.task_submissions.order(:submission_time)
+      assert_equal [unit_a.id, unit_b.id], submissions.pluck(:source_unit_id)
+      assert_equal submissions.last.submission_time, task_a.reload.submission_date
+      assert_equal accepted_at, task_b.reload.submission_date
+    end
+
+    post_json "/api/projects/#{project_a.id}/task_def_id/#{placement_a.id}/comments",
+              { comment: 'Can a tutor review this?' }
+    assert_equal 201, last_response.status, last_response.body
+    source_comment_id = last_response_body['id']
+
+    add_auth_header_for(user: unit_b.main_convenor_user)
+    post_json "/api/projects/#{project_b.id}/task_def_id/#{placement_b.id}/comments",
+              { comment: 'Feedback from the second unit.', reply_to_id: source_comment_id }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal source_comment_id, last_response_body['reply_to_id']
+    assert task_a.all_comments.exists?(comment: 'Feedback from the second unit.')
+
+    put_json "/api/projects/#{project_b.id}/task_def_id/#{placement_b.id}", { trigger: 'complete' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal TaskStatus.complete, task_a.reload.task_status
+    assert_equal TaskStatus.complete, task_b.reload.task_status
+    assert_equal 'complete', task_a.shared_task.reload.status.to_s
+    assert_equal 1, task_a.shared_task.task_submissions.where.not(assessment_time: nil).count
+  end
+
+  def test_tutors_cannot_delete_other_staff_feedback_on_shared_module_tasks
+    unit, other_unit = Array.new(2) { create_empty_unit }
+    tutor = FactoryBot.create(:user, :convenor)
+    unit.employ_staff(tutor, Role.tutor)
+    other_tutor = FactoryBot.create(:user, :tutor)
+    other_unit.employ_staff(other_tutor, Role.tutor)
+
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    other_project = other_unit.enrol_student(student, other_unit.tutorials.first.campus)
+    definition = create_module_task
+    placement = place_module_task(unit, definition)
+    other_placement = place_module_task(other_unit, definition)
+    task = project.task_for_task_definition(placement)
+    other_task = other_project.tasks.find_by!(task_definition: other_placement)
+    tutor_comment = task.add_text_comment(tutor, 'Feedback from this unit')
+    other_feedback = other_task.add_text_comment(other_tutor, 'Feedback from the other unit')
+    student_comment = task.add_text_comment(student, 'My question')
+    url = "/api/projects/#{project.id}/task_def_id/#{placement.id}/comments"
+
+    add_auth_header_for(user: tutor)
+    delete_json "#{url}/#{other_feedback.id}"
+    assert_equal 403, last_response.status, last_response.body
+    assert TaskComment.exists?(other_feedback.id)
+
+    [tutor_comment, student_comment].each do |comment|
+      delete_json "#{url}/#{comment.id}"
+      assert_equal 204, last_response.status, last_response.body
+      assert_not TaskComment.exists?(comment.id)
+    end
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    delete_json "#{url}/#{other_feedback.id}"
+    assert_equal 204, last_response.status, last_response.body
+    assert_not TaskComment.exists?(other_feedback.id)
+  end
+
+  def test_shared_work_survives_removing_the_last_placement
+    unit, second_unit = Array.new(2) { create_empty_unit }
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    second_project = second_unit.enrol_student(student, second_unit.tutorials.first.campus)
+    definition = create_module_task
+    placement = place_module_task(unit, definition)
+    second_placement = place_module_task(second_unit, definition)
+    BackfillModuleTasksJob.drain
+    task = project.task_for_task_definition(placement)
+    shared = task.shared_task
+    assert_equal definition, shared.task_definition
+    assert_equal definition.unit, shared.project.unit
+    assert_not shared.project.enrolled?
+    assert_not Project.for_user(student, true).exists?(id: shared.project_id)
+    assert_not AuthorisationHelpers.authorise?(student, shared, :get)
+
+    comment = task.add_text_comment(student, 'My work from this unit')
+    submission = shared.task_submissions.create!(submission_time: Time.current, source_unit: unit)
+    shared.update!(task_status: TaskStatus.complete, completion_date: Date.current)
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    delete_json "/api/units/#{unit.id}/task_definitions/#{placement.id}"
+    assert_equal 200, last_response.status, last_response.body
+    assert_not TaskDefinition.exists?(placement.id)
+    assert_not Task.exists?(task.id)
+    assert_equal TaskStatus.complete, second_project.tasks.find_by!(task_definition: second_placement).task_status
+    BackfillModuleTasksJob.new.perform(unit.id, [placement.id])
+    assert_not project.tasks.exists?(task_definition_id: placement.id)
+
+    add_auth_header_for(user: student)
+    get "/api/module_tasks/#{shared.id}"
+    assert_equal 200, last_response.status, last_response.body
+    second_project.update!(enrolled: false)
+    get "/api/module_tasks/#{shared.id}"
+    assert_equal 403, last_response.status, last_response.body
+
+    add_auth_header_for(user: second_unit.main_convenor_user)
+    delete_json "/api/units/#{second_unit.id}/task_definitions/#{second_placement.id}"
+    assert_equal 200, last_response.status, last_response.body
+    assert_not TaskDefinition.exists?(second_placement.id)
+    second_project.update!(enrolled: true)
+    add_auth_header_for(user: student)
+    get "/api/module_tasks/#{shared.id}"
+    assert_equal 403, last_response.status, last_response.body
+
+    assert_not shared.reload.project.reload.enrolled?
+    assert_equal shared.id, comment.reload.task_id
+    assert_equal shared.id, submission.reload.task_id
+
+    placement = place_module_task(unit, definition)
+    get "/api/module_tasks/#{shared.id}"
+    assert_equal 200, last_response.status, last_response.body
+    BackfillModuleTasksJob.drain
+    replacement = project.tasks.find_by!(task_definition: placement)
+    assert_not_equal task.id, replacement.id
+    assert_equal shared.id, replacement.shared_task_id
+    assert_equal TaskStatus.complete, replacement.task_status
+    assert replacement.all_comments.exists?(id: comment.id)
+  end
+
+  def test_backfill_blocks_inline_removal_until_it_finishes
+    unit = create_empty_unit
+    definition = create_module_task
+    placement = place_module_task(unit, definition)
+    unrelated_definition = definition.unit.task_definitions.create!(name: 'Git branches', abbreviation: 'GIT2', upload_requirements: [])
+    unrelated = place_module_task(unit, unrelated_definition)
+    add_auth_header_for(user: unit.main_convenor_user)
+    url = "/api/units/#{unit.id}/task_definitions/#{placement.id}"
+    unrelated_url = "/api/units/#{unit.id}/task_definitions/#{unrelated.id}"
+    backfill_job = BackfillModuleTasksJob.jobs.first
+
+    delete_json url
+    assert_equal 409, last_response.status, last_response.body
+    assert_match 'already being updated', last_response_body['error']
+    assert TaskDefinition.exists?(placement.id)
+
+    fail_backfill = lambda do |_worker, _args|
+      delete_json url
+      assert_equal 409, last_response.status, last_response.body
+      assert TaskDefinition.exists?(placement.id)
+      raise ActiveRecord::RecordNotSaved, 'Backfill failed'
+    end
+    BackfillModuleTasksJob.stub(:execute_job, fail_backfill) do
+      assert_raises(ActiveRecord::RecordNotSaved) { BackfillModuleTasksJob.perform_one }
+    end
+
+    delete_json url
+    assert_equal 409, last_response.status, last_response.body
+    BackfillModuleTasksJob.process_job(backfill_job)
+
+    delete_json url
+    assert_equal 200, last_response.status, last_response.body
+    assert_not TaskDefinition.exists?(placement.id)
+
+    post_json "/api/units/#{unit.id}/module_task_definitions", { task_definition_ids: [definition.id] }
+    assert_equal 201, last_response.status, last_response.body
+    replacement = unit.task_definitions.find_by!(module_task_definition_id: definition.id)
+    assert_includes BackfillModuleTasksJob.jobs.pluck('args'), [unit.id, [replacement.id], definition.id]
+
+    delete_json unrelated_url
+    assert_equal 409, last_response.status, last_response.body
+    BackfillModuleTasksJob.drain
+    delete_json unrelated_url
+    assert_equal 200, last_response.status, last_response.body
+    assert_not TaskDefinition.exists?(unrelated.id)
+  ensure
+    SidekiqUniqueJobs::Locksmith.new(backfill_job).unlock if backfill_job&.key?('lock_digest')
+  end
+
+  def test_pending_submission_work_blocks_inline_removal
+    unit = create_empty_unit
+    definition = create_module_task
+    project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
+    placement = place_module_task(unit, definition)
+    BackfillModuleTasksJob.drain
+    task = project.task_for_task_definition(placement)
+    SubmissionHistory.mark_pending(task)
+    add_auth_header_for(user: unit.main_convenor_user)
+
+    url = "/api/units/#{unit.id}/task_definitions/#{placement.id}"
+    delete_json url
+    assert_equal 409, last_response.status, last_response.body
+    assert Task.exists?(task.id)
+
+    SubmissionHistory.clear_pending(task)
+    history = FactoryBot.create(:submission_history, task: task.shared_task)
+    assessment = FactoryBot.create(:overseer_assessment, submission_history: history, status: :pre_queued)
+    delete_json url
+    assert_equal 409, last_response.status, last_response.body
+
+    assessment.update!(status: :passed)
+    delete_json url
+    assert_equal 200, last_response.status, last_response.body
+    assert Task.exists?(task.shared_task_id)
+  ensure
+    SubmissionHistory.clear_pending(task) if task
+  end
+
+  def test_reimport_replaces_an_orphaned_local_task_and_keeps_the_shared_work
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, nil)
+    definition = create_module_task
+    old_placement = place_module_task(unit, definition)
+    BackfillModuleTasksJob.drain
+    original_task = project.task_for_task_definition(old_placement)
+    original_task.update!(task_status: TaskStatus.discuss)
+    shared_task_id = original_task.shared_task_id
+    comment = original_task.add_text_comment(student, 'Keep my module work')
+
+    old_placement.delete # Simulate an old deletion that bypassed dependent: :destroy.
+    placement = place_module_task(unit, definition)
+    BackfillModuleTasksJob.drain
+
+    new_task = project.tasks.find_by!(task_definition: placement)
+    assert_not Task.exists?(original_task.id)
+    assert_equal shared_task_id, new_task.shared_task_id
+    assert_equal TaskStatus.fix_and_resubmit, new_task.task_status
+    assert_equal TaskStatus.discuss, new_task.shared_task.task_status
+    assert new_task.all_comments.exists?(comment.id)
+  end
+
+  def test_enrolling_after_placement_inherits_completion
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    definition = create_module_task
+    shared = Task.for_module_student!(definition, student)
+    shared.update!(task_status: TaskStatus.complete, completion_date: 2.years.ago)
+    placement = place_module_task(unit, definition)
+
+    project = unit.enrol_student(student, unit.tutorials.first.campus)
+    task = project.tasks.find_by!(task_definition: placement)
+    assert_equal shared.id, task.shared_task_id
+    assert_equal TaskStatus.complete, task.task_status
+    assert_equal shared.completion_date, task.completion_date
+
+    new_student = FactoryBot.create(:user, :student)
+    new_project = unit.enrol_student(new_student, project.campus)
+    assert_not new_project.tasks.exists?(task_definition: placement)
+    assert_not definition.unit.projects.exists?(user: new_student)
+  end
+
+  def test_backfill_with_feedback_exceeded_still_links_the_next_students_completed_work
+    definition = create_module_task
+    original = create_teaching_project
+    original.unit.update!(mark_late_submissions_as_assess_in_portfolio: false)
+    earlier_placement = place_module_task(original.unit, definition)
+    earlier_task = original.task_for_task_definition(earlier_placement)
+    earlier_task.update!(task_status: TaskStatus.feedback_exceeded)
+    assert_equal TaskStatus.feedback_exceeded, earlier_task.shared_task.reload.task_status
+
+    destination = create_empty_unit
+    destination.update!(mark_late_submissions_as_assess_in_portfolio: true)
+    resubmitting_project = destination.enrol_student(original.student, nil)
+    completed_project = destination.enrol_student(FactoryBot.create(:user, :student), nil)
+    completed = Task.for_module_student!(definition, completed_project.student)
+    completed.update!(task_status: TaskStatus.complete, completion_date: Date.current)
+    placement = place_module_task(destination, definition)
+
+    BackfillModuleTasksJob.new.perform(destination.id, [placement.id], definition.id)
+    assert_equal TaskStatus.fix_and_resubmit, resubmitting_project.tasks.find_by!(task_definition: placement).task_status
+    assert_equal TaskStatus.feedback_exceeded, earlier_task.reload.task_status
+    assert_equal TaskStatus.feedback_exceeded, earlier_task.shared_task.task_status
+    assert_equal TaskStatus.complete, completed_project.tasks.find_by!(task_definition: placement).task_status
+  end
+
+  def test_importing_after_late_submissions_preserves_each_previous_units_outcome
+    first = create_teaching_project
+    second = create_teaching_project(first.student)
+    first.unit.update!(mark_late_submissions_as_assess_in_portfolio: false)
+    second.unit.update!(mark_late_submissions_as_assess_in_portfolio: true)
+    definition = create_module_task
+    due_date = Date.current - 2.days
+    overdue = placement_settings(target_date: due_date, due_date: due_date)
+    first_placement = place_module_task(first.unit, definition, settings: overdue)
+    second_placement = place_module_task(second.unit, definition, settings: overdue)
+    first_task = first.task_for_task_definition(first_placement)
+    second_task = second.task_for_task_definition(second_placement)
+    assert first_task.trigger_transition(trigger: 'ready_for_feedback', by_user: first.student)
+    assert second_task.reload.trigger_transition(trigger: 'ready_for_feedback', by_user: second.student)
+
+    destination = create_teaching_project(first.student)
+    placement = place_module_task(destination.unit, definition)
+    BackfillModuleTasksJob.drain
+    imported = destination.tasks.find_by!(task_definition: placement)
+    assert_equal TaskStatus.fix_and_resubmit, imported.task_status
+    assert_equal TaskStatus.time_exceeded, first_task.reload.task_status
+    assert_equal TaskStatus.assess_in_portfolio, second_task.reload.task_status
+    assert_equal TaskStatus.ready_for_feedback, imported.shared_task.task_status
+    assert_equal 2, imported.submission_records.count
+
+    assert imported.trigger_transition(trigger: 'ready_for_feedback', by_user: destination.student)
+    assert_equal TaskStatus.ready_for_feedback, imported.reload.task_status
+    assert_equal 3, imported.submission_records.count
+  end
+
+  def test_new_enrolment_requires_resubmission_for_discuss_and_inherits_a_later_completion
+    original = create_teaching_project
+    definition = create_module_task
+    original_task = original.task_for_task_definition(place_module_task(original.unit, definition))
+    original_task.update!(task_status: TaskStatus.discuss, submission_date: 1.day.ago)
+
+    destination = create_empty_unit
+    placement = place_module_task(destination, definition)
+    project = destination.enrol_student(original.student, nil)
+    imported = project.tasks.find_by!(task_definition: placement)
+    assert_equal TaskStatus.fix_and_resubmit, imported.task_status
+    assert_equal TaskStatus.discuss, original_task.reload.task_status
+    assert_equal TaskStatus.discuss, imported.shared_task.task_status
+
+    original_task.update!(task_status: TaskStatus.complete, completion_date: Date.current)
+    assert_equal TaskStatus.complete, imported.reload.task_status
+    assert_equal TaskStatus.complete, imported.shared_task.task_status
+    assert_equal original_task.completion_date, imported.completion_date
+  end
+
+  def test_importing_preserves_a_pending_submission_in_the_original_tutors_inbox
+    original = create_teaching_project(target_grade: 1)
+    definition = create_module_task
+    pending = original.task_for_task_definition(place_module_task(original.unit, definition))
+    assert pending.trigger_transition(trigger: 'ready_for_feedback', by_user: original.student)
+    submitted_at = pending.reload.submission_date
+
+    destination = create_teaching_project(original.student, target_grade: 1)
+    placement = place_module_task(destination.unit, definition)
+    BackfillModuleTasksJob.drain
+
+    imported = destination.tasks.find_by!(task_definition: placement)
+    assert_equal TaskStatus.fix_and_resubmit, imported.task_status
+    assert_not destination.unit.tasks_for_task_inbox(destination.unit.main_convenor_user).where(tasks: { id: imported.id }).exists?
+    assert_equal TaskStatus.ready_for_feedback, pending.reload.task_status
+    assert_equal submitted_at, pending.submission_date
+    assert original.unit.tasks_for_task_inbox(original.unit.main_convenor_user).where(tasks: { id: pending.id }).exists?
+  end
+
+  def test_reopening_a_shared_submission_allows_another_assessment
+    unit = create_empty_unit
+    definition = create_module_task
+    project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
+    placement = place_module_task(unit, definition)
+    task = project.task_for_task_definition(placement)
+    tutor = unit.main_convenor_user
+    submitted_at = 1.hour.ago
+    task.update!(task_status: TaskStatus.fix_and_resubmit, submission_date: submitted_at)
+    graded_submission = task.submission_records.create!(submission_time: submitted_at, source_unit: unit, assessment_time: Time.current, assessor: tutor)
+    pdf = task.final_pdf_path
+    File.binwrite(pdf, '%PDF-1.4 reused submission')
+
+    assert task.reuse_existing_submission_for_feedback(tutor)
+    reopened = task.submission_records.order(:submission_time, :id).last
+    assert_nil reopened.assessment_time
+    assert_equal graded_submission.submission_time, reopened.submission_time
+    assert task.trigger_transition(trigger: 'complete', by_user: tutor)
+    assert_equal TaskStatus.complete, task.shared_task.reload.task_status
+    assert reopened.reload.assessment_time.present?
+  ensure
+    FileUtils.rm_f(pdf) if pdf
+  end
+
+  def test_only_assessing_staff_can_change_a_shared_scorm_attempt
+    project = create_teaching_project
+    definition = create_module_task(scorm_enabled: true)
+    placement = place_module_task(project.unit, definition)
+    attempt = TestAttempt.create!(task: project.task_for_task_definition(placement).shared_task)
+    staff = FactoryBot.create(:user, :convenor)
+    project.unit.employ_staff(staff, Role.convenor).update!(observer_only: true)
+    url = "/api/test_attempts/#{attempt.id}"
+    add_auth_header_for(user: staff)
+    patch url, { success_status: true }
+    assert_equal 403, last_response.status, last_response.body
+    delete url
+    assert_equal 403, last_response.status, last_response.body
+    assert_not attempt.reload.success_status
+
+    other = create_teaching_project(project.student)
+    other.unit.employ_staff(staff, Role.convenor)
+    other.task_for_task_definition(place_module_task(other.unit, definition))
+    attempt.update!(score_scaled: 1)
+    patch url, { success_status: true }
+    assert_equal 200, last_response.status, last_response.body
+    assert_predicate attempt.reload, :success_status?
+    delete url
+    assert_predicate last_response, :successful?, last_response.body
+    assert_not TestAttempt.exists?(attempt.id)
+  end
+
+  def test_scorm_attempt_limit_is_shared_across_unit_placements
+    unit_a, unit_b = Array.new(2) { create_empty_unit }
+    student = FactoryBot.create(:user, :student)
+    definition = create_module_task(name: 'Git quiz', abbreviation: 'GITQ', scorm_enabled: true, scorm_attempt_limit: 1)
+    attempts_a, attempts_b = [unit_a, unit_b].map do |unit|
+      placement = place_module_task(unit, definition)
+      project = unit.enrol_student(student, unit.tutorials.first.campus)
+      project.update!(target_grade: 1)
+      "/api/projects/#{project.id}/task_def_id/#{placement.id}/test_attempts"
+    end
+
+    add_auth_header_for(user: FactoryBot.create(:user, :student))
+    post_json attempts_a, {}
+    assert_equal 403, last_response.status, last_response.body
+    assert_not definition.unit.projects.exists?(user: student)
+
+    add_auth_header_for(user: student)
+    post_json attempts_a, {}
+    assert_equal 201, last_response.status, last_response.body
+    attempt = TestAttempt.find(last_response_body['id'])
+    attempt.update!(terminated: true)
+
+    module_attempts = "/api/projects/#{attempt.task.project_id}/task_def_id/#{definition.id}/test_attempts"
+    get module_attempts
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [attempt.id], last_response_body.pluck('id')
+    post_json module_attempts, {}
+    assert_equal 403, last_response.status, last_response.body
+
+    get attempts_b
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [attempt.id], last_response_body.pluck('id')
+    post_json attempts_b, {}
+    assert_equal 400, last_response.status, last_response.body
+    assert_includes last_response.body, 'Attempt limit has been reached'
+  end
+
+  def test_staff_task_list_reads_shared_requests_from_their_own_placement
+    student = FactoryBot.create(:user, :student)
+    definition = create_module_task
+    first, second = Array.new(2) do
+      unit = create_empty_unit
+      placement = place_module_task(unit, definition)
+      unit.enrol_student(student, nil).task_for_task_definition(placement)
+    end
+
+    request = first.apply_for_submission_access(student, 'Please allow me to submit early.')
+    ExtensionComment.create!(task: first, user: student, recipient: first.tutor,
+                             content_type: :extension, extension_weeks: 1)
+    assert_equal first.id, second.all_comments.find(request.id).serialize(student).fetch(:teaching_task_id)
+
+    [first, second].each_with_index do |task, index|
+      add_auth_header_for(user: task.unit.main_convenor_user)
+      get "/api/units/#{task.unit.id}/task_definitions/#{task.task_definition_id}/tasks"
+
+      assert_equal 200, last_response.status, last_response.body
+      entry = last_response_body.sole
+      assert_equal 1 - index, entry['has_extensions']
+      assert_equal 1 - index, entry['has_submission_requests']
+    end
+  end
+
+  def test_shared_overseer_retry_uses_the_teaching_task_and_its_image
+    unit = create_empty_unit
+    image = FactoryBot.create(:overseer_image)
+    unit.update!(assessment_enabled: true, overseer_image: image)
+    definition = create_module_task(assessment_enabled: true, upload_requirements: [
+                                      { 'key' => 'file0', 'name' => 'source.rb', 'type' => 'code', 'submission_history' => true }
+                                    ])
+    placement = place_module_task(unit, definition)
+    project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
+    task = project.task_for_task_definition(placement)
+    add_auth_header_for(user: unit.main_convenor_user)
+
+    with_archived_overseer_assessment(task) do |assessment|
+      enqueue = lambda do |task_id, _output, image_tag, *arguments|
+        assert_equal task.id, task_id
+        assert_equal image.tag, image_tag
+        assert_equal assessment.id, arguments.last
+        'queued-job-id'
+      end
+
+      AcceptOverseerJob.stub(:perform_async, enqueue) do
+        put_json "/api/projects/#{project.id}/task_def_id/#{placement.id}/overseer_assessment/#{assessment.id}/trigger", {}
+      end
+
+      assert_equal 200, last_response.status, last_response.body
+      assert_equal assessment.id, last_response_body['id']
+      assert_equal task.shared_task_id, last_response_body['task_id']
+    end
+  end
+
+  def test_student_module_overseer_retry_requires_assessment_to_be_enabled
+    project = create_teaching_project
+    unit = project.unit
+    student = project.student
+    project.update!(target_grade: 1)
+    definition = create_module_task(assessment_enabled: false, overseer_image: FactoryBot.create(:overseer_image), upload_requirements: [
+                                      { 'key' => 'file0', 'name' => 'source.rb', 'type' => 'code', 'submission_history' => true }
+                                    ])
+    module_unit = definition.unit
+    module_unit.update!(assessment_enabled: true)
+    place_module_task(unit, definition)
+    task = Task.for_module_student!(definition, student)
+    add_auth_header_for(user: student)
+
+    with_archived_overseer_assessment(task) do |assessment|
+      url = "/api/projects/#{task.project_id}/task_def_id/#{definition.id}/overseer_assessment/#{assessment.id}/trigger"
+      unexpected_enqueue = ->(*) { flunk 'A student rerun must honor the unit and task assessment settings' }
+      AcceptOverseerJob.stub(:perform_async, unexpected_enqueue) do
+        put_json url, {}
+        assert_equal 403, last_response.status, last_response.body
+
+        definition.update!(assessment_enabled: true)
+        module_unit.update!(assessment_enabled: false)
+        put_json url, {}
+        assert_equal 403, last_response.status, last_response.body
+      end
+
+      module_unit.update!(assessment_enabled: true)
+      AcceptOverseerJob.stub(:perform_async, 'queued-job-id') { put_json url, {} }
+      assert_equal 200, last_response.status, last_response.body
+      assert_equal assessment.id, last_response_body['id']
+    end
+  end
+
+  def test_module_overseer_test_uses_the_convenors_internal_project
+    definition = create_module_task(overseer_image: FactoryBot.create(:overseer_image),
+                                    upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document', 'submission_history' => true }])
+    unit = definition.unit
+    convenor = FactoryBot.create(:user, :convenor)
+    unit.employ_staff(convenor, Role.convenor)
+    add_auth_header_for(user: convenor)
+    url = "/api/units/#{unit.id}/task_definitions/#{definition.id}/test_overseer_assessment"
+
+    get url
+    assert_equal 200, last_response.status, last_response.body
+    assert_nil last_response_body['project_id']
+
+    file = submission_pdf
+    Doubtfire::Application.config.stub(:overseer_enabled, true) { post url, { file0: file } }
+    assert_equal 201, last_response.status, last_response.body
+    task = Task.find(last_response_body['id'])
+    assert_equal convenor.id, task.project.user_id
+    assert_equal unit.id, task.project.unit_id
+    assert_not task.project.enrolled?
+    assert_includes AcceptSubmissionJob.jobs.pluck('args'), [task.id, convenor.id, false, true]
+
+    get url
+    assert_equal task.project_id, last_response_body['project_id']
+    history_url = "/api/projects/#{task.project_id}/task_def_id/#{definition.id}/submissions/timestamps"
+    get history_url
+    assert_equal 200, last_response.status, last_response.body
+
+    other_convenor = FactoryBot.create(:user, :convenor)
+    unit.employ_staff(other_convenor, Role.convenor)
+    add_auth_header_for(user: other_convenor)
+    get history_url
+    assert_equal 401, last_response.status, last_response.body
+
+    with_archived_overseer_assessment(task) do |assessment|
+      retry_url = "/api/projects/#{task.project_id}/task_def_id/#{definition.id}/overseer_assessment/#{assessment.id}/trigger"
+      put_json retry_url, {}
+      assert_equal 401, last_response.status, last_response.body
+
+      add_auth_header_for(user: convenor)
+      AcceptOverseerJob.stub(:perform_async, 'queued-job-id') { put_json retry_url, {} }
+      assert_equal 200, last_response.status, last_response.body
+      assert_equal assessment.id, last_response_body['id']
+    end
+  ensure
+    FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
+  end
+
+  def test_students_can_download_task_resources_but_cannot_download_assessment_resources
+    unit = create_empty_unit
+    student = FactoryBot.create(:user, :student)
+    unit.enrol_student(student, unit.tutorials.first.campus)
+    definition = create_module_task
+    placement = place_module_task(unit, definition)
+    File.binwrite(definition.task_resources, 'Student resources')
+    File.binwrite(definition.task_assessment_resources, 'Assessment resources')
+    url = "/api/units/#{unit.id}/task_definitions/#{placement.id}"
+
+    add_auth_header_for(user: student)
+    get "#{url}/task_resources"
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 'Student resources', last_response.body
+    get "#{url}/task_assessment_resources"
+    assert_equal 403, last_response.status, last_response.body
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    get "#{url}/task_assessment_resources"
+    assert_equal 200, last_response.status, last_response.body
+  ensure
+    if definition
+      FileUtils.rm_f(definition.task_resources(false))
+      FileUtils.rm_f(definition.task_assessment_resources(false))
+    end
+  end
+
+  private
+
+  def with_archived_overseer_assessment(task)
+    history = FactoryBot.create(:submission_history, task: task.shared_work_task)
+    done_path = task.zip_file_path_for_done_task
+    FileUtils.mkdir_p([history.output_path, File.dirname(done_path)])
+    Zip::File.open(history.archive_file_name, create: true) do |zip|
+      zip.get_output_stream("#{history.submission_entry_prefix}000-code.rb") { |entry| entry.write('Archived submission') }
+    end
+    FileUtils.cp(history.archive_file_name, done_path)
+    yield FactoryBot.create(:overseer_assessment, submission_history: history, status: :passed)
+  ensure
+    FileUtils.rm_f(history.archive_file_name) if history
+    FileUtils.rm_f(done_path) if done_path
+  end
+
+  def create_empty_unit
+    FactoryBot.create(:unit, with_students: false, task_count: 0, outcome_count: 0)
+  end
+
+  def create_teaching_project(student = FactoryBot.create(:user, :student), target_grade: nil)
+    unit = create_empty_unit
+    unit.enrol_student(student, unit.tutorials.first.campus).tap do |project|
+      project.update!(target_grade: target_grade) if target_grade
+    end
+  end
+
+  def place_module_task(unit, definition, settings: placement_settings)
+    ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: settings)
+  end
+
+  def submission_pdf
+    Rack::Test::UploadedFile.new(Rails.root.join('test_files/submissions/1.2P.pdf'), 'application/pdf')
+  end
+
+  def create_module_task(**attributes)
+    unit = Unit.create!(name: 'Git basics', code: 'GIT', description: 'Git basics', learning_module: true, active: false)
+    unit.task_definitions.create!({ name: 'Intro to Git', abbreviation: 'GIT1', upload_requirements: [] }.merge(attributes))
+  end
+
+  def create_definition_via_api(module_id, name, abbreviation)
+    post_json "/api/units/#{module_id}/task_definitions/",
+              { task_def: { name: name, abbreviation: abbreviation, description: '', restrict_status_updates: false, plagiarism_warn_pct: 50, max_quality_pts: 0 } }
+    assert_equal 201, last_response.status, last_response.body
+    assert_nil last_response_body['target_date']
+    assert_nil last_response_body['target_grade']
+    last_response_body['id']
+  end
+
+  def placement_settings(target_date: Date.current + 1.week, due_date: Date.current + 1.week)
+    {
+      target_grade: 1,
+      weighting: 4,
+      start_date: (Date.current - 1.week).iso8601,
+      target_date: target_date.iso8601,
+      due_date: due_date.iso8601
+    }
+  end
+end

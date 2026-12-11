@@ -124,6 +124,14 @@ class PortfolioEvidence
   end
 
   def self.recreate_task_pdf(task)
-    task.move_done_to_new
+    return task.move_done_to_new unless task.shared_task
+
+    task.shared_task.with_lock do
+      task.task_definition.lock!
+      task.reload
+      next false if task.processing_pdf? || SubmissionHistory.pending?(task)
+
+      task.move_done_to_new
+    end
   end
 end

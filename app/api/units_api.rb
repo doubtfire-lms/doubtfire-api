@@ -168,7 +168,9 @@ class UnitsApi < Grape::API
                                                           grade_definitions: [:id, :value, :label, :abbreviation]
                                                           )
 
-    if unit.teaching_period_id.present? && (unit_parameters.key?(:start_date) || unit_parameters['teaching_period_id'] == -1)
+    if unit.learning_module?
+      unit_parameters = unit_parameters.except(:teaching_period_id, :start_date, :end_date, :last_teaching_date)
+    elsif unit.teaching_period_id.present? && (unit_parameters.key?(:start_date) || unit_parameters['teaching_period_id'] == -1)
       unit.teaching_period = nil
       unit_parameters.delete('teaching_period_id')
     end
@@ -197,6 +199,7 @@ class UnitsApi < Grape::API
       requires :code, type: String
       optional :description, type: String
       optional :active, type: Boolean
+      optional :learning_module, type: Boolean
       optional :teaching_period_id, type: Integer
       optional :start_date, type: Date
       optional :end_date, type: Date
@@ -242,6 +245,7 @@ class UnitsApi < Grape::API
                                                   .permit(
                                                     :name,
                                                     :code,
+                                                    :learning_module,
                                                     :teaching_period_id,
                                                     :description,
                                                     :start_date,
@@ -288,7 +292,11 @@ class UnitsApi < Grape::API
     end
 
     teaching_period_id = unit_parameters[:teaching_period_id]
-    if teaching_period_id.blank?
+    if unit_parameters[:learning_module]
+      unit_parameters = unit_parameters.except(:teaching_period_id, :start_date, :end_date, :last_teaching_date)
+      unit_parameters.merge!(active: false, send_notifications: false, generate_weekly_summaries: false,
+                             enable_sync_timetable: false, enable_sync_enrolments: false, allow_flexible_dates: false)
+    elsif teaching_period_id.blank?
       if unit_parameters[:start_date].nil?
         start_date = Date.parse('Monday')
         delta = start_date > Time.zone.today ? 0 : 7
@@ -329,6 +337,8 @@ class UnitsApi < Grape::API
     if !(authorise?(current_user, User, :rollover) || authorise?(current_user, unit, :rollover_unit))
       error!({ error: 'Not authorised to rollover a unit' }, 403)
     end
+
+    error!({ error: 'Learning modules do not roll over' }, 422) if unit.learning_module?
 
     teaching_period_id = params[:teaching_period_id]
 

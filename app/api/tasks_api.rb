@@ -70,6 +70,19 @@ class TasksApi < Grape::API
     present result, with: Entities::TaskEntity
   end
 
+  desc 'Open an imported module task for a student project'
+  post '/projects/:project_id/task_def_id/:task_definition_id/module_task' do
+    project = Project.find(params[:project_id])
+    unless project.enrolled? && authorise?(current_user, project, :get)
+      error!({ error: 'You do not have permission to access this project' }, 403)
+    end
+
+    definition = project.unit.task_definitions.where.not(module_task_definition_id: nil).find(params[:task_definition_id])
+    project.task_for_task_definition(definition)
+    result = project.task_details_for_shallow_serializer(current_user, task_definition_id: definition.id).first
+    present result, with: Entities::TaskEntity, in_project: true
+  end
+
   desc 'Pin a task to the user\'s task inbox'
   params do
     requires :id, type: Integer, desc: 'The ID of the task to be pinned'
@@ -108,7 +121,7 @@ class TasksApi < Grape::API
     # check the user can put this task
     if authorise? current_user, project, :make_submission
       # Check unit allows planned date changes
-      unless project.unit.allow_flexible_dates
+      unless project.unit.allow_flexible_dates && !project.unit.learning_module?
         error!({ error: 'This unit does not allow you to adjust due dates.' }, 403)
       end
 
@@ -154,6 +167,11 @@ class TasksApi < Grape::API
 
     # check the user can put this task
     if authorise? current_user, project, :make_submission
+      if project.unit.learning_module? && params[:trigger].present? &&
+         TaskStatus.status_for_name(params[:trigger]).in?([TaskStatus.ready_for_feedback, TaskStatus.assess_in_portfolio])
+        error!({ error: 'Open this task in a teaching unit to submit your work.' }, 403)
+      end
+
       if params[:trigger].present? && task_definition.staff_managed_task && !authorise?(current_user, project, :assess)
         error!({ error: 'Only teaching staff can change the status of this task.' }, 403)
       end
@@ -397,7 +415,7 @@ class TasksApi < Grape::API
     # check the user can put this task
     if authorise? current_user, project, :make_submission
       # Check unit allows planned date changes
-      unless project.unit.allow_flexible_dates
+      unless project.unit.allow_flexible_dates || project.unit.learning_module?
         error!({ error: 'This unit does not allow you to adjust due dates.' }, 403)
       end
 
@@ -444,7 +462,7 @@ class TasksApi < Grape::API
     # check the user can put this task
     if authorise? current_user, project, :make_submission
       # Check unit allows planned date changes
-      unless project.unit.allow_flexible_dates
+      unless project.unit.allow_flexible_dates || project.unit.learning_module?
         error!({ error: 'This unit does not allow you to adjust due dates.' }, 403)
       end
 
@@ -455,6 +473,8 @@ class TasksApi < Grape::API
           target_start_date: nil,
           target_due_date: nil
         )
+
+        next if project.unit.learning_module?
 
         comment_text = "Planned date reset: #{task.task_definition.start_date.strftime('%d %b')} - #{task.task_definition.target_date.strftime('%d %b')}."
         TaskComment.create(

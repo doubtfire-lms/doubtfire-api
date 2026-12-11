@@ -44,6 +44,9 @@ class AcceptSubmissionJob
 
     logger.info "Accepting submission for task #{task.id} by user #{user.id}"
     ensure_submission_files_visible!(task)
+    # Keep the module placement available until processing and any history work finish.
+    module_submission_pending = task.shared_task_id.present? || task.module_source?
+    SubmissionHistory.mark_pending(task) if module_submission_pending
 
     begin
       # Convert submission to PDF
@@ -101,7 +104,7 @@ class AcceptSubmissionJob
     if SubmissionHistory.enabled_requirements(task).any?
       submission_timestamp = Time.now.utc.to_i
       SubmissionHistory.mark_pending(task)
-      CreateSubmissionHistoryJob.perform_async(task.id, submission_timestamp, test_submission)
+      history_queued = CreateSubmissionHistoryJob.perform_async(task.id, submission_timestamp, test_submission)
     elsif task.overseer_enabled? || test_submission
       logger.error "Overseer assessment was not performed because task definition #{task.task_definition.id} has no submission history files configured"
     end
@@ -120,6 +123,8 @@ class AcceptSubmissionJob
       )
     end
     task.clear_in_process
+  ensure
+    SubmissionHistory.clear_pending(task) if module_submission_pending && !history_queued
   end
 
   def ensure_submission_files_visible!(task)

@@ -203,6 +203,30 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
     unit&.destroy
   end
 
+  def test_shared_module_comment_attachment_is_served_through_the_teaching_task
+    source = create_module_task
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, stream_count: 0)
+    settings = { target_grade: 0, weighting: 1, start_date: Date.current, target_date: 1.week.from_now }
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: settings)
+    student = FactoryBot.create(:user, :student)
+    project = unit.enrol_student(student, nil)
+    task = project.task_for_task_definition(placement)
+    comment = TaskComment.create!(task: task, user: student, recipient: unit.main_convenor_user,
+                                  content_type: :image, attachment_extension: '.jpg')
+    write_file(comment.attachment_path, File.binread(Rails.root.join('test_files/submissions/Deakin_Logo.jpeg')))
+    assert_equal task.shared_task_id, comment.task_id
+
+    add_auth_header_for(user: student)
+    request_internal_download(
+      '/api/internal/downloads/pdf-file',
+      "/api/projects/#{project.id}/task_def_id/#{placement.id}/comments/#{comment.id}?as_attachment=false"
+    )
+
+    assert_equal 200, last_response.status
+    assert_equal 'image/jpeg', last_response.headers['X-OnTrack-Content-Type']
+    assert_safe_relative_file_header(comment.attachment_path)
+  end
+
   def test_unit_content_download_requires_content_cookie_and_confines_the_file
     unit, site = create_content_site
     content_token = unit.main_convenor_user.generate_content_authentication_token!
@@ -261,6 +285,38 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
     unit&.destroy
   end
 
+  def test_versioned_module_site_assets_require_access_to_an_importing_unit
+    source = create_module_task
+    module_unit = source.unit
+    _, site = create_content_site(module_unit)
+    module_unit.unit_content_links.create!(unit_content_site: site, context_type: 'task_definition', context_key: source.abbreviation, route: '/')
+    style_path = File.join(site.served_dir, '_astro', 'site.css')
+    stylesheet = 'body { color: black }'
+    write_file(style_path, stylesheet)
+
+    teaching_unit = FactoryBot.create(:unit, with_students: false, task_count: 0, stream_count: 0)
+    student = FactoryBot.create(:user, :student)
+    teaching_unit.enrol_student(student, nil)
+    set_content_credentials(student, student.generate_content_authentication_token!)
+    asset_url = "#{site.public_files_path}/_astro/site.css"
+
+    request_internal_download('/api/internal/downloads/unit-content', asset_url)
+    assert_equal 403, last_response.status
+
+    ModuleTaskPlacement.add!(unit: teaching_unit, definition: source, settings: {
+                               target_grade: 0, weighting: 1, start_date: Date.current, target_date: 1.week.from_now
+                             })
+
+    request_internal_download('/api/internal/downloads/unit-content', asset_url)
+    assert_equal 200, last_response.status
+    assert_equal 'text/css', last_response.headers['X-OnTrack-Content-Type']
+    assert_safe_relative_file_header(style_path)
+
+    get asset_url
+    assert_equal 200, last_response.status
+    assert_equal stylesheet, last_response.body
+  end
+
   def test_native_download_cookies_are_scoped_to_their_own_download
     unit = FactoryBot.create(:unit, with_students: false, task_count: 1, stream_count: 0)
     user = unit.main_convenor_user
@@ -275,7 +331,7 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
       post download[:access_path]
 
       assert_equal 204, last_response.status, "failed to issue #{download[:cookie_name]}"
-      set_cookie = set_cookie_line(download[:cookie_name])
+      set_cookie = response_cookie_line(download[:cookie_name])
       assert_match(/path=#{Regexp.escape(download[:public_path])}/i, set_cookie)
       assert_match(/HttpOnly/i, set_cookie)
       assert_match(/SameSite=Strict/i, set_cookie)
@@ -407,8 +463,12 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
     [unit, project, task_definition, task]
   end
 
-  def create_content_site
-    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, stream_count: 0)
+  def create_module_task
+    unit = Unit.create!(learning_module: true, active: false, name: 'Git basics', code: 'GIT', description: 'Git basics')
+    unit.task_definitions.create!(name: 'Intro to Git', abbreviation: 'MT1', upload_requirements: [])
+  end
+
+  def create_content_site(unit = FactoryBot.create(:unit, with_students: false, task_count: 0, stream_count: 0))
     archive = Tempfile.new(['download-authorization-content', '.zip'])
     Zip::File.open(archive.path, create: true) do |zip|
       zip.get_output_stream('index.html') { |stream| stream.write('<h1>Content</h1>') }
@@ -457,7 +517,7 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
     header 'Cookie', "#{name}=#{value}"
   end
 
-  def set_cookie_line(name)
+  def response_cookie_line(name)
     Array(last_response.headers['Set-Cookie']).join("\n").lines.map(&:strip)
                                               .find { |line| line.start_with?("#{name}=") }
   end

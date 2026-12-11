@@ -62,7 +62,8 @@ class TaskDefinition < ApplicationRecord
 
   before_validation :normalize_upload_requirement_keys
   before_destroy :ensure_not_used_as_prerequisite, prepend: true
-  before_destroy :delete_associated_files
+  before_destroy :preserve_shared_tasks, prepend: true
+  after_destroy_commit :delete_associated_files, unless: :module_task_definition_id?
 
   after_update :move_files_on_abbreviation_change, if: :saved_change_to_abbreviation?
   after_update :remove_old_group_submissions, if: :has_removed_group?
@@ -71,11 +72,31 @@ class TaskDefinition < ApplicationRecord
   after_update :update_overdue_tasks_aip, if: :saved_change_to_assess_in_portfolio_only?
   after_update :reset_overdue_tasks, if: :saved_change_to_due_date?
 
+  SHARED_TASK_ATTRIBUTES = %w[
+    name description abbreviation upload_requirements restrict_status_updates staff_managed_task
+    requires_discussion assess_in_portfolio_only max_quality_pts assessment_enabled overseer_image_id
+    plagiarism_warn_pct similarity_language use_resources_for_jplag_base_code
+    lock_assessments_to_tutorial_stream scorm_enabled scorm_allow_review scorm_bypass_test
+    scorm_time_delay_enabled scorm_attempt_limit
+  ].freeze
+
   # Model associations
   belongs_to :unit, optional: false # Foreign key
   belongs_to :group_set, optional: true
   belongs_to :tutorial_stream, optional: true
   belongs_to :overseer_image, optional: true
+  belongs_to :module_task_definition, class_name: 'TaskDefinition', optional: true, inverse_of: :module_placements
+
+  has_many :module_placements,
+           class_name: 'TaskDefinition',
+           foreign_key: :module_task_definition_id,
+           inverse_of: :module_task_definition,
+           dependent: :restrict_with_error
+
+  before_validation :inherit_module_task_definition, if: :module_task_definition
+  before_validation :clear_module_teaching_settings, if: :module_source?
+  after_update :update_module_placements, if: :module_source?
+  after_update :refresh_placement_grade_stats, if: -> { module_task_definition_id? && saved_change_to_target_grade? }
 
   has_many :tasks, dependent:  :destroy # Destroying a task definition will also nuke any instances
   has_many :group_submissions, dependent: :destroy # Destroying a task definition will also nuke any group submissions
@@ -100,7 +121,7 @@ class TaskDefinition < ApplicationRecord
   validates :name, allowed_characters: { type: :title }, uniqueness: { scope: :unit_id } # task definition names within a unit must be unique
   validates :abbreviation, uniqueness: { scope: :unit_id } # task definition names within a unit must be unique
 
-  validates :target_grade, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
+  validates :target_grade, numericality: { only_integer: true, greater_than_or_equal_to: 0 }, unless: :module_source?
   validate :target_grade_enabled_for_unit
   validates :max_quality_pts, numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 100, message: 'must be between 0 and 100' }
 
@@ -115,15 +136,58 @@ class TaskDefinition < ApplicationRecord
   validate :unit_must_be_same
   validate :tutorial_stream_present?
 
-  validates :weighting, presence: true
+  validates :weighting, :start_date, :target_date, presence: true, unless: :module_source?
+  validate :valid_module_task_source, if: :module_task_definition_id
 
-  validate :check_existing_prerequisites
+  validate :check_existing_prerequisites, unless: :module_source?
 
   validate :cant_disable_aip_only_if_aip_tasks_exist
   validate :cant_enable_aip_only_if_required_complete
 
   include TaskDefinitionTiiModule
   include TaskDefinitionSimilarityModule
+
+  def module_source?
+    unit&.learning_module?
+  end
+
+  def valid_module_task_source
+    return if !module_source? && module_task_definition&.module_source? && module_task_definition.module_task_definition_id.nil?
+
+    errors.add(:module_task_definition, 'must be a task from a learning module')
+  end
+
+  def clear_module_teaching_settings
+    self.start_date = self.target_date = self.due_date = self.submission_opens_on = nil
+    self.group_set = self.tutorial_stream = nil
+    self.target_grade = nil
+    self.weighting = nil
+    self.is_graded = false
+  end
+
+  def update_module_placements
+    return unless saved_changes.keys.intersect?(SHARED_TASK_ATTRIBUTES)
+
+    module_placements.find_each(&:save!)
+  end
+
+  def refresh_placement_grade_stats
+    low, high = saved_change_to_target_grade.minmax
+    ActiveRecord.after_all_transactions_commit { RefreshUnitProjectTaskStatsJob.perform_async(unit_id, (low...high).to_a) }
+  end
+
+  def effective_overseer_steps
+    (module_task_definition || self).overseer_steps
+  end
+
+  def effective_discussion_prompts
+    (module_task_definition || self).discussion_prompts
+  end
+
+  def inherit_module_task_definition
+    self.attributes = module_task_definition.attributes.slice(*SHARED_TASK_ATTRIBUTES)
+    self.group_set = nil
+  end
 
   def grade_due_date_overrides
     grade_due_dates.map do |override|
@@ -136,6 +200,8 @@ class TaskDefinition < ApplicationRecord
   end
 
   def content_link
+    return module_task_definition.content_link if module_task_definition
+
     return @content_link if defined?(@content_link)
 
     @content_link = unit.unit_content_links.find do |link|
@@ -148,6 +214,8 @@ class TaskDefinition < ApplicationRecord
   end
 
   def task_resource_link
+    return module_task_definition.task_resource_link if module_task_definition
+
     return @task_resource_link if defined?(@task_resource_link)
 
     @task_resource_link = unit.unit_content_links.find do |link|
@@ -182,6 +250,8 @@ class TaskDefinition < ApplicationRecord
   end
 
   def tutorial_stream_present?
+    return if module_source?
+
     if tutorial_stream.nil? and unit.tutorial_streams.exists?
       errors.add(:tutorial_stream, "must be one of the tutorial streams in the unit")
     end
@@ -208,7 +278,7 @@ class TaskDefinition < ApplicationRecord
   def check_existing_prerequisites
     prereqs = TaskPrerequisite.where(task_definition_id: id)
     prereqs.each do |dp|
-      next if dp.prerequisite.nil?
+      next if dp.prerequisite.nil? || dp.module_placement_prerequisite?
 
       if target_grade < dp.prerequisite.target_grade
         errors.add(:target_grade, "cannot be lower than prerequisite #{dp.prerequisite.abbreviation}'s target grade")
@@ -217,12 +287,19 @@ class TaskDefinition < ApplicationRecord
 
     dependents = TaskPrerequisite.where(prerequisite_id: id)
     dependents.each do |pr|
-      next if pr.task_definition.nil?
+      next if pr.task_definition.nil? || pr.module_placement_prerequisite?
 
       if target_grade > pr.task_definition.target_grade
         errors.add(:target_grade, "cannot exceed the target grade #{pr.task_definition.abbreviation} because this is a prerequisite")
       end
     end
+  end
+
+  def preserve_shared_tasks
+    return unless module_source? && tasks.exists?
+
+    errors.add(:base, 'Cannot delete a learning module task with shared progress')
+    throw :abort
   end
 
   def ensure_not_used_as_prerequisite
@@ -231,6 +308,15 @@ class TaskDefinition < ApplicationRecord
 
     errors.add(:base, "Cannot delete task definition while it is used as a prerequisite. Remove the prerequisite links first.")
     throw :abort
+  end
+
+  def module_work_pending?
+    placements = tasks.where.not(shared_task_id: nil)
+    processing = placements.includes(:shared_task).find_each.any? do |task|
+      task.processing_pdf? || SubmissionHistory.pending?(task)
+    end
+
+    processing || OverseerAssessment.pre_queued.where(task_id: placements.select(:shared_task_id)).exists?
   end
 
   # In the rollover process, copy this definition into another unit
@@ -260,29 +346,33 @@ class TaskDefinition < ApplicationRecord
       new_td.due_week_and_day = due_week, due_day
     end
 
-    # Ensure we have the dir for the destination task sheet
-    FileHelper.task_file_dir_for_unit(other_unit, create = true)
+    unless module_task_definition
+      # Unit-owned files are copied; module-owned files are already shared.
+      FileHelper.task_file_dir_for_unit(other_unit, create: true)
 
-    if has_task_sheet?
-      destination = new_td.task_sheet()
-      FileUtils.cp(task_sheet, destination)
-      FileUtils.chmod(0o644, destination)
-    end
+      if has_task_sheet?
+        destination = new_td.task_sheet()
+        FileUtils.cp(task_sheet, destination)
+        FileUtils.chmod(0o644, destination)
+      end
 
-    if has_uploaded_task_resources?
-      # Copy the task resources, and trigger tii integration if needed
-      new_td.add_task_resources(task_resources, copy: true)
-    end
+      if has_uploaded_task_resources?
+        # Copy the task resources, and trigger tii integration if needed
+        new_td.add_task_resources(task_resources, copy: true)
+      end
 
-    if has_scorm_data?
-      new_td.add_scorm_data(task_scorm_data, copy: true)
+      if has_scorm_data?
+        new_td.add_scorm_data(task_scorm_data, copy: true)
+      end
     end
 
     new_td.save!
-    overseer_steps.find_each do |step|
-      new_td.overseer_steps.create!(
-        step.attributes.except('id', 'task_definition_id', 'created_at', 'updated_at')
-      )
+    unless module_task_definition
+      overseer_steps.find_each do |step|
+        new_td.overseer_steps.create!(
+          step.attributes.except('id', 'task_definition_id', 'created_at', 'updated_at')
+        )
+      end
     end
 
     grade_due_dates.each do |override|
@@ -350,29 +440,17 @@ class TaskDefinition < ApplicationRecord
   end
 
   def move_files_on_abbreviation_change
-    old_abbr = saved_change_to_abbreviation[0] # 0 is original abbreviation
+    old_abbr, new_abbr = saved_change_to_abbreviation
     unit.unit_content_links
         .where(context_type: %w[task_definition task_definition_resource], context_key: old_abbr)
-        .find_each { |link| link.update!(context_key: abbreviation) }
+        .find_each { |link| link.update!(context_key: new_abbr) }
+    return if module_task_definition_id?
 
-    if File.exist? task_sheet_with_abbreviation(old_abbr, false)
-      FileUtils.mv(task_sheet_with_abbreviation(old_abbr), task_sheet())
-    end
-
-    if File.exist? task_resources_with_abbreviation(old_abbr, false)
-      FileUtils.mv(task_resources_with_abbreviation(old_abbr), task_resources())
-    end
-
-    if File.exist? task_assessment_resources_with_abbreviation(old_abbr, false)
-      FileUtils.mv(task_assessment_resources_with_abbreviation(old_abbr), task_assessment_resources())
-    end
-
-    if File.exist? task_scorm_data_with_abbreviation(old_abbr, false)
-      FileUtils.mv(task_scorm_data_with_abbreviation(old_abbr), task_scorm_data())
-    end
-
-    tasks.find_each do |task|
-      task.move_files_on_abbreviation_change(old_abbr)
+    ActiveRecord.after_all_transactions_commit do
+      definition_file_paths(old_abbr).zip(definition_file_paths(new_abbr)).each do |from, to|
+        FileUtils.mv(from, to) if from != to && File.file?(from)
+      end
+      tasks.find_each { |task| task.move_files_on_abbreviation_change(old_abbr, new_abbr) }
     end
   end
 
@@ -591,7 +669,7 @@ class TaskDefinition < ApplicationRecord
   end
 
   def start_day
-    Date::ABBR_DAYNAMES[start_date.wday]
+    Date::ABBR_DAYNAMES[start_date.wday] if start_date
   end
 
   def start_week_and_day= value
@@ -604,7 +682,7 @@ class TaskDefinition < ApplicationRecord
   end
 
   def target_day
-    Date::ABBR_DAYNAMES[target_date.wday]
+    Date::ABBR_DAYNAMES[target_date.wday] if target_date
   end
 
   def target_week_and_day= value
@@ -677,7 +755,7 @@ class TaskDefinition < ApplicationRecord
             task_status_id: tp.task_status_id
           }
         end.to_json,
-        discussion_prompts.map do |prompt|
+        effective_discussion_prompts.map do |prompt|
         {
           content: prompt.content,
           priority: prompt.priority
@@ -689,7 +767,7 @@ class TaskDefinition < ApplicationRecord
   end
 
   def overseer_steps_csv_value
-    overseer_steps.map do |step|
+    effective_overseer_steps.map do |step|
       {
         name: step.name,
         description: step.description,
@@ -749,9 +827,18 @@ class TaskDefinition < ApplicationRecord
     grade_overrides, override_error = grade_overrides_for_csv_row(unit, row)
     return [nil, false, "#{override_error} for #{abbreviation}"] if override_error
 
-    result = TaskDefinition.find_by(unit_id: unit.id, abbreviation: abbreviation)
+    result = unit.task_definitions.find_by(abbreviation: abbreviation) || unit.task_definitions.find_by(name: name)
 
-    result = TaskDefinition.find_by(unit_id: unit.id, name: name) if result.nil?
+    if result&.module_task_definition_id
+      return result.update_module_placement_from_csv(
+        row,
+        tutorial_stream,
+        grade_overrides,
+        start_date: start_date,
+        target_date: target_date,
+        due_date: due_date
+      )
+    end
 
     if result.nil?
       # Remember creation triggers project task updates... so need correct weight
@@ -824,6 +911,15 @@ class TaskDefinition < ApplicationRecord
     result.apply_grade_overrides(grade_overrides)
 
     [result, new_task, new_task ? "Added new task definition #{result.abbreviation}." : "Updated existing task #{result.abbreviation}"]
+  end
+
+  def update_module_placement_from_csv(row, stream, grade_overrides, **dates)
+    settings = dates.merge(target_grade: row[:target_grade].to_i, weighting: row[:weighting].to_i)
+    settings[:tutorial_stream] = stream if row[:tutorial_stream].present?
+    return [nil, false, errors.full_messages.to_sentence] unless update(settings)
+
+    apply_grade_overrides(grade_overrides)
+    [self, false, "Updated unit settings for module task #{abbreviation}."]
   end
 
   def apply_grade_overrides(grade_overrides)
@@ -1160,17 +1256,26 @@ class TaskDefinition < ApplicationRecord
     errors.add(:target_grade, 'is not enabled for this unit')
   end
 
-  def delete_associated_files()
-    remove_task_sheet()
-    remove_task_resources()
-    remove_task_assessment_resources()
-    remove_scorm_data()
+  def definition_file_paths(abbr)
+    [
+      task_sheet_with_abbreviation(abbr, false),
+      task_resources_with_abbreviation(abbr, false),
+      task_assessment_resources_with_abbreviation(abbr, false),
+      task_assessment_script_with_abbreviation(abbr, false),
+      task_scorm_data_with_abbreviation(abbr, false)
+    ]
+  end
+
+  def delete_associated_files
+    definition_file_paths(abbreviation).each { |path| File.delete(path) if File.file?(path) }
   end
 
   # Calculate the path to the task sheet using the provided abbreviation
   # This allows the path to be calculated on abbreviation change to allow files to
   # be moved
   def task_sheet_with_abbreviation(abbr, create = true)
+    return module_task_definition.task_sheet(create) if module_task_definition
+
     task_path = FileHelper.task_file_dir_for_unit unit, create
 
     result_with_sanitised_path = "#{task_path}#{FileHelper.sanitized_path(abbr)}.pdf"
@@ -1187,6 +1292,8 @@ class TaskDefinition < ApplicationRecord
   # This allows the path to be calculated on abbreviation change to allow files to
   # be moved
   def task_resources_with_abbreviation(abbr, create = true)
+    return module_task_definition.task_resources(create) if module_task_definition
+
     task_path = FileHelper.task_file_dir_for_unit unit, create
 
     result_with_sanitised_path = "#{task_path}#{FileHelper.sanitized_path(abbr)}.zip"
@@ -1200,6 +1307,8 @@ class TaskDefinition < ApplicationRecord
   end
 
   def task_assessment_resources_with_abbreviation(abbr, create = true)
+    return module_task_definition.task_assessment_resources(create) if module_task_definition
+
     task_path = FileHelper.task_file_dir_for_unit unit, create
 
     result_with_sanitised_path = "#{task_path}#{FileHelper.sanitized_path(abbr)}-assessment.zip"
@@ -1213,6 +1322,8 @@ class TaskDefinition < ApplicationRecord
   end
 
   def task_assessment_script_with_abbreviation(abbr, create = true)
+    return module_task_definition.task_assessment_script(create) if module_task_definition
+
     task_path = FileHelper.task_file_dir_for_unit unit, create
 
     result_with_sanitised_path = "#{task_path}#{FileHelper.sanitized_path(abbr)}-assessment-script.txt"
@@ -1235,6 +1346,8 @@ class TaskDefinition < ApplicationRecord
   # This allows the path to be calculated on abbreviation change to allow files to
   # be moved
   def task_scorm_data_with_abbreviation(abbr, create = true)
+    return module_task_definition.task_scorm_data(create) if module_task_definition
+
     task_path = FileHelper.task_file_dir_for_unit unit, create
 
     result_with_sanitised_path = "#{task_path}#{FileHelper.sanitized_path(abbr)}.scorm.zip"

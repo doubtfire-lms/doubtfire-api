@@ -3,7 +3,7 @@ require 'entities/unit_content_link_entity'
 module Entities
   class TaskDefinitionEntity < Grape::Entity
     format_with(:date_only) do |date|
-      date.strftime('%Y-%m-%d')
+      date&.strftime('%Y-%m-%d')
     end
 
     def staff?(my_role)
@@ -11,6 +11,7 @@ module Entities
     end
 
     expose :id
+    expose :module_task_definition_id, expose_nil: false
     expose :abbreviation
     expose :name
     expose :description
@@ -76,12 +77,12 @@ module Entities
     expose :learning_outcomes, using: LearningOutcomeEntity, as: :ilos
 
     expose :discussion_prompts_count do |task_def|
-      task_def.discussion_prompts.size
+      task_def.effective_discussion_prompts.size
     end
 
     # expose :overseer_steps, using: OverseerStepEntity, if: ->(unit, options) { staff?(options[:my_role]) }
     expose :overseer_steps, using: OverseerStepEntity do |task_def, options|
-      task_def.overseer_steps # options[:my_role] is still available inside the entity
+      task_def.effective_overseer_steps # options[:my_role] is still available inside the entity
     end
     expose :overseer_resource_files, if: ->(task_def, options) { staff?(options[:my_role]) }
 

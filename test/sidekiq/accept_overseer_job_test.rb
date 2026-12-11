@@ -23,6 +23,31 @@ class AcceptOverseerJobTest < ActiveSupport::TestCase
     end
   end
 
+  def test_shared_submission_created_in_one_unit_can_be_read_from_another
+    definition = TaskDefinition.new(upload_requirements: [{ 'name' => 'Main file.rb', 'type' => 'code' }])
+    shared_task = Task.new(id: 42, task_definition: definition)
+    source = Task.new(id: 1, task_definition: definition, shared_task: shared_task)
+    receiving = Task.new(id: 2, task_definition: definition, shared_task: shared_task)
+
+    Dir.mktmpdir('overseer-module-submission') do |root|
+      upload_dir = File.join(root, 'upload')
+      work_dir = File.join(root, 'work')
+      compressed = File.join(root, 'done.zip')
+      history = File.join(root, 'history.zip')
+      FileUtils.mkdir_p([upload_dir, work_dir])
+      File.write(File.join(upload_dir, '000-code.rb'), 'shared submission')
+
+      assert source.compress_new_to_done(task_dir: "#{upload_dir}/", zip_file_path: compressed)
+      entry = "#{shared_task.id}/000-code.rb"
+      Zip::File.open(compressed) do |zip|
+        write_zip(history, "timestamp/#{entry}" => zip.read(entry))
+      end
+
+      AcceptOverseerJob.new.extract_student_submission_files(receiving, history, work_dir, 'timestamp')
+      assert_equal 'shared submission', File.read(File.join(work_dir, 'Main file.rb'))
+    end
+  end
+
   def test_assessment_archive_cannot_escape_the_work_directory
     Dir.mktmpdir('overseer-resources') do |root|
       work_dir = File.join(root, 'work')

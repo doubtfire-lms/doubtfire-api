@@ -95,9 +95,14 @@ class UnitContentDownloadAuthorizationsController < ApplicationController
 
     unit = Unit.find_by(id: unit_id)
     return :not_found unless unit
-    return :forbidden unless authorise?(user, unit, :get_unit) || authorise?(user, User, :admin_units)
 
     site = unit.unit_content_sites.find_by(id: site_id)
+    if authorise?(user, unit, :get_unit) || authorise?(user, User, :admin_units)
+      site ||= imported_content_site(unit, site_id)
+    elsif !unit.learning_module? || !site || !can_read_imported_site?(user, site)
+      return :forbidden
+    end
+
     return :not_found unless site
     return :not_found if content_version.present? && !valid_content_version?(site, content_version)
 
@@ -110,6 +115,24 @@ class UnitContentDownloadAuthorizationsController < ApplicationController
       relative_path: relative_path,
       cache_control: content_version.present? ? VERSIONED_CACHE_CONTROL : LEGACY_CACHE_CONTROL
     }
+  end
+
+  def imported_content_site(unit, site_id)
+    source_ids = unit.task_definitions.where.not(module_task_definition_id: nil).select(:module_task_definition_id)
+    task_content_links(site_id).find_by(task_definitions: { id: source_ids })&.unit_content_site
+  end
+
+  def can_read_imported_site?(user, site)
+    source_ids = task_content_links(site.id).where(unit_id: site.unit_id).select('task_definitions.id')
+    importing_unit_ids = TaskDefinition.where(module_task_definition_id: source_ids).select(:unit_id)
+
+    Unit.where(id: importing_unit_ids).find_each.any? { |unit| authorise?(user, unit, :get_unit) }
+  end
+
+  def task_content_links(site_id)
+    UnitContentLink
+      .joins('INNER JOIN task_definitions ON task_definitions.unit_id = unit_content_links.unit_id AND task_definitions.abbreviation = unit_content_links.context_key')
+      .where(context_type: %w[task_definition task_definition_resource], unit_content_site_id: site_id)
   end
 
   def route_and_version(route)

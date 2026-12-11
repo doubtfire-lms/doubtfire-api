@@ -28,6 +28,9 @@ end
 # Setup sidekiq
 require 'sidekiq/testing'
 Sidekiq::Testing.fake!
+Sidekiq::Testing.server_middleware do |chain|
+  chain.add SidekiqUniqueJobs::Middleware::Server
+end
 
 # Require minitest extensions
 require 'minitest/pride'
@@ -80,6 +83,9 @@ class ActiveSupport::TestCase
 
   teardown do
     Rails.cache.clear
+    (BackfillModuleTasksJob.jobs + RefreshProjectTaskStatsJob.jobs).each do |job|
+      SidekiqUniqueJobs::Locksmith.new(job).unlock if job['lock_digest']
+    end
     Sidekiq::Job.clear_all
 
     # Destroy any units there were created so that files are cleaned up

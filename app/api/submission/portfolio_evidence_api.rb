@@ -18,6 +18,16 @@ module Submission
       authenticated?
     end
 
+    helpers do
+      def can_download_submission_history?(project)
+        if project.unit.learning_module?
+          authorise?(current_user, project, :get_submission)
+        else
+          authorise?(current_user, project.unit, :provide_feedback)
+        end
+      end
+    end
+
     desc 'Upload and generate doubtfire-task-specific submission document'
     params do
       optional :file0, type: File, desc: 'file 0.'
@@ -35,6 +45,10 @@ module Submission
       # check the user can put this task
       unless authorise? current_user, project, :make_submission
         error!({ error: "Not authorised to submit task '#{task_definition.name}'" }, 401)
+      end
+
+      if project.unit.learning_module?
+        error!({ error: 'Open this task in a teaching unit to submit your work.' }, 403)
       end
 
       if task_definition.staff_managed_task && !authorise?(current_user, project, :assess)
@@ -93,7 +107,7 @@ module Submission
       # Rails authorises those requests via SubmissionDownloadAuthorizationsController,
       # then Caddy serves the PDF. This remains the direct-Rails fallback path.
       project = Project.eager_load(:unit).find(params[:id])
-      task_definition = project.unit.task_definitions.select(:id, :name, :abbreviation).find(params[:task_definition_id])
+      task_definition = project.unit.task_definitions.find(params[:task_definition_id])
 
       # check the user can put this task
       unless authorise? current_user, project, :get_submission
@@ -188,7 +202,7 @@ module Submission
       project = Project.find(params[:id])
       task_definition = project.unit.task_definitions.find(params[:task_definition_id])
 
-      unless authorise? current_user, project.unit, :provide_feedback
+      unless can_download_submission_history?(project)
         error!({ error: "Not authorised to get submission history for task '#{task_definition.name}'" }, 401)
       end
 
@@ -222,17 +236,19 @@ module Submission
         error!({ error: "A submission for this task definition have never been created" }, 401)
       end
 
-      oa_id = timestamp = params[:oa_id]
-
-      oa = OverseerAssessment
-           .where(submission_history_id: task.related_submission_histories.select(:id))
-           .find(oa_id)
-      response = oa.send_to_overseer
-      if response[:error].present?
-        error!({ error: response[:error] }, 403)
+      assessment = OverseerAssessment
+                   .where(submission_history_id: task.related_submission_histories.select(:id))
+                   .find(params[:oa_id])
+      assessment_task = task.shared_task_id.present? ? task : assessment.task
+      test_submission = task.module_source? &&
+                        authorise_module_test_project?(current_user, project, :reprocess_submission) &&
+                        !project.module_student?(current_user)
+      result = assessment.send_to_overseer(test_submission: test_submission, task: assessment_task)
+      if result.is_a?(Hash) && result[:error].present?
+        error!({ error: result[:error] }, 403)
       end
 
-      present response[:comment].serialize(current_user), with: Grape::Presenters::Presenter
+      present assessment, with: Entities::OverseerAssessmentEntity
     end
 
     desc 'Get the result of the submission of a task made at the given timestamp'
@@ -298,7 +314,7 @@ module Submission
       project = Project.find(params[:id])
       task_definition = project.unit.task_definitions.find(params[:task_definition_id])
 
-      unless authorise? current_user, project.unit, :provide_feedback
+      unless can_download_submission_history?(project)
         error!({ error: "Not authorised to get task '#{task_definition.name}'" }, 401)
       end
 

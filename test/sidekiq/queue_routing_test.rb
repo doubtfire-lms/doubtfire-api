@@ -12,6 +12,7 @@ class QueueRoutingTest < ActiveSupport::TestCase
   PARALLEL_JOBS = %w[
     AggregateTaskCompletionStatsJob
     ArchiveOldUnitsJob
+    BackfillModuleTasksJob
     CalculateStudentWorkUsageJob
     ClearAccessTokensJob
     CommunicationRuleJob
@@ -47,8 +48,11 @@ class QueueRoutingTest < ActiveSupport::TestCase
     PollNotificationDigestsJob
     PruneNotificationsJob
     PullDockerImageJob
+    ReconcileModuleTaskLinksJob
     RefreshModerationFeedbackTimestampsJob
+    RefreshProjectTaskStatsJob
     RefreshTaskCompletionSnapshotStatsJob
+    RefreshUnitProjectTaskStatsJob
     SendDiscussTimeoutEmailJob
     SendNotificationDigestJob
     SendUsernameChangeAlertJob

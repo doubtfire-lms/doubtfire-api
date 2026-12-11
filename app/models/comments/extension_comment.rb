@@ -8,7 +8,7 @@ class ExtensionComment < TaskComment
     json[:date_assessed] = date_extension_assessed
     json[:weeks_requested] = extension_weeks
     json[:extension_response] = extension_response
-    json[:task_status] = task.status
+    json[:task_status] = teaching_task&.status || task.status
     json
   end
 
@@ -30,18 +30,24 @@ class ExtensionComment < TaskComment
       return false
     end
 
+    placement = teaching_task
+    unless placement
+      errors.add(:extension, 'belongs to a removed unit task')
+      return false
+    end
+
     self.assessor = user
     self.date_extension_assessed = Time.zone.now
-    self.extension_granted = granted && self.task.can_apply_for_extension?
+    self.extension_granted = granted && placement.can_apply_for_extension?
 
     if self.extension_granted
-      self.task.grant_extension(user, extension_weeks)
+      placement.grant_extension(user, extension_weeks)
       if automatic
-        self.extension_response = "Time extended to #{self.task.due_date.strftime('%a %b %e')}"
+        self.extension_response = "Time extended to #{placement.due_date.strftime('%a %b %e')}"
       else
-        self.extension_response = "Extension granted to #{self.task.due_date.strftime('%a %b %e')}"
+        self.extension_response = "Extension granted to #{placement.due_date.strftime('%a %b %e')}"
       end
-    elsif !self.task.can_apply_for_extension? && granted
+    elsif !placement.can_apply_for_extension? && granted
       self.extension_response = "Extension cannot be granted as deadline has been reached"
       errors[:extension] << 'cannot be granted as deadline has been reached'
     else
@@ -49,7 +55,7 @@ class ExtensionComment < TaskComment
     end
 
     # Now make sure to read it by the main tutor - even if assessed by someone else
-    super_mark_as_read(project.tutor_for(task.task_definition))
+    super_mark_as_read(placement.tutor)
     save!
   end
 end

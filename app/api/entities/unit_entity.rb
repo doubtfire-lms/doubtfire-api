@@ -3,7 +3,7 @@ require 'entities/unit_content_link_entity'
 module Entities
   class UnitEntity < Grape::Entity
     format_with(:date_only) do |date|
-      date.strftime('%Y-%m-%d')
+      date&.strftime('%Y-%m-%d')
     end
 
     def is_staff?(my_role)
@@ -28,6 +28,7 @@ module Entities
     end
 
     expose :description
+    expose :learning_module
     expose :teaching_period_id, expose_nil: false
 
     with_options(format_with: :date_only) do

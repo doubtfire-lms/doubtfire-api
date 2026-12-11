@@ -10,7 +10,7 @@ class TaskComment < ApplicationRecord
 
   enum :attention_audience, { none: 0, student: 1, staff: 2 }, prefix: :attention
 
-  belongs_to :task, optional: false # Foreign key
+  belongs_to :task
   belongs_to :user, optional: false
   has_one :unit, through: :task
   has_one :project, through: :task
@@ -30,13 +30,13 @@ class TaskComment < ApplicationRecord
   # Can be a comment for different types of entities e.g. Test Attempt, Overseer Assessment
   belongs_to :commentable, polymorphic: true, optional: true
 
-  validates :task, presence: true
   validates :user, presence: true
   validates :recipient, presence: true
   validates :comment, length: { minimum: 0, maximum: 4095, allow_blank: true }
   validate :valid_reply_to?, on: :create
 
   before_validation :set_default_attention_audience, on: :create
+  before_validation :attach_shared_task, on: :create, if: -> { task&.shared_task }
 
   # After create, mark as read by user creating
   after_create do
@@ -57,13 +57,44 @@ class TaskComment < ApplicationRecord
     task.broadcast_group_event('comment_created')
   end
 
+  def attach_shared_task
+    @teaching_task = task
+    self.commentable ||= @teaching_task
+    self.task = @teaching_task.shared_task
+  end
+
+  def teaching_task
+    return task unless task.module_source?
+
+    @teaching_task || (commentable if commentable_type == 'Task')
+  end
+
+  def commentable_id_for_unit_request
+    return unless is_a?(ExtensionComment) || is_a?(SubmissionComment) || is_a?(ScormExtensionComment)
+
+    commentable_id if commentable_type == 'Task'
+  end
+
+  def for_teaching_task?(placement)
+    teaching_task&.id == placement.id
+  end
+
+  def project
+    task&.project
+  end
+
+  def unit
+    project&.unit
+  end
+
   def valid_reply_to?
     if reply_to_id.present?
       originalTaskComment = TaskComment.find(reply_to_id)
       replyProject = originalTaskComment.project
       errors.add(:task_comment, "Not a reply to a valid task comment") if originalTaskComment.blank?
       errors.add(:task_comment, "Original comment is not in this task") if task.all_comments.find(reply_to_id).blank?
-      errors.add(:task_comment, "Not authorised to reply to comment") unless authorise?(user, originalTaskComment.project, :get) || (task.group_task? && task.group.role_for(user) != nil)
+      same_module = task.module_source? && originalTaskComment.task_id == task_id
+      errors.add(:task_comment, "Not authorised to reply to comment") unless same_module || authorise?(user, originalTaskComment.project, :get) || (task.group_task? && task.group.role_for(user) != nil)
     end
   end
 
@@ -72,7 +103,7 @@ class TaskComment < ApplicationRecord
   end
 
   def serialize(user)
-    {
+    json = {
       id: self.id,
       comment: self.comment,
       has_attachment: ["audio", "image", "pdf"].include?(self.content_type),
@@ -94,6 +125,9 @@ class TaskComment < ApplicationRecord
       created_at: self.created_at,
       recipient_read_time: self.time_read_by(self.recipient),
     }
+    teaching_task_id = commentable_id_for_unit_request
+    json[:teaching_task_id] = teaching_task_id if teaching_task_id
+    json
   end
 
   def advance_read_cursor(user)
@@ -178,11 +212,11 @@ class TaskComment < ApplicationRecord
   end
 
   def mark_as_read(user)
-    assigned_tutor = project.tutor_for(task.task_definition)
+    assigned_tutor = teaching_task&.tutor
 
     CommentReadCursor.transaction do
       advance_read_cursor(user) unless read_by?(user)
-      remove_unneeded_staff_cursors(assigned_tutor) if user == assigned_tutor
+      remove_unneeded_staff_cursors(assigned_tutor) if user == assigned_tutor && !task.module_source?
     end
   end
 

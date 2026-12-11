@@ -19,7 +19,7 @@ class DiscussionPromptsApi < Grape::API
       error!({ error: 'You do not have permission to access this project' }, 403)
     end
 
-    result = task_definition.discussion_prompts
+    result = task_definition.effective_discussion_prompts
                             .order(priority: :desc)
 
     present result, with: Entities::DiscussionPromptEntity, user: current_user
@@ -33,6 +33,7 @@ class DiscussionPromptsApi < Grape::API
   end
   post '/task_definitions/:task_definition_id/discussion_prompts' do
     task_definition = TaskDefinition.find(params[:task_definition_id])
+    error!({ error: 'Module prompts are managed on the learning module' }, 403) if task_definition.module_task_definition
 
     unless authorise? current_user, task_definition, :create_discussion_prompt
       error!({ error: 'You do not have permission to access this project' }, 403)
@@ -61,6 +62,7 @@ class DiscussionPromptsApi < Grape::API
   end
   put '/task_definitions/:task_definition_id/discussion_prompts/:id' do
     task_definition = TaskDefinition.find(params[:task_definition_id])
+    error!({ error: 'Module prompts are managed on the learning module' }, 403) if task_definition.module_task_definition
 
     unless authorise? current_user, task_definition, :create_discussion_prompt
       error!({ error: 'You do not have permission to access this project' }, 403)
@@ -85,6 +87,7 @@ class DiscussionPromptsApi < Grape::API
   end
   delete '/task_definitions/:task_definition_id/discussion_prompts/:id' do
     task_definition = TaskDefinition.find(params[:task_definition_id])
+    error!({ error: 'Module prompts are managed on the learning module' }, 403) if task_definition.module_task_definition
 
     unless authorise? current_user, task_definition, :create_discussion_prompt
       error!({ error: 'You do not have permission to access this project' }, 403)

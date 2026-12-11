@@ -10,9 +10,14 @@ class AcceptOverseerJob
 
   sidekiq_options queue: 'default',
                   lock: :until_executed,
-                  lock_args_method: ->(args) { [args.first, args.last, 'overseer-assessment'] },
+                  lock_args_method: ->(args) { [args.last, 'overseer-assessment'] },
                   on_conflict: :reject,
                   retry: 1
+
+  sidekiq_retries_exhausted do |job, _exception|
+    assessment = OverseerAssessment.find_by(id: job.fetch('args').last)
+    assessment.update!(status: :failed) if assessment&.pre_queued? && assessment.task.module_source?
+  end
 
   def perform(task_id, _output_path, docker_image_name_tag, submission, assessment, timestamp, overseer_assessment_id)
     logger.info "Starting overseer job..."
@@ -27,11 +32,12 @@ class AcceptOverseerJob
 
     raise "Submission file not found: #{submission}" unless File.exist?(submission)
 
-    active_overseer_steps = task_definition.overseer_steps.select(&:enabled)
+    active_overseer_steps = task_definition.effective_overseer_steps.select(&:enabled)
 
     raise "Task definition has no enabled overseer steps #{task.unit.detailed_name} #{task_definition.abbreviation}" if active_overseer_steps.empty?
 
     oa = OverseerAssessment.find(overseer_assessment_id)
+    oa.teaching_task = task
     oa.update!(
       total_steps: active_overseer_steps.size
     )
@@ -50,7 +56,7 @@ class AcceptOverseerJob
     success_status = nil
     failure_status = nil
 
-    comment = task.comments.find_by(commentable: oa)
+    comment = task.all_comments.find_by(commentable: oa)
     unless comment
       oa.add_assessment_comment("Tests in progress")
     end
@@ -92,32 +98,33 @@ class AcceptOverseerJob
     end
 
     oa.update_assessment_comment("Tests complete: #{steps_passed} / #{active_overseer_steps.count}")
+    comment_author = oa.comment_author
 
     if steps_attempted == steps_passed && assessment_pass
-      oa.update!(status: :passed)
       Notification.resolve_task_kinds(task, 'overseer_failed')
       unless success_status.nil?
         # TODO: have an override status setting for the step? eg. if the task is overdue, let it remain overdue, otherwise use this task status
         task.update!(task_status: success_status)
-        task.add_status_comment(task.project.tutor_for(task.task_definition), success_status)
+        task.add_status_comment(comment_author, success_status) if comment_author
 
         oa.update!(result_task_status: success_status.status_key.to_s)
       end
+      oa.update!(status: :passed)
     else
-      oa.update!(status: :failed)
       # preserve_status_on_failure = [TaskStatus.time_exceeded.id, TaskStatus.assess_in_portfolio.id].include?(task.task_status_id)
 
       unless failure_status.nil? # || preserve_status_on_failure
         # TODO: have an override status setting for the step? eg. if the task is overdue, let it remain overdue, otherwise use this task status
         task.update!(task_status: failure_status)
-        task.add_status_comment(task.project.tutor_for(task.task_definition), failure_status)
+        task.add_status_comment(comment_author, failure_status) if comment_author
         oa.update!(result_task_status: failure_status.status_key.to_s)
       end
       task.add_text_comment(
-        task.project.tutor_for(task.task_definition),
+        comment_author,
         "**Automated comment**: Some tests did not pass for this submission. Please review the Overseer report, verify your output, and resubmit.",
         attention_audience: :student
       )
+      oa.update!(status: :failed)
     end
 
     FileUtils.rm_rf(work_dir)
@@ -279,10 +286,11 @@ class AcceptOverseerJob
   end
 
   def extract_submission_entries(task, entries, work_dir, prefix)
+    identifier = task.shared_work_task.id.to_s
     root = File.realpath(work_dir)
     entries.each do |entry|
       parts = entry.name.delete_prefix(prefix).split('/')
-      next unless parts.first == task.id.to_s && parts.length >= 2
+      next unless parts.first == identifier && parts.length >= 2
 
       index = parts.second.to_i
       filename = task.upload_requirements&.dig(index, 'name')

@@ -8,10 +8,30 @@ class TestAttempt < ApplicationRecord
 
   has_one :scorm_comment, as: :commentable, dependent: :destroy
 
-  delegate :role_for, to: :task
   delegate :student, to: :task
 
   validates :task_id, presence: true
+
+  def role_for(user)
+    return task.role_for(user) unless task.module_source?
+    return :student if task.project.module_student?(user)
+
+    related_enrolled_tasks.filter_map { |placement| placement.role_for(user) }.first
+  end
+
+  def staff_can_manage?(user, action)
+    return false if task.module_source? && task.project.module_student?(user)
+
+    teaching_tasks = task.module_source? ? related_enrolled_tasks : [task]
+    teaching_tasks.any? do |placement|
+      self.class.permissions.fetch(placement.role_for(user), []).include?(action) &&
+        AuthorisationHelpers.authorise?(user, placement.project, :assess)
+    end
+  end
+
+  def related_enrolled_tasks
+    task.module_placements.joins(:project).where(projects: { enrolled: true })
+  end
 
   def self.permissions
     student_role_permissions = [
@@ -126,9 +146,11 @@ class TestAttempt < ApplicationRecord
   end
 
   def add_scorm_comment
+    teaching_task = task.module_source? ? related_enrolled_tasks.first || task : task
+
     comment = ScormComment.create
-    comment.task = task
-    comment.user = task.tutor
+    comment.task = teaching_task
+    comment.user = teaching_task.tutor || task.student
     comment.comment = success_status_description
     comment.recipient = task.student
     comment.commentable = self
