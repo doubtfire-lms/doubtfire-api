@@ -4,7 +4,7 @@ module Entities
     expose :floor_plan_layers, as: :layers, using: FloorPlanLayerEntity, if: :include_contents
 
     expose :rooms, using: RoomEntity, if: :include_contents do |floor|
-      floor.rooms.order(:room_code)
+      floor.rooms.includes(room_layouts: :room_mask_points).order(:room_code)
     end
   end
 end

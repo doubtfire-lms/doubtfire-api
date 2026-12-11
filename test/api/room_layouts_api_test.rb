@@ -192,6 +192,11 @@ class RoomLayoutsApiTest < ActiveSupport::TestCase
         assert_equal uploaded, last_response_body.fetch('layout')
         layouts = last_response_body.fetch('layouts').sort_by { |layout| layout.fetch('id') }
         assert_equal [shared, uploaded], layouts
+
+        get path
+        assert_equal 200, last_response.status, last_response.body
+        assert_equal shared.fetch('mask_points'), last_response_body.fetch('rooms').first.fetch('floor_outline')
+
         selected = save_layout(room_path, **shared.slice('id', 'lock_version', 'source', 'tables', 'mask_points'))
         get room_path
         assert_equal selected, last_response_body.fetch('layout')
@@ -205,6 +210,10 @@ class RoomLayoutsApiTest < ActiveSupport::TestCase
         get room_path
         assert_equal uploaded, last_response_body.fetch('layout')
         assert_equal [uploaded], last_response_body.fetch('layouts')
+
+        get path
+        assert_equal 200, last_response.status, last_response.body
+        assert_empty last_response_body.fetch('rooms').first.fetch('floor_outline')
       end
     end
   end
