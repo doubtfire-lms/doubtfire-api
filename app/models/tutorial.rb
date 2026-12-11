@@ -22,6 +22,7 @@ class Tutorial < ApplicationRecord
 
   # Make sure that unit in tutorial and tutorial stream are consistent
   validate :unit_must_be_same
+  validate :room_must_exist, if: :will_save_change_to_room_id?
   validate :room_on_tutorial_campus
 
   def unit_must_be_same
@@ -113,6 +114,13 @@ class Tutorial < ApplicationRecord
   end
 
   private
+
+  def room_must_exist
+    # Serialize the assignment with room deletion while the tutorial is being saved.
+    return if room_id.nil? || Room.lock.find_by(id: room_id)
+
+    errors.add(:room, 'must exist')
+  end
 
   def room_on_tutorial_campus
     return unless campus_id && room && room.building&.campus_id != campus_id

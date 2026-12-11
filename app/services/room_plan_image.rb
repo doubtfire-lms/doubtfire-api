@@ -1,41 +1,50 @@
 require 'nokogiri'
 
 class RoomPlanImage
-  TYPES = { 'png' => 'image/png', 'jpg' => 'image/jpeg', 'svg' => 'image/svg+xml' }.freeze
-  FILE_KEY = %r{\Aroom-layouts/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(png|jpg|svg)\z}
-  SVG_ELEMENTS = %w[svg g title desc path line rect circle ellipse polyline polygon text tspan].freeze
-  SVG_ATTRIBUTES = %w[id viewBox width height preserveAspectRatio x y dx dy x1 x2 y1 y2 cx cy r rx ry
-                      d points transform fill fill-opacity fill-rule stroke stroke-width stroke-opacity
-                      stroke-linecap stroke-linejoin stroke-dasharray opacity font-size font-family
-                      font-weight text-anchor dominant-baseline].freeze
+  class Invalid < StandardError; end
+
+  TYPES = { 'png' => 'image/png', 'jpg' => 'image/jpeg', 'webp' => 'image/webp', 'svg' => 'image/svg+xml' }.freeze
+  FILE_KEY = %r{\A(?:floor-plans|room-layouts)/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(?:png|jpg|webp|svg)\z}
+
+  def self.with_upload(file, directory)
+    return yield(nil) unless file
+
+    raise Invalid, 'Plans must be 10 MB or smaller.' if file.size > 10.megabytes
+
+    extension = upload_extension(file.path)
+    raise Invalid, 'Choose a valid PNG, JPEG, WebP or SVG plan.' unless extension
+
+    key = "#{directory}/#{SecureRandom.uuid}.#{extension}"
+    destination = path(key)
+    FileUtils.mkdir_p(File.dirname(destination))
+    FileUtils.copy_file(file.path, destination)
+    result = yield(key)
+    saved = true
+    result
+  ensure
+    delete(key) if key && !saved
+  end
+
+  def self.path(key)
+    File.join(FileHelper.student_work_dir, key) if FILE_KEY.match?(key.to_s)
+  end
+
+  def self.delete(key)
+    destination = path(key)
+    FileUtils.rm_f(destination) if destination
+  rescue SystemCallError => e
+    Rails.logger.warn("Unable to remove plan image: #{e.class}")
+  end
 
   def self.upload_extension(path)
     mime = MimeCheckHelpers.mime_type(path).split(';').first
-    return TYPES.key(mime) if %w[image/png image/jpeg].include?(mime)
+    return TYPES.key(mime) if %w[image/png image/jpeg image/webp].include?(mime)
     return unless %w[image/svg+xml application/xml text/xml text/plain].include?(mime)
 
-    'svg' if safe_svg?(path)
-  end
-
-  # Accept self-contained vector drawings. Paint values cannot reference other resources.
-  def self.safe_svg?(path)
-    xml = File.binread(path).force_encoding(Encoding::UTF_8)
-    return false unless xml.valid_encoding? && !xml.match?(/<!DOCTYPE/i)
-
-    encoding = xml[/\A(?:\uFEFF)?<\?xml\s+[^?]*encoding\s*=\s*['"]([^'"]+)['"]/i, 1]
-    return false if encoding && !encoding.casecmp?('UTF-8')
-
-    document = Nokogiri::XML(xml, nil, 'UTF-8') { |config| config.strict.nonet }
-    return false unless document.root&.name == 'svg' && document.xpath('//processing-instruction()').empty?
-
-    document.xpath('//*').all? do |node|
-      node.namespace&.href == 'http://www.w3.org/2000/svg' && SVG_ELEMENTS.include?(node.name) &&
-        node.attribute_nodes.all? do |attr|
-          attr.namespace.nil? && SVG_ATTRIBUTES.include?(attr.name) &&
-            (!%w[fill stroke].include?(attr.name) || attr.value.match?(/\A(?:#[a-f0-9]{3,8}|[a-z]+|rgba?\([\d.,% ]+\))\z/i))
-        end
-    end
+    # CAD exports can declare the SVG DTD. Parse without loading it or substituting entities.
+    document = Nokogiri::XML(File.binread(path)) { |config| config.strict.nonet }
+    'svg' if document.root&.name == 'svg' && document.root.namespace&.href == 'http://www.w3.org/2000/svg'
   rescue Nokogiri::XML::SyntaxError
-    false
+    nil
   end
 end

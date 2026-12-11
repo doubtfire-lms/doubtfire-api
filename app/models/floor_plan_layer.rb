@@ -1,18 +1,14 @@
 class FloorPlanLayer < ApplicationRecord
-  FILE_KEY = %r{\Afloor-plans/[0-9a-f-]{36}\.(?:png|jpg|svg|img)\z}
-
   belongs_to :building_floor
 
-  attribute :alignment, :json
+  normalizes :name, with: ->(value) { value.strip }
+  validates :file_key, presence: true
+  validates :name, presence: true, length: { maximum: 255 }
+  validates :position, numericality: { only_integer: true, greater_than_or_equal_to: 0 }, uniqueness: { scope: :building_floor_id }
+  validates :rotation, numericality: { only_integer: true, in: -360..360 }
+  validates :scale, numericality: { in: 0.01..20 }
+  validates :offset_x, :offset_y, numericality: { in: -10..10 }
+  validates :opacity, numericality: { in: 0..1 }
 
-  validates :name, :file_key, presence: true
-  validates :position, numericality: { only_integer: true, greater_than_or_equal_to: 0 },
-                       uniqueness: { scope: :building_floor_id }
-  validate :alignment_is_a_document
-
-  private
-
-  def alignment_is_a_document
-    errors.add(:alignment, 'must be a JSON object') unless alignment.nil? || alignment.is_a?(Hash)
-  end
+  after_destroy_commit { RoomPlanImage.delete(file_key) }
 end

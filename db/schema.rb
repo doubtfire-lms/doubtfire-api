@@ -48,6 +48,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.bigint "building_id", null: false
     t.string "code", limit: 50, null: false
     t.string "display_name", null: false
+    t.integer "level", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["building_id", "code"], name: "index_building_floors_on_building_id_and_code", unique: true
@@ -287,12 +288,15 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.string "name", null: false
     t.string "file_key", null: false
     t.integer "position", null: false
-    t.text "alignment", size: :long, collation: "utf8mb4_bin"
+    t.integer "rotation", default: 0, null: false
+    t.decimal "scale", precision: 5, scale: 3, default: "1.0", null: false
+    t.decimal "offset_x", precision: 7, scale: 4, default: "0.0", null: false
+    t.decimal "offset_y", precision: 7, scale: 4, default: "0.0", null: false
+    t.decimal "opacity", precision: 4, scale: 3, default: "1.0", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["building_floor_id", "position"], name: "index_floor_plan_layers_on_building_floor_id_and_position", unique: true
     t.check_constraint "`position` >= 0", name: "floor_plan_layers_nonnegative_position"
-    t.check_constraint "json_valid(`alignment`)", name: "alignment"
   end
 
   create_table "group_memberships", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -660,12 +664,26 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
   create_table "room_layouts", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.bigint "room_id", null: false
     t.bigint "created_by_id", null: false
-    t.text "geometry", size: :long, null: false, collation: "utf8mb4_bin"
+    t.string "source", null: false
+    t.string "image_file_key"
+    t.integer "rotation", default: 0, null: false
+    t.decimal "scale", precision: 5, scale: 3, default: "1.0", null: false
+    t.integer "lock_version", default: 0, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["created_by_id"], name: "index_room_layouts_on_created_by_id"
     t.index ["room_id"], name: "index_room_layouts_on_room_id", unique: true
-    t.check_constraint "json_valid(`geometry`)", name: "geometry"
+  end
+
+  create_table "room_mask_points", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "room_layout_id", null: false
+    t.integer "position", null: false
+    t.decimal "x", precision: 7, scale: 6, null: false
+    t.decimal "y", precision: 7, scale: 6, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["room_layout_id", "position"], name: "index_room_mask_points_on_room_layout_id_and_position", unique: true
+    t.check_constraint "`x` between 0 and 1 and `y` between 0 and 1", name: "room_mask_points_coordinates_in_bounds"
   end
 
   create_table "room_tables", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -1244,20 +1262,12 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.index ["user_id"], name: "index_webcals_on_user_id", unique: true
   end
 
-  add_foreign_key "building_floors", "buildings"
-  add_foreign_key "buildings", "campuses"
   add_foreign_key "chip_usages", "feedback_chips"
   add_foreign_key "chip_usages", "users", column: "tutor_id"
   add_foreign_key "feedback_chips", "feedback_chips", column: "parent_chip_id"
   add_foreign_key "feedback_chips", "learning_outcomes"
-  add_foreign_key "floor_plan_layers", "building_floors"
   add_foreign_key "learning_outcome_links", "learning_outcomes", column: "source_id"
   add_foreign_key "learning_outcome_links", "learning_outcomes", column: "target_id"
-  add_foreign_key "room_layouts", "rooms"
-  add_foreign_key "room_layouts", "users", column: "created_by_id"
-  add_foreign_key "room_tables", "room_layouts"
-  add_foreign_key "rooms", "building_floors"
-  add_foreign_key "tutorials", "rooms"
   add_foreign_key "user_oauth_states", "users"
   add_foreign_key "user_oauth_tokens", "users"
 end

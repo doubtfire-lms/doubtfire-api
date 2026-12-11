@@ -92,7 +92,11 @@ class ApiRoot < Grape::API
   mount TestAttemptsApi
   mount CampusesPublicApi
   mount CampusesAuthenticatedApi
-  mount RoomLayoutsApi
+  mount Locations::BuildingsApi
+  mount Locations::BuildingFloorsApi
+  mount Locations::FloorPlanLayersApi
+  mount Locations::RoomsApi
+  mount Locations::RoomLayoutsApi
   mount TutorialsApi
   mount TutorialStreamsApi
   mount TutorialEnrolmentsApi
@@ -151,6 +155,11 @@ class ApiRoot < Grape::API
   AuthenticationHelpers.add_auth_to Tii::TiiActionApi
 
   AuthenticationHelpers.add_auth_to CampusesAuthenticatedApi
+  AuthenticationHelpers.add_auth_to Locations::BuildingsApi
+  AuthenticationHelpers.add_auth_to Locations::BuildingFloorsApi
+  AuthenticationHelpers.add_auth_to Locations::FloorPlanLayersApi
+  AuthenticationHelpers.add_auth_to Locations::RoomsApi
+  AuthenticationHelpers.add_auth_to Locations::RoomLayoutsApi
   AuthenticationHelpers.add_auth_to TutorialsApi
   AuthenticationHelpers.add_auth_to TutorialStreamsApi
   AuthenticationHelpers.add_auth_to TutorialEnrolmentsApi
