@@ -24,6 +24,7 @@ class SettingTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status
     # Check returned details match as expected
     assert_equal expected_product_name, returned_mes
+    assert_equal Doubtfire::Application.config.cable_live_updates, last_response_body['liveUpdates']
   end
 
   # Get privacy policy details
