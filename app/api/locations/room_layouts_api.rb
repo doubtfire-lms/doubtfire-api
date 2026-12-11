@@ -6,6 +6,8 @@ module Locations
     helpers AuthorisationHelpers
     helpers PlanImageHelpers
 
+    finally { apply_plan_cache_control }
+
     before do
       authenticated?
       unless authorise? current_user, User, :handle_campuses
