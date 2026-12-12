@@ -806,7 +806,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.string "name"
     t.string "description", limit: 4096
     t.decimal "weighting", precision: 10
-    t.datetime "target_date", null: false
+    t.datetime "target_date"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "abbreviation"
@@ -818,7 +818,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.integer "plagiarism_warn_pct", default: 50
     t.bigint "group_set_id"
     t.datetime "due_date"
-    t.datetime "start_date", null: false
+    t.datetime "start_date"
     t.boolean "is_graded", default: false
     t.integer "max_quality_pts", default: 0
     t.bigint "tutorial_stream_id"
@@ -837,11 +837,14 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.boolean "requires_discussion", default: false, null: false
     t.boolean "staff_managed_task", default: false, null: false
     t.date "submission_opens_on"
+    t.bigint "module_task_definition_id"
     t.index ["abbreviation", "unit_id"], name: "index_task_definitions_on_abbreviation_and_unit_id", unique: true
     t.index ["group_set_id"], name: "index_task_definitions_on_group_set_id"
+    t.index ["module_task_definition_id"], name: "index_task_definitions_on_module_task_definition_id"
     t.index ["name", "unit_id"], name: "index_task_definitions_on_name_and_unit_id", unique: true
     t.index ["overseer_image_id"], name: "index_task_definitions_on_overseer_image_id"
     t.index ["tutorial_stream_id"], name: "index_task_definitions_on_tutorial_stream_id"
+    t.index ["unit_id", "module_task_definition_id"], name: "idx_task_definitions_on_unit_and_module_definition", unique: true
     t.index ["unit_id"], name: "index_task_definitions_on_unit_id"
   end
 
@@ -906,6 +909,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.bigint "assessor_id"
+    t.bigint "source_unit_id"
     t.index ["assessor_id"], name: "index_task_submissions_on_assessor_id"
     t.index ["task_id"], name: "index_task_submissions_on_task_id"
   end
@@ -936,9 +940,11 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.datetime "moved_to_discuss_at"
     t.datetime "notified_discuss_warning_at"
     t.datetime "notified_discuss_expiry_at"
+    t.bigint "shared_task_id"
     t.index ["group_submission_id"], name: "index_tasks_on_group_submission_id"
     t.index ["project_id", "task_definition_id"], name: "tasks_uniq_proj_task_def", unique: true
     t.index ["project_id"], name: "index_tasks_on_project_id"
+    t.index ["shared_task_id", "project_id"], name: "index_tasks_on_shared_task_id_and_project_id", unique: true
     t.index ["task_definition_id"], name: "index_tasks_on_task_definition_id"
     t.index ["task_status_id", "moved_to_discuss_at"], name: "index_tasks_on_task_status_id_and_moved_to_discuss_at"
     t.index ["task_status_id", "notified_discuss_expiry_at"], name: "index_tasks_on_task_status_id_and_notified_discuss_expiry_at"
@@ -1057,85 +1063,6 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.index ["tutorial_id"], name: "index_tutorial_enrolments_on_tutorial_id"
   end
 
-  create_table "tutorial_queue_entries", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "tutorial_session_id", null: false
-    t.bigint "tutorial_session_participant_id", null: false
-    t.bigint "tutor_id"
-    t.bigint "claimed_by_id"
-    t.bigint "queued_by_id", null: false
-    t.bigint "task_id"
-    t.string "status", limit: 9, default: "waiting", null: false
-    t.string "source", limit: 7, default: "student", null: false
-    t.text "note"
-    t.datetime "queued_at", null: false
-    t.datetime "claimed_at"
-    t.datetime "closed_at"
-    t.virtual "active_participant_id", type: :bigint, as: "case when `status` in ('waiting','claimed') then `tutorial_session_participant_id` end", stored: true
-    t.datetime "created_at", null: false
-    t.datetime "updated_at", null: false
-    t.index ["active_participant_id"], name: "index_tutorial_queue_entries_on_active_participant_id", unique: true
-    t.index ["claimed_by_id"], name: "index_tutorial_queue_entries_on_claimed_by_id"
-    t.index ["queued_by_id"], name: "index_tutorial_queue_entries_on_queued_by_id"
-    t.index ["task_id"], name: "index_tutorial_queue_entries_on_task_id"
-    t.index ["tutorial_session_id", "status", "tutor_id", "queued_at"], name: "index_tutorial_queue_entries_on_queue_order"
-    t.index ["tutorial_session_participant_id"], name: "idx_on_tutorial_session_participant_id_a8b3249c6e"
-  end
-
-  create_table "tutorial_session_participants", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "tutorial_session_id", null: false
-    t.bigint "user_id", null: false
-    t.string "role", limit: 7, null: false
-    t.datetime "checked_in_at"
-    t.datetime "created_at", null: false
-    t.datetime "updated_at", null: false
-    t.index ["tutorial_session_id", "user_id"], name: "idx_on_tutorial_session_id_user_id_43aebadb15", unique: true
-    t.index ["user_id"], name: "index_tutorial_session_participants_on_user_id"
-  end
-
-  create_table "tutorial_session_table_visits", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "tutorial_session_participant_id", null: false
-    t.bigint "tutorial_session_table_id", null: false
-    t.bigint "checked_in_by_id"
-    t.datetime "started_at", null: false
-    t.datetime "ended_at"
-    t.virtual "active_participant_id", type: :bigint, as: "case when `ended_at` is null then `tutorial_session_participant_id` end", stored: true
-    t.datetime "created_at", null: false
-    t.datetime "updated_at", null: false
-    t.index ["active_participant_id"], name: "index_tutorial_session_table_visits_on_active_participant_id", unique: true
-    t.index ["checked_in_by_id"], name: "index_tutorial_session_table_visits_on_checked_in_by_id"
-    t.index ["tutorial_session_participant_id", "started_at"], name: "index_tutorial_table_visits_on_participant_and_start"
-    t.index ["tutorial_session_table_id"], name: "idx_on_tutorial_session_table_id_c03eea8afb"
-    t.check_constraint "`ended_at` is null or `ended_at` >= `started_at`", name: "tutorial_table_visit_ends_after_start"
-  end
-
-  create_table "tutorial_session_tables", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "tutorial_session_id", null: false
-    t.bigint "room_table_id"
-    t.string "label", null: false
-    t.decimal "x", precision: 7, scale: 6, null: false
-    t.decimal "y", precision: 7, scale: 6, null: false
-    t.string "access", limit: 13, default: "open", null: false
-    t.datetime "created_at", null: false
-    t.datetime "updated_at", null: false
-    t.index ["room_table_id"], name: "index_tutorial_session_tables_on_room_table_id"
-    t.index ["tutorial_session_id", "label"], name: "index_tutorial_session_tables_on_tutorial_session_id_and_label", unique: true
-    t.check_constraint "`x` between 0 and 1 and `y` between 0 and 1", name: "tutorial_session_tables_coordinates_in_bounds"
-  end
-
-  create_table "tutorial_sessions", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
-    t.bigint "tutorial_id", null: false
-    t.bigint "room_id"
-    t.bigint "room_layout_id"
-    t.date "week_start_on", null: false
-    t.datetime "opened_at", null: false
-    t.datetime "closed_at"
-    t.datetime "created_at", null: false
-    t.datetime "updated_at", null: false
-    t.index ["room_id"], name: "index_tutorial_sessions_on_room_id"
-    t.index ["room_layout_id"], name: "index_tutorial_sessions_on_room_layout_id"
-    t.index ["tutorial_id", "week_start_on"], name: "index_tutorial_sessions_on_tutorial_id_and_week_start_on", unique: true
-  end
-
   create_table "tutorial_streams", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "abbreviation", null: false
@@ -1252,8 +1179,9 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.boolean "discuss_timeout_enabled", default: false, null: false
     t.integer "discuss_timeout_warning_days", default: 7, null: false
     t.integer "discuss_timeout_expire_days", default: 14, null: false
-    t.date "last_teaching_date", null: false
+    t.date "last_teaching_date"
     t.boolean "generate_weekly_summaries", default: true, null: false
+    t.boolean "learning_module", default: false, null: false
     t.index ["draft_task_definition_id"], name: "index_units_on_draft_task_definition_id"
     t.index ["main_convenor_id"], name: "index_units_on_main_convenor_id"
     t.index ["overseer_image_id"], name: "index_units_on_overseer_image_id"

@@ -59,5 +59,20 @@ module Locations
     rescue ActiveRecord::RecordNotUnique
       error!({ error: 'That code or table number is already in use at this location.' }, 409)
     end
+
+    desc 'Delete a floor and its plan layers'
+    params do
+      requires :campus_id, :building_id, :floor_id, type: Integer
+    end
+    delete '/campuses/:campus_id/buildings/:building_id/floors/:floor_id' do
+      building = Campus.find(params[:campus_id]).buildings.find(params[:building_id])
+      floor = building.building_floors.find(params[:floor_id])
+      floor.with_lock { floor.destroy! }
+
+      status 204
+      body false
+    rescue ActiveRecord::DeleteRestrictionError
+      error!({ error: 'Remove the rooms on this floor before deleting it.' }, 409)
+    end
   end
 end

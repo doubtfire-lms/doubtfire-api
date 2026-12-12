@@ -42,6 +42,7 @@ class CreateCampusBuildingsAndRoomLayouts < ActiveRecord::Migration[8.0]
       t.references :active_room_layout, index: false
       t.string :loc_code
       t.string :room_code, null: false
+      t.string :name
 
       t.timestamps
       t.index [:building_floor_id, :room_code], unique: true

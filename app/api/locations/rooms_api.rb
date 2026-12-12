@@ -16,11 +16,13 @@ module Locations
     params do
       requires :campus_id, :building_id, :floor_id, type: Integer
       requires :room_code, type: String, allow_blank: false
+      optional :name, type: String
     end
     post '/campuses/:campus_id/buildings/:building_id/floors/:floor_id/rooms' do
       building = Campus.find(params[:campus_id]).buildings.find(params[:building_id])
       floor = building.building_floors.find(params[:floor_id])
-      room = floor.rooms.create!(room_code: params[:room_code])
+      details = declared(params, include_missing: false).slice(:room_code, :name)
+      room = floor.with_lock { floor.rooms.create!(details) }
 
       present room, with: Entities::RoomEntity
     rescue ActiveRecord::RecordNotUnique
@@ -39,16 +41,17 @@ module Locations
       present room, with: Entities::RoomEntity, include_layout: true
     end
 
-    desc 'Update a room code'
+    desc 'Update a room code and name'
     params do
       requires :campus_id, :building_id, :floor_id, :room_id, type: Integer
       requires :room_code, type: String, allow_blank: false
+      optional :name, type: String
     end
     put '/campuses/:campus_id/buildings/:building_id/floors/:floor_id/rooms/:room_id' do
       building = Campus.find(params[:campus_id]).buildings.find(params[:building_id])
       floor = building.building_floors.find(params[:floor_id])
       room = floor.rooms.find(params[:room_id])
-      room.update!(room_code: params[:room_code])
+      room.update!(declared(params, include_missing: false).slice(:room_code, :name))
 
       present room, with: Entities::RoomEntity
     rescue ActiveRecord::RecordNotUnique

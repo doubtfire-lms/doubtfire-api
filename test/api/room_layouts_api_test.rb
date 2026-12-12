@@ -47,6 +47,31 @@ class RoomLayoutsApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status
   end
 
+  def test_floor_removal_requires_room_removal_and_deletes_plan_layers
+    floor = create_floor
+    floor_path = "#{@buildings_path}/#{floor.building_id}/floors/#{floor.id}"
+
+    Dir.mktmpdir do |storage|
+      FileHelper.stub(:student_work_dir, storage) do
+        post "#{floor_path}/layers", { name: 'Floor plan', image: svg_upload }
+        assert_equal 201, last_response.status, last_response.body
+        layer_id = last_response_body.fetch('id')
+        room_path = create_room(floor_path, '101')
+
+        delete floor_path
+        assert_equal 409, last_response.status
+        assert FloorPlanLayer.exists?(layer_id)
+
+        delete room_path
+        assert_equal 204, last_response.status
+        delete floor_path
+        assert_equal 204, last_response.status, last_response.body
+        assert_not BuildingFloor.exists?(floor.id)
+        assert_not FloorPlanLayer.exists?(layer_id)
+      end
+    end
+  end
+
   def test_shared_layers_keep_their_bytes_and_support_independent_room_masks_and_tables
     floor = create_floor
     floor_path = "#{@buildings_path}/#{floor.building_id}/floors/#{floor.id}"
@@ -165,6 +190,9 @@ class RoomLayoutsApiTest < ActiveSupport::TestCase
         assert_empty layout.fetch('mask_points')
         assert_equal ['1', 0.2, 0.3], layout.fetch('tables').first.values_at('label', 'x', 'y')
 
+        get path
+        assert_equal false, last_response_body.fetch('rooms').first.fetch('has_room_image')
+
         change = layout.slice('id', 'lock_version', 'source', 'tables')
         change['mask_points'] = [{ x: 0.2, y: 0.3 }]
         put "#{room_path}/layout", { plan: change.to_json }
@@ -196,6 +224,7 @@ class RoomLayoutsApiTest < ActiveSupport::TestCase
         get path
         assert_equal 200, last_response.status, last_response.body
         assert_equal shared.fetch('mask_points'), last_response_body.fetch('rooms').first.fetch('floor_outline')
+        assert_equal true, last_response_body.fetch('rooms').first.fetch('has_room_image')
 
         selected = save_layout(room_path, **shared.slice('id', 'lock_version', 'source', 'tables', 'mask_points'))
         get room_path
@@ -214,8 +243,35 @@ class RoomLayoutsApiTest < ActiveSupport::TestCase
         get path
         assert_equal 200, last_response.status, last_response.body
         assert_empty last_response_body.fetch('rooms').first.fetch('floor_outline')
+        assert_equal true, last_response_body.fetch('rooms').first.fetch('has_room_image')
+
+        delete "#{room_path}/layout", uploaded.slice('id', 'lock_version')
+        assert_equal 204, last_response.status, last_response.body
+        get path
+        assert_equal false, last_response_body.fetch('rooms').first.fetch('has_room_image')
       end
     end
+  end
+
+  def test_room_names_are_optional_and_survive_code_only_updates
+    floor = create_floor
+    floor_path = "#{@buildings_path}/#{floor.building_id}/floors/#{floor.id}"
+
+    post_json "#{floor_path}/rooms", { room_code: '101', name: '  Collaborative  ' }
+    assert_equal 201, last_response.status, last_response.body
+    room_path = "#{floor_path}/rooms/#{last_response_body.fetch('id')}"
+    assert_equal 'Collaborative', last_response_body.fetch('name')
+
+    put_json room_path, { room_code: '102' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal %w[102 Collaborative], last_response_body.values_at('room_code', 'name')
+
+    get floor_path
+    assert_equal 'Collaborative', last_response_body.fetch('rooms').first.fetch('name')
+
+    put_json room_path, { room_code: '102', name: nil }
+    assert_equal 200, last_response.status, last_response.body
+    assert_nil last_response_body.fetch('name')
   end
 
   def test_deleting_a_room_requires_reassigning_its_tutorials_first
