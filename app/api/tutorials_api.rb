@@ -9,6 +9,38 @@ class TutorialsApi < Grape::API
     authenticated?
   end
 
+  desc 'Search a campus for rooms to assign to a tutorial'
+  params do
+    requires :unit_id, :campus_id, type: Integer
+    requires :query, type: String, allow_blank: false
+  end
+  get '/units/:unit_id/campuses/:campus_id/rooms' do
+    unit = Unit.find(params[:unit_id])
+    unless authorise? current_user, unit, :add_tutorial
+      error!({ error: 'Not authorised to manage tutorials for this unit' }, 403)
+    end
+
+    query = params[:query].strip.first(255)
+    rooms = Room.joins(building_floor: :building).where(buildings: { campus_id: params[:campus_id] })
+    query.split(/[[:space:].·]+/).compact_blank.first(12).each do |term|
+      rooms = rooms.where(
+        'rooms.room_code LIKE :term OR rooms.name LIKE :term OR rooms.loc_code LIKE :term ' \
+        'OR building_floors.code LIKE :term OR building_floors.display_name LIKE :term ' \
+        'OR buildings.code LIKE :term OR buildings.full_name LIKE :term',
+        term: "%#{Room.sanitize_sql_like(term)}%"
+      )
+    end
+
+    exact_room_first = Arel.sql(
+      "CASE WHEN CONCAT(buildings.code, '.', building_floors.code, '.', rooms.room_code) = ? " \
+      'OR rooms.room_code = ? OR rooms.loc_code = ? THEN 0 ELSE 1 END',
+      query.split('.').map(&:strip).join('.'), query, query
+    )
+    rooms = rooms.order(exact_room_first, 'buildings.code', 'building_floors.level', :room_code, :id)
+                 .limit(20).preload(building_floor: :building)
+    present rooms, with: Entities::RoomEntity, include_location_label: true
+  end
+
   desc 'Update a tutorial'
   params do
     requires :id, type: Integer, desc: 'The user id to update'

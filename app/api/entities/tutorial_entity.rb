@@ -5,7 +5,10 @@ module Entities
     expose :meeting_time
     expose :meeting_location
     expose :abbreviation
-    expose :room_id, expose_nil: false
+    expose :room_id
+    expose :room do |tutorial|
+      RoomEntity.represent(tutorial.room, include_location_label: true) if tutorial.room
+    end
     expose :campus_id, expose_nil: false
     expose :capacity
     expose :duration_minutes

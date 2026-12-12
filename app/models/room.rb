@@ -13,6 +13,10 @@ class Room < ApplicationRecord
   validates :room_code, presence: true, length: { maximum: 255 }, uniqueness: { scope: :building_floor_id }
   validate :active_layout_belongs_to_room, if: :will_save_change_to_active_room_layout_id?
 
+  def display_code
+    name&.end_with?(" #{room_code}") ? name : room_code
+  end
+
   private
 
   def active_layout_belongs_to_room

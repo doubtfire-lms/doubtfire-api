@@ -9,6 +9,75 @@ class TutorialsTest < ActiveSupport::TestCase
     Rails.application
   end
 
+  def test_room_search_matches_the_dotted_location_within_the_selected_campus
+    unit = FactoryBot.create(:unit)
+    campus = FactoryBot.create(:campus)
+    room = create_searchable_room(campus)
+    create_searchable_room(FactoryBot.create(:campus))
+    path = "/api/units/#{unit.id}/campuses/#{campus.id}/rooms"
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    get path, { query: 'building 94.lg.lg02' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [room.id], last_response_body.pluck('id')
+    assert_equal 'Building 94 · Alan Finkel Building · Floor LG · LG02', last_response_body.first.fetch('location_label')
+
+    add_auth_header_for(user: FactoryBot.create(:user, :student))
+    get path, { query: 'LG02' }
+    assert_equal 403, last_response.status
+  end
+
+  def test_editing_a_tutorial_can_link_a_room_and_return_to_free_text
+    campus = FactoryBot.create(:campus)
+    room = create_searchable_room(campus)
+    tutorial = FactoryBot.create(:tutorial, campus: campus)
+    path = "/api/tutorials/#{tutorial.id}"
+    location = 'Building 94 · Alan Finkel Building · Floor LG · LG02'
+
+    add_auth_header_for(user: tutorial.unit.main_convenor_user)
+    put_json path, { tutorial: { room_id: room.id, meeting_location: location } }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [room.id, location], last_response_body.values_at('room_id', 'meeting_location')
+    assert_equal room, tutorial.reload.room
+
+    put_json path, { tutorial: { room_id: nil, meeting_location: 'Online' } }
+    assert_equal 200, last_response.status, last_response.body
+    assert_nil last_response_body.fetch('room_id')
+    assert_nil last_response_body.fetch('room')
+    assert_equal 'Online', tutorial.reload.meeting_location
+    assert_nil tutorial.room_id
+  end
+
+  def test_room_search_uses_a_room_name_that_contains_its_code_as_a_suffix
+    campus = FactoryBot.create(:campus)
+    building = campus.buildings.create!(code: 'Building 6A', full_name: 'Building 06A')
+    floor = building.building_floors.create!(code: '04', display_name: 'Level 04', level: 4)
+    room = floor.rooms.create!(room_code: '6422', name: 'ALC 6422')
+    unit = FactoryBot.create(:unit)
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    get "/api/units/#{unit.id}/campuses/#{campus.id}/rooms", { query: '6422' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [room.id, '6422', '04', 'Floor 4', 'Building 6A · Building 06A · Floor 4 · ALC 6422'],
+                 last_response_body.first.values_at('id', 'room_code', 'floor_code', 'floor_label', 'location_label')
+  end
+
+  def test_fetching_a_unit_returns_current_room_details_for_linked_tutorials
+    campus = FactoryBot.create(:campus)
+    room = create_searchable_room(campus)
+    tutorial = FactoryBot.create(:tutorial, campus: campus, room: room, meeting_location: 'Previous location label')
+    room.update!(room_code: 'LG03', name: 'Teaching Room LG03')
+
+    add_auth_header_for(user: tutorial.unit.main_convenor_user)
+    get "/api/units/#{tutorial.unit_id}"
+    assert_equal 200, last_response.status, last_response.body
+    fetched = last_response_body.fetch('tutorials').find { |row| row.fetch('id') == tutorial.id }
+    assert_equal 'Previous location label', fetched.fetch('meeting_location')
+    assert_equal [room.id, 'Building 94', 'Alan Finkel Building', 'LG', 'LG03', 'Teaching Room LG03'],
+                 fetched.fetch('room').values_at('id', 'building_code', 'building_name', 'floor_code', 'room_code', 'display_code')
+    assert_equal 'Floor LG', fetched.fetch('room').fetch('floor_label')
+  end
+
   # --------------------------------------------------------------------------- #
   # --- Endpoint testing for:
   # ------- /api/tutorials
@@ -1490,5 +1559,13 @@ class TutorialsTest < ActiveSupport::TestCase
 
     # Check if there is no new tutorial
     assert_equal Tutorial.all.length, number_of_tutorials
+  end
+
+  private
+
+  def create_searchable_room(campus)
+    building = campus.buildings.create!(code: 'Building 94', full_name: 'Alan Finkel Building')
+    floor = building.building_floors.create!(code: 'LG', display_name: 'Lower Ground', level: -1)
+    floor.rooms.create!(room_code: 'LG02')
   end
 end

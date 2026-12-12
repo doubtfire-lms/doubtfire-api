@@ -10,6 +10,10 @@ class BuildingFloor < ApplicationRecord
   validates :display_name, presence: true, length: { maximum: 255 }
   validates :level, numericality: { only_integer: true }
 
+  def location_label
+    "Floor #{code.match?(/\A\d+\z/) ? code.to_i : code}"
+  end
+
   def add_plan_layer!(name:, upload:)
     RoomPlanImage.with_upload(upload, 'floor-plans') do |file_key|
       with_lock do
