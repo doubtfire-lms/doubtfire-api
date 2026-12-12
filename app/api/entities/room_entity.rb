@@ -1,6 +1,6 @@
 module Entities
   class RoomEntity < Grape::Entity
-    expose :id, :room_code, :name, :building_floor_id, :loc_code
+    expose :id, :room_code, :name, :active, :building_floor_id, :loc_code
     with_options(if: :include_location_label) do
       expose :display_code
       expose(:building_code) { |room| room.building_floor.building.code }

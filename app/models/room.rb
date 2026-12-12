@@ -11,6 +11,7 @@ class Room < ApplicationRecord
   normalizes :name, with: ->(value) { value.strip.presence }
   validates :loc_code, :name, length: { maximum: 255 }, allow_nil: true
   validates :room_code, presence: true, length: { maximum: 255 }, uniqueness: { scope: :building_floor_id }
+  validates :active, inclusion: { in: [true, false] }
   validate :active_layout_belongs_to_room, if: :will_save_change_to_active_room_layout_id?
 
   def display_code

@@ -703,6 +703,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.string "loc_code"
     t.string "room_code", null: false
     t.string "name"
+    t.boolean "active", default: true, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["building_floor_id", "room_code"], name: "index_rooms_on_building_floor_id_and_room_code", unique: true

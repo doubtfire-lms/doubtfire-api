@@ -274,6 +274,34 @@ class RoomLayoutsApiTest < ActiveSupport::TestCase
     assert_nil last_response_body.fetch('name')
   end
 
+  def test_room_status_can_be_toggled_without_changing_the_plan
+    floor = create_floor
+    room = floor.rooms.create!(room_code: '101', name: 'Collaborative')
+    layout = room.room_layouts.create!(source: 'floor', created_by: FactoryBot.create(:user, :admin))
+    room.update!(active_room_layout: layout)
+    outline = mask(0.1)
+    outline.each_with_index { |point, position| layout.room_mask_points.create!(**point, position: position) }
+    table = layout.room_tables.create!(label: '1', x: 0.2, y: 0.2)
+    floor_path = "#{@buildings_path}/#{floor.building_id}/floors/#{floor.id}"
+    room_path = "#{floor_path}/rooms/#{room.id}"
+
+    assert room.active?
+    put_json room_path, { active: false }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [false, '101', 'Collaborative'], last_response_body.values_at('active', 'room_code', 'name')
+
+    get floor_path
+    saved_room = last_response_body.fetch('rooms').first
+    assert_equal false, saved_room.fetch('active')
+    assert_equal outline.map(&:stringify_keys), saved_room.fetch('floor_outline')
+
+    put_json room_path, { active: true }
+    assert_equal 200, last_response.status, last_response.body
+    assert last_response_body.fetch('active')
+    assert_equal layout.id, room.reload.active_room_layout_id
+    assert RoomTable.exists?(table.id)
+  end
+
   def test_deleting_a_room_requires_reassigning_its_tutorials_first
     floor = create_floor
     room = floor.rooms.create!(room_code: '101')

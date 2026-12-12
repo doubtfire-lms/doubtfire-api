@@ -43,6 +43,7 @@ class CreateCampusBuildingsAndRoomLayouts < ActiveRecord::Migration[8.0]
       t.string :loc_code
       t.string :room_code, null: false
       t.string :name
+      t.boolean :active, null: false, default: true
 
       t.timestamps
       t.index [:building_floor_id, :room_code], unique: true

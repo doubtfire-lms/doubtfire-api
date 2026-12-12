@@ -41,17 +41,19 @@ module Locations
       present room, with: Entities::RoomEntity, include_layout: true
     end
 
-    desc 'Update a room code and name'
+    desc 'Update a room code, name, or active status'
     params do
       requires :campus_id, :building_id, :floor_id, :room_id, type: Integer
-      requires :room_code, type: String, allow_blank: false
+      optional :room_code, type: String, allow_blank: false
       optional :name, type: String
+      optional :active, type: Boolean
+      at_least_one_of :room_code, :name, :active
     end
     put '/campuses/:campus_id/buildings/:building_id/floors/:floor_id/rooms/:room_id' do
       building = Campus.find(params[:campus_id]).buildings.find(params[:building_id])
       floor = building.building_floors.find(params[:floor_id])
       room = floor.rooms.find(params[:room_id])
-      room.update!(declared(params, include_missing: false).slice(:room_code, :name))
+      room.update!(declared(params, include_missing: false).slice(:room_code, :name, :active))
 
       present room, with: Entities::RoomEntity
     rescue ActiveRecord::RecordNotUnique

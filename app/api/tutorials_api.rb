@@ -9,7 +9,7 @@ class TutorialsApi < Grape::API
     authenticated?
   end
 
-  desc 'Search a campus for rooms to assign to a tutorial'
+  desc 'Search a campus for active rooms to assign to a tutorial'
   params do
     requires :unit_id, :campus_id, type: Integer
     requires :query, type: String, allow_blank: false
@@ -21,7 +21,7 @@ class TutorialsApi < Grape::API
     end
 
     query = params[:query].strip.first(255)
-    rooms = Room.joins(building_floor: :building).where(buildings: { campus_id: params[:campus_id] })
+    rooms = Room.joins(building_floor: :building).where(rooms: { active: true }, buildings: { campus_id: params[:campus_id] })
     query.split(/[[:space:].·]+/).compact_blank.first(12).each do |term|
       rooms = rooms.where(
         'rooms.room_code LIKE :term OR rooms.name LIKE :term OR rooms.loc_code LIKE :term ' \

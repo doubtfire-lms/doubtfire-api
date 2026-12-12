@@ -13,6 +13,7 @@ class TutorialsTest < ActiveSupport::TestCase
     unit = FactoryBot.create(:unit)
     campus = FactoryBot.create(:campus)
     room = create_searchable_room(campus)
+    room.building_floor.rooms.create!(room_code: 'LG02A', active: false)
     create_searchable_room(FactoryBot.create(:campus))
     path = "/api/units/#{unit.id}/campuses/#{campus.id}/rooms"
 
@@ -21,6 +22,10 @@ class TutorialsTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status, last_response.body
     assert_equal [room.id], last_response_body.pluck('id')
     assert_equal 'Building 94 · Alan Finkel Building · Floor LG · LG02', last_response_body.first.fetch('location_label')
+
+    get path, { query: 'LG02A' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_empty last_response_body
 
     add_auth_header_for(user: FactoryBot.create(:user, :student))
     get path, { query: 'LG02' }
