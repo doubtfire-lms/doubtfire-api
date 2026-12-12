@@ -97,4 +97,95 @@ class CompetenciesApiTest < ActiveSupport::TestCase
     assert_equal 'Updated name', unit.name
     assert_equal 'Updated description', unit.description
   end
+
+  def test_user_skill_progress_groups_current_evidence_by_offering_and_level
+    student = FactoryBot.create(:user, :student)
+    current = FactoryBot.create(:project, user: student)
+    definition = UnitDefinition.create!(code: current.unit.code, name: current.unit.name, version: '1')
+    current.unit.update!(unit_definition: definition)
+    previous = FactoryBot.create(:unit, code: definition.code, unit_definition: definition,
+                                        with_students: false, active: false, start_date: 30.weeks.ago, end_date: 16.weeks.ago)
+    past = FactoryBot.create(:project, user: student, unit: previous)
+    course = Course.create!(code: 'OWN', name: 'Enrolled', version: '1', kind: 'degree')
+    other = Course.create!(code: 'OTHER', name: 'Not enrolled', version: '1', kind: 'degree')
+    course.unit_definitions << definition
+    other.unit_definitions << definition
+    student.courses << course
+
+    level = create_skill_level
+    add_evidence(current, level)
+    add_evidence(current, level, task_index: 1, endorsed_at: Time.zone.now)
+    add_evidence(past, level, endorsed_at: Time.zone.now)
+    add_evidence(FactoryBot.create(:project, unit: current.unit), level)
+    add_auth_header_for(user: student)
+
+    get "/api/users/#{student.id}/skill_progress"
+
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal level.id, last_response_body.fetch('levels').sole.fetch('id')
+    units = last_response_body.fetch('units')
+    assert_equal [current.id, past.id], units.pluck('project_id')
+    assert_equal ['OWN'], units.first.fetch('course_codes')
+    assert_equal({ 'skill_level_id' => level.id, 'submitted' => 2, 'endorsed' => 1 }, units.first.fetch('evidence').sole)
+    assert_equal({ 'skill_level_id' => level.id, 'submitted' => 1, 'endorsed' => 1 }, units.last.fetch('evidence').sole)
+
+    add_auth_header_for(user: FactoryBot.create(:user, :auditor))
+    get "/api/users/#{student.id}/skill_progress"
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal [past.id], last_response_body.fetch('units').pluck('project_id')
+  end
+
+  def test_user_skill_progress_omits_withdrawn_and_empty_units_and_old_evidence
+    student = FactoryBot.create(:user, :student)
+    level = create_skill_level
+    project = FactoryBot.create(:project, user: student)
+    add_evidence(project, level, archived_at: Time.zone.now)
+    add_evidence(project, level, superseded_at: Time.zone.now, endorsed_at: Time.zone.now)
+    withdrawn = FactoryBot.create(:project, user: student)
+    add_evidence(withdrawn, level)
+    withdrawn.update!(enrolled: false)
+    FactoryBot.create(:project, user: student)
+    add_auth_header_for(user: student)
+
+    get "/api/users/#{student.id}/skill_progress"
+
+    assert_equal 200, last_response.status, last_response_body
+    assert_empty last_response_body.fetch('units')
+    assert_empty last_response_body.fetch('levels')
+  end
+
+  def test_user_skill_progress_limits_access_to_the_owner_and_authorised_profile_viewers
+    project = FactoryBot.create(:project)
+    add_evidence(project, create_skill_level)
+    path = "/api/users/#{project.user_id}/skill_progress"
+    [:student, :tutor, :convenor].each do |role|
+      add_auth_header_for(user: FactoryBot.create(:user, role))
+      get path
+      assert_equal 403, last_response.status, last_response_body
+    end
+
+    add_auth_header_for(user: FactoryBot.create(:user, :admin))
+    get path
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal project.id, last_response_body.fetch('units').sole.fetch('project_id')
+
+    add_auth_header_for(user: FactoryBot.create(:user, :auditor))
+    get path
+    assert_equal 200, last_response.status, last_response_body
+    assert_empty last_response_body.fetch('units')
+    assert_empty last_response_body.fetch('levels')
+  end
+
+  private
+
+  def create_skill_level
+    framework = SkillFramework.create!(code: 'OVERVIEW', name: 'Test framework', version: '1')
+    skill = framework.skills.create!(code: 'PROG', name: 'Programming')
+    skill.skill_levels.create!(name: 'Level 1', rank: 1)
+  end
+
+  def add_evidence(project, level, task_index: 0, **attributes)
+    task = project.task_for_task_definition(project.unit.task_definitions[task_index])
+    task.skill_evidences.create!(skill_level: level, submission_key: SecureRandom.uuid, submitted_at: Time.zone.now, **attributes)
+  end
 end

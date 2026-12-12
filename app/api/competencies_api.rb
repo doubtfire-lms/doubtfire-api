@@ -59,13 +59,54 @@ class CompetenciesApi < Grape::API
     end
 
     def requirement_data(requirement)
-      level = requirement.skill_level
+      level_details(requirement.skill_level)
+    end
+
+    def level_details(level)
       level_data(level).merge(
         skill_code: level.skill.code,
         skill_name: level.skill.name,
         skill_description: level.skill.description,
         framework_id: level.skill.skill_framework_id
       )
+    end
+
+    # Count each task once per level, independently of its current task definition mappings.
+    def user_evidence_counts(user)
+      evidence = SkillEvidence.current.joins(task: :project).where(projects: { user_id: user.id, enrolled: true })
+      if current_user != user && current_user.has_auditor_capability?
+        evidence = evidence.where(projects: { unit_id: Unit.for_user_admin(current_user).select(:id) })
+      end
+
+      evidence.group('tasks.project_id', :skill_level_id)
+              .pluck('tasks.project_id', :skill_level_id,
+                     Arel.sql('COUNT(DISTINCT skill_evidences.task_id)'),
+                     Arel.sql('COUNT(DISTINCT CASE WHEN endorsed_at IS NOT NULL THEN skill_evidences.task_id END)'))
+    end
+
+    def user_skill_units(user, counts)
+      return [] if counts.empty?
+
+      by_project = counts.group_by(&:first)
+      projects = user.projects.where(id: by_project.keys, enrolled: true).includes(unit: :teaching_period)
+      # A unit can be shared by several courses. Only label it with the student's own enrolments.
+      courses = CourseUnitDefinition.joins(:course).where(course_id: user.courses.select(:id))
+                                    .order('courses.code').pluck(:unit_definition_id, 'courses.code')
+                                    .group_by(&:first)
+      projects.sort_by { |project| [-project.unit.start_date.to_i, project.unit.code, project.id] }.map do |project|
+        unit = project.unit
+        {
+          project_id: project.id,
+          unit_id: unit.id,
+          code: unit.code,
+          name: unit.name,
+          teaching_period: unit.teaching_period&.then { |period| "#{period.period} #{period.year}" } || unit.start_date.strftime('%b %Y'),
+          course_codes: courses.fetch(unit.unit_definition_id, []).map(&:last).uniq,
+          evidence: by_project.fetch(project.id).map do |_, level_id, submitted, endorsed|
+            { skill_level_id: level_id, submitted: submitted, endorsed: endorsed }
+          end
+        }
+      end
     end
 
     def course_data(course)
@@ -511,6 +552,25 @@ class CompetenciesApi < Grape::API
       replace_requirements!(definition, :task_definition_skill_mappings, params[:skill_level_ids])
     end
     definition.task_definition_skill_mappings.includes(skill_level: :skill).map { |row| requirement_data(row) }
+  end
+
+  desc 'Show submitted and endorsed skills across enrolled units for one user'
+  params do
+    requires :id, type: Integer
+  end
+  get '/users/:id/skill_progress' do
+    unless current_user.id == params[:id] || current_user.has_admin_capability? || current_user.has_auditor_capability?
+      error!({ error: 'Not authorised to view skills across these units' }, 403)
+    end
+
+    user = User.find(params[:id])
+    counts = user_evidence_counts(user)
+    levels = SkillLevel.includes(:skill).where(id: counts.map(&:second).uniq)
+    {
+      user_name: "#{user.first_name} #{user.last_name}",
+      levels: levels.map { |level| level_details(level) },
+      units: user_skill_units(user, counts)
+    }
   end
 
   desc 'Show skill opportunities and evidence for a project'
