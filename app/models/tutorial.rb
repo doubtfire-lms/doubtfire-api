@@ -14,6 +14,7 @@ class Tutorial < ApplicationRecord
   has_many   :projects, through: :tutorial_enrolments
 
   # Callbacks - methods called are private
+  before_validation :match_room_to_location, if: -> { will_save_change_to_campus_id? || will_save_change_to_meeting_location? }
   before_destroy :can_destroy?, prepend: true
 
   validates :abbreviation, uniqueness: { scope: :unit,
@@ -115,6 +116,12 @@ class Tutorial < ApplicationRecord
   end
 
   private
+
+  def match_room_to_location
+    return if room_id && will_save_change_to_room_id?
+
+    self.room = TutorialRoomMatch.new(campus, meeting_location).find
+  end
 
   def room_must_exist
     # Serialize the assignment with room deletion while the tutorial is being saved.

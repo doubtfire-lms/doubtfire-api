@@ -4493,10 +4493,9 @@ class Unit < ApplicationRecord
 
   # Read an uploaded CSV with normalised headers (lowercase, spaces as underscores) for the tutorial imports
   def parse_import_csv(file)
-    CSV.parse(read_file_to_str(file),
+    CSV.parse(File.read(file, encoding: 'bom|utf-8').scrub(''),
               headers: true,
-              header_converters: [->(hdr) { hdr.to_s.strip.downcase.tr(' ', '_') }],
-              converters: [->(body) { body&.encode('UTF-8', 'binary', invalid: :replace, undef: :replace, replace: '') }])
+              header_converters: [->(hdr) { hdr.to_s.strip.downcase.tr(' ', '_') }])
   end
 
   # Find the activity type named in a tutorial streams CSV row, by abbreviation or name.
