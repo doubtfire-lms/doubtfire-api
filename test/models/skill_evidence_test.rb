@@ -52,4 +52,65 @@ class SkillEvidenceTest < ActiveSupport::TestCase
     assert archived.reload.superseded_at
     assert_equal 1, @task.skill_evidences.current.count
   end
+
+  def test_portfolio_upload_captures_the_mapping_at_submission_without_endorsing_it
+    @task.task_definition.update!(assess_in_portfolio_only: true)
+    @task.create_submission_and_trigger_state_change(@task.student, true, nil, 'assess_in_portfolio')
+    @mapping.update!(skill_level: @level_two)
+
+    assert_equal TaskStatus.assess_in_portfolio, @task.reload.task_status
+    original = @task.skill_evidences.sole
+    assert_equal @level_one, original.skill_level
+    assert_equal @task.file_uploaded_at, original.submitted_at
+    assert_nil original.endorsed_at
+
+    @task.create_submission_and_trigger_state_change(@task.student, true, nil, 'assess_in_portfolio')
+
+    assert original.reload.superseded_at
+    assert_equal @level_one, original.skill_level
+    assert_equal @level_two, @task.skill_evidences.current.sole.skill_level
+    assert_equal 2, @task.skill_evidences.count
+  end
+
+  def test_student_can_submit_portfolio_evidence_without_an_upload_requirement
+    @task.task_definition.update!(assess_in_portfolio_only: true, upload_requirements: [])
+
+    assert @task.trigger_transition(trigger: 'assess_in_portfolio', by_user: @task.student)
+    @mapping.update!(skill_level: @level_two)
+    assert @task.trigger_transition(trigger: 'assess_in_portfolio', by_user: @task.student)
+
+    evidence = @task.skill_evidences.sole
+    assert_equal @level_one, evidence.skill_level
+    assert_nil evidence.endorsed_at
+  end
+
+  def test_tutor_moving_work_to_portfolio_preserves_the_original_submission
+    @task.create_submission_and_trigger_state_change(@task.student)
+    original = @task.skill_evidences.current.sole
+    @mapping.update!(skill_level: @level_two)
+
+    assert @task.trigger_transition(trigger: 'assess_in_portfolio', by_user: @task.unit.main_convenor_user)
+
+    assert_equal original, @task.skill_evidences.sole
+    assert_equal @level_one, original.reload.skill_level
+    assert_nil original.superseded_at
+    assert_nil original.endorsed_at
+  end
+
+  def test_group_portfolio_upload_records_one_snapshot_per_member
+    group_set = FactoryBot.create(:group_set, unit: @task.unit)
+    group = FactoryBot.create(:group, group_set: group_set)
+    other = FactoryBot.create(:project, unit: @task.unit)
+    group.add_member(@task.project)
+    group.add_member(other)
+    @task.task_definition.update!(assess_in_portfolio_only: true, group_set: group_set)
+
+    @task.create_submission_and_trigger_state_change(@task.student, true, nil, 'assess_in_portfolio')
+
+    [@task, other.matching_task(@task)].each do |task|
+      evidence = task.skill_evidences.sole
+      assert_equal @level_one, evidence.skill_level
+      assert_nil evidence.endorsed_at
+    end
+  end
 end

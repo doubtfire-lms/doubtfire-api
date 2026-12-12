@@ -779,18 +779,12 @@ class Task < ApplicationRecord
 
     return nil if role.nil?
 
-    return nil if [:student, :group_member].include?(role) && task_definition.staff_managed_task
-
-    #
-    # Ensure that only staff can change from staff assigned status if
-    # this is a restricted task
-    #
-    return nil if [:student, :group_member].include?(role) &&
-                  task_definition.restrict_status_updates &&
-                  task_status.in?(TaskStatus.staff_assigned_statuses)
-
-    # Protect closed states from student changes
-    return nil if [:student, :group_member].include?(role) && task_submission_closed?
+    student_transition = role.in?([:student, :group_member])
+    if student_transition
+      return nil if task_definition.staff_managed_task
+      return nil if task_definition.restrict_status_updates && task_status.in?(TaskStatus.staff_assigned_statuses)
+      return nil if task_submission_closed?
+    end
 
     return nil unless transition_assignment_allowed?(by_user, role, system_transition)
     #
@@ -804,7 +798,9 @@ class Task < ApplicationRecord
       return nil
     when TaskStatus.ready_for_feedback
       submit by_user
-    when TaskStatus.not_started, TaskStatus.need_help, TaskStatus.working_on_it, TaskStatus.assess_in_portfolio
+    when TaskStatus.assess_in_portfolio
+      assess_in_portfolio(by_user, student_transition: student_transition)
+    when TaskStatus.not_started, TaskStatus.need_help, TaskStatus.working_on_it
       add_status_comment(by_user, status)
       engage status
     else
@@ -2181,6 +2177,21 @@ class Task < ApplicationRecord
   end
 
   private
+
+  def assess_in_portfolio(by_user, student_transition:)
+    Task.transaction do
+      add_status_comment(by_user, TaskStatus.assess_in_portfolio)
+      engage TaskStatus.assess_in_portfolio
+
+      # Staff and group status updates alone must preserve the original mappings.
+      if saved_change_to_file_uploaded_at?
+        record_skill_evidence!(file_uploaded_at)
+      elsif student_transition && saved_change_to_task_status_id? &&
+            task_definition.assess_in_portfolio_only? && upload_requirements.blank?
+        record_skill_evidence!
+      end
+    end
+  end
 
   def break_overlap_seconds(start_time, end_time, teaching_breaks)
     teaching_breaks.sum do |teaching_break|
