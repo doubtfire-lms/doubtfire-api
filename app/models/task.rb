@@ -157,6 +157,7 @@ class Task < ApplicationRecord
   has_many :overseer_assessments, dependent: :destroy
   has_many :tii_submissions, dependent: :destroy
   has_many :test_attempts, dependent: :destroy
+  has_many :tutorial_queue_entries, dependent: :nullify
   has_many :session_activities, dependent: :destroy
   has_many :notifications, dependent: :destroy
 

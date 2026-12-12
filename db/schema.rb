@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
   create_table "activity_types", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "abbreviation", null: false
@@ -42,6 +42,27 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.boolean "pause_week_count", default: true, null: false
     t.index ["teaching_period_id"], name: "index_breaks_on_teaching_period_id"
     t.check_constraint "json_valid(`campus_ids`)", name: "campus_ids"
+  end
+
+  create_table "building_floors", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "building_id", null: false
+    t.string "code", limit: 50, null: false
+    t.string "display_name", null: false
+    t.integer "level", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["building_id", "code"], name: "index_building_floors_on_building_id_and_code", unique: true
+  end
+
+  create_table "buildings", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "campus_id", null: false
+    t.string "code", limit: 100, null: false
+    t.string "full_name", null: false
+    t.string "address_line1"
+    t.string "address_line2"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["campus_id", "code"], name: "index_buildings_on_campus_id_and_code", unique: true
   end
 
   create_table "campuses", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -260,6 +281,22 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.string "task_status"
     t.index ["learning_outcome_id"], name: "index_feedback_chips_on_learning_outcome_id"
     t.index ["parent_chip_id"], name: "index_feedback_chips_on_parent_chip_id"
+  end
+
+  create_table "floor_plan_layers", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "building_floor_id", null: false
+    t.string "name", null: false
+    t.string "file_key", null: false
+    t.integer "position", null: false
+    t.integer "rotation", default: 0, null: false
+    t.decimal "scale", precision: 5, scale: 3, default: "1.0", null: false
+    t.decimal "offset_x", precision: 7, scale: 4, default: "0.0", null: false
+    t.decimal "offset_y", precision: 7, scale: 4, default: "0.0", null: false
+    t.decimal "opacity", precision: 4, scale: 3, default: "1.0", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["building_floor_id", "position"], name: "index_floor_plan_layers_on_building_floor_id_and_position", unique: true
+    t.check_constraint "`position` >= 0", name: "floor_plan_layers_nonnegative_position"
   end
 
   create_table "group_memberships", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -624,6 +661,54 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.datetime "updated_at", null: false
   end
 
+  create_table "room_layouts", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "room_id", null: false
+    t.bigint "created_by_id", null: false
+    t.string "source", null: false
+    t.string "image_file_key"
+    t.integer "rotation", default: 0, null: false
+    t.decimal "scale", precision: 5, scale: 3, default: "1.0", null: false
+    t.integer "lock_version", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_by_id"], name: "index_room_layouts_on_created_by_id"
+    t.index ["room_id", "source"], name: "index_room_layouts_on_room_id_and_source", unique: true
+  end
+
+  create_table "room_mask_points", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "room_layout_id", null: false
+    t.integer "position", null: false
+    t.decimal "x", precision: 7, scale: 6, null: false
+    t.decimal "y", precision: 7, scale: 6, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["room_layout_id", "position"], name: "index_room_mask_points_on_room_layout_id_and_position", unique: true
+    t.check_constraint "`x` between 0 and 1 and `y` between 0 and 1", name: "room_mask_points_coordinates_in_bounds"
+  end
+
+  create_table "room_tables", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "room_layout_id", null: false
+    t.string "label", null: false
+    t.decimal "x", precision: 7, scale: 6, null: false
+    t.decimal "y", precision: 7, scale: 6, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["room_layout_id", "label"], name: "index_room_tables_on_room_layout_id_and_label", unique: true
+    t.check_constraint "`x` between 0 and 1 and `y` between 0 and 1", name: "room_tables_coordinates_in_bounds"
+  end
+
+  create_table "rooms", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "building_floor_id", null: false
+    t.bigint "active_room_layout_id"
+    t.string "loc_code"
+    t.string "room_code", null: false
+    t.string "name"
+    t.boolean "active", default: true, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["building_floor_id", "room_code"], name: "index_rooms_on_building_floor_id_and_room_code", unique: true
+  end
+
   create_table "session_activities", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.bigint "marking_session_id", null: false
     t.string "action"
@@ -974,6 +1059,85 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.index ["tutorial_id"], name: "index_tutorial_enrolments_on_tutorial_id"
   end
 
+  create_table "tutorial_queue_entries", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "tutorial_session_id", null: false
+    t.bigint "tutorial_session_participant_id", null: false
+    t.bigint "tutor_id"
+    t.bigint "claimed_by_id"
+    t.bigint "queued_by_id", null: false
+    t.bigint "task_id"
+    t.string "status", limit: 9, default: "waiting", null: false
+    t.string "source", limit: 7, default: "student", null: false
+    t.text "note"
+    t.datetime "queued_at", null: false
+    t.datetime "claimed_at"
+    t.datetime "closed_at"
+    t.virtual "active_participant_id", type: :bigint, as: "case when `status` in ('waiting','claimed') then `tutorial_session_participant_id` end", stored: true
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["active_participant_id"], name: "index_tutorial_queue_entries_on_active_participant_id", unique: true
+    t.index ["claimed_by_id"], name: "index_tutorial_queue_entries_on_claimed_by_id"
+    t.index ["queued_by_id"], name: "index_tutorial_queue_entries_on_queued_by_id"
+    t.index ["task_id"], name: "index_tutorial_queue_entries_on_task_id"
+    t.index ["tutorial_session_id", "status", "tutor_id", "queued_at"], name: "index_tutorial_queue_entries_on_queue_order"
+    t.index ["tutorial_session_participant_id"], name: "idx_on_tutorial_session_participant_id_a8b3249c6e"
+  end
+
+  create_table "tutorial_session_participants", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "tutorial_session_id", null: false
+    t.bigint "user_id", null: false
+    t.string "role", limit: 7, null: false
+    t.datetime "checked_in_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["tutorial_session_id", "user_id"], name: "idx_on_tutorial_session_id_user_id_43aebadb15", unique: true
+    t.index ["user_id"], name: "index_tutorial_session_participants_on_user_id"
+  end
+
+  create_table "tutorial_session_table_visits", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "tutorial_session_participant_id", null: false
+    t.bigint "tutorial_session_table_id", null: false
+    t.bigint "checked_in_by_id"
+    t.datetime "started_at", null: false
+    t.datetime "ended_at"
+    t.virtual "active_participant_id", type: :bigint, as: "case when `ended_at` is null then `tutorial_session_participant_id` end", stored: true
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["active_participant_id"], name: "index_tutorial_session_table_visits_on_active_participant_id", unique: true
+    t.index ["checked_in_by_id"], name: "index_tutorial_session_table_visits_on_checked_in_by_id"
+    t.index ["tutorial_session_participant_id", "started_at"], name: "index_tutorial_table_visits_on_participant_and_start"
+    t.index ["tutorial_session_table_id"], name: "idx_on_tutorial_session_table_id_c03eea8afb"
+    t.check_constraint "`ended_at` is null or `ended_at` >= `started_at`", name: "tutorial_table_visit_ends_after_start"
+  end
+
+  create_table "tutorial_session_tables", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "tutorial_session_id", null: false
+    t.bigint "room_table_id"
+    t.string "label", null: false
+    t.decimal "x", precision: 7, scale: 6, null: false
+    t.decimal "y", precision: 7, scale: 6, null: false
+    t.string "access", limit: 13, default: "open", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["room_table_id"], name: "index_tutorial_session_tables_on_room_table_id"
+    t.index ["tutorial_session_id", "label"], name: "index_tutorial_session_tables_on_tutorial_session_id_and_label", unique: true
+    t.check_constraint "`x` between 0 and 1 and `y` between 0 and 1", name: "tutorial_session_tables_coordinates_in_bounds"
+  end
+
+  create_table "tutorial_sessions", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "tutorial_id", null: false
+    t.bigint "room_id"
+    t.bigint "room_layout_id"
+    t.date "week_start_on", null: false
+    t.datetime "opened_at", null: false
+    t.datetime "closed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["room_id"], name: "index_tutorial_sessions_on_room_id"
+    t.index ["room_layout_id"], name: "index_tutorial_sessions_on_room_layout_id"
+    t.index ["tutorial_id", "week_start_on"], name: "index_tutorial_sessions_on_tutorial_id_and_week_start_on", unique: true
+  end
+
   create_table "tutorial_streams", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "abbreviation", null: false
@@ -1002,8 +1166,10 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_03_121817) do
     t.bigint "campus_id"
     t.bigint "tutorial_stream_id"
     t.integer "duration_minutes", default: 120, null: false
+    t.bigint "room_id"
     t.index ["abbreviation", "unit_id"], name: "index_tutorials_on_abbreviation_and_unit_id", unique: true
     t.index ["campus_id"], name: "index_tutorials_on_campus_id"
+    t.index ["room_id"], name: "index_tutorials_on_room_id"
     t.index ["tutorial_stream_id"], name: "index_tutorials_on_tutorial_stream_id"
     t.index ["unit_id"], name: "index_tutorials_on_unit_id"
     t.index ["unit_role_id"], name: "index_tutorials_on_unit_role_id"

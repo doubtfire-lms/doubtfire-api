@@ -3,15 +3,18 @@ class Tutorial < ApplicationRecord
   belongs_to :unit, optional: false # Foreign key
   belongs_to :unit_role, optional: true # Foreign key
   belongs_to :campus, optional: true
+  belongs_to :room, optional: true
   belongs_to :tutorial_stream, optional: true
 
   has_one    :tutor, through: :unit_role, source: :user
 
   has_many   :groups, dependent: :restrict_with_exception
   has_many   :tutorial_enrolments, dependent: :destroy
+  has_many   :tutorial_sessions, dependent: :destroy
   has_many   :projects, through: :tutorial_enrolments
 
   # Callbacks - methods called are private
+  before_validation :match_room_to_location, if: -> { will_save_change_to_campus_id? || will_save_change_to_meeting_location? }
   before_destroy :can_destroy?, prepend: true
 
   validates :abbreviation, uniqueness: { scope: :unit,
@@ -21,6 +24,8 @@ class Tutorial < ApplicationRecord
 
   # Make sure that unit in tutorial and tutorial stream are consistent
   validate :unit_must_be_same
+  validate :room_must_exist, if: :will_save_change_to_room_id?
+  validate :room_on_tutorial_campus
 
   def unit_must_be_same
     if unit.present? and tutorial_stream.present? and !unit.eql? tutorial_stream.unit
@@ -111,6 +116,25 @@ class Tutorial < ApplicationRecord
   end
 
   private
+
+  def match_room_to_location
+    return if room_id && will_save_change_to_room_id?
+
+    self.room = TutorialRoomMatch.new(campus, meeting_location).find
+  end
+
+  def room_must_exist
+    # Serialize the assignment with room deletion while the tutorial is being saved.
+    return if room_id.nil? || Room.lock.find_by(id: room_id)
+
+    errors.add(:room, 'must exist')
+  end
+
+  def room_on_tutorial_campus
+    return unless campus_id && room && room.building&.campus_id != campus_id
+
+    errors.add(:room, 'must be on the tutorial campus')
+  end
 
   def can_destroy?
     active_enrolment_count = num_students

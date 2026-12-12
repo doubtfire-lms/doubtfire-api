@@ -1898,11 +1898,12 @@ class Unit < ApplicationRecord
   #   end
   # end
 
-  def add_tutorial(day, time, location, tutor, campus, capacity, abbrev, tutorial_stream = nil)
+  # Keep the existing positional arguments for tutorial creation callers.
+  def add_tutorial(day, time, location, tutor, campus, capacity, abbrev, tutorial_stream = nil, room: nil) # rubocop:disable Metrics/ParameterLists
     tutor_role = unit_roles.where('user_id=:user_id', user_id: tutor.id).first
     return nil if tutor_role.nil? || tutor_role.role == Role.student
 
-    Tutorial.create!(unit_id: id, campus: campus, capacity: capacity, abbreviation: abbrev) do |tutorial|
+    Tutorial.create!(unit_id: id, campus: campus, room: room, capacity: capacity, abbreviation: abbrev) do |tutorial|
       tutorial.meeting_day      = day
       tutorial.meeting_time     = time
       tutorial.meeting_location = location
@@ -4492,10 +4493,9 @@ class Unit < ApplicationRecord
 
   # Read an uploaded CSV with normalised headers (lowercase, spaces as underscores) for the tutorial imports
   def parse_import_csv(file)
-    CSV.parse(read_file_to_str(file),
+    CSV.parse(File.read(file, encoding: 'bom|utf-8').scrub(''),
               headers: true,
-              header_converters: [->(hdr) { hdr.to_s.strip.downcase.tr(' ', '_') }],
-              converters: [->(body) { body&.encode('UTF-8', 'binary', invalid: :replace, undef: :replace, replace: '') }])
+              header_converters: [->(hdr) { hdr.to_s.strip.downcase.tr(' ', '_') }])
   end
 
   # Find the activity type named in a tutorial streams CSV row, by abbreviation or name.
