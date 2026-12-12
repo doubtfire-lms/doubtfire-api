@@ -153,6 +153,7 @@ class Task < ApplicationRecord
   has_many :reverse_moss_similarities, class_name: 'MossTaskSimilarity', dependent: :destroy, inverse_of: :other_task, foreign_key: 'other_task_id'
   has_many :task_engagements, dependent: :destroy
   has_many :task_submissions, dependent: :destroy
+  has_many :skill_evidences, dependent: :destroy
   has_many :submission_histories, dependent: :destroy
   has_many :overseer_assessments, dependent: :destroy
   has_many :tii_submissions, dependent: :destroy
@@ -169,6 +170,7 @@ class Task < ApplicationRecord
 
   before_save :set_discuss_timeout_tracking, if: :will_save_change_to_task_status_id?
   after_update :update_task_stats, if: :saved_change_to_task_status_id? # TODO: consider moving to async task
+  after_update :endorse_skill_evidence_on_completion, if: :saved_change_to_task_status_id?
   after_commit :broadcast_status_change, on: :update, if: :saved_change_to_task_status_id?
 
   validates :task_definition_id, uniqueness: { scope: :project,
@@ -777,18 +779,12 @@ class Task < ApplicationRecord
 
     return nil if role.nil?
 
-    return nil if [:student, :group_member].include?(role) && task_definition.staff_managed_task
-
-    #
-    # Ensure that only staff can change from staff assigned status if
-    # this is a restricted task
-    #
-    return nil if [:student, :group_member].include?(role) &&
-                  task_definition.restrict_status_updates &&
-                  task_status.in?(TaskStatus.staff_assigned_statuses)
-
-    # Protect closed states from student changes
-    return nil if [:student, :group_member].include?(role) && task_submission_closed?
+    student_transition = role.in?([:student, :group_member])
+    if student_transition
+      return nil if task_definition.staff_managed_task
+      return nil if task_definition.restrict_status_updates && task_status.in?(TaskStatus.staff_assigned_statuses)
+      return nil if task_submission_closed?
+    end
 
     return nil unless transition_assignment_allowed?(by_user, role, system_transition)
     #
@@ -802,7 +798,9 @@ class Task < ApplicationRecord
       return nil
     when TaskStatus.ready_for_feedback
       submit by_user
-    when TaskStatus.not_started, TaskStatus.need_help, TaskStatus.working_on_it, TaskStatus.assess_in_portfolio
+    when TaskStatus.assess_in_portfolio
+      assess_in_portfolio(by_user, student_transition: student_transition)
+    when TaskStatus.not_started, TaskStatus.need_help, TaskStatus.working_on_it
       add_status_comment(by_user, status)
       engage status
     else
@@ -1127,6 +1125,34 @@ class Task < ApplicationRecord
           TaskSubmission.create!(task: self, submission_time: submit_date)
         end
       end
+      record_skill_evidence!(submit_date)
+    end
+  end
+
+  def record_skill_evidence!(submitted_at = Time.zone.now)
+    mappings = task_definition.task_definition_skill_mappings.reload.to_a
+    return if mappings.empty?
+
+    SkillEvidence.transaction do
+      skill_evidences.where(superseded_at: nil).find_each { |evidence| evidence.update!(superseded_at: submitted_at) }
+      submission_key = SecureRandom.uuid
+      mappings.each do |mapping|
+        skill_evidences.create!(
+          skill_level: mapping.skill_level,
+          submission_key: submission_key,
+          submitted_at: submitted_at
+        )
+      end
+    end
+  end
+
+  def endorse_skill_evidence_on_completion
+    return unless task_status_id == TaskStatus.complete.id
+
+    # Mappings may have changed since submission. Only endorse the submitted snapshot.
+    endorsed_at = assessment_date || Time.zone.now
+    skill_evidences.current.where(endorsed_at: nil).find_each do |evidence|
+      evidence.update!(endorsed_at: endorsed_at)
     end
   end
 
@@ -2147,6 +2173,21 @@ class Task < ApplicationRecord
   end
 
   private
+
+  def assess_in_portfolio(by_user, student_transition:)
+    Task.transaction do
+      add_status_comment(by_user, TaskStatus.assess_in_portfolio)
+      engage TaskStatus.assess_in_portfolio
+
+      # Staff and group status updates alone must preserve the original mappings.
+      if saved_change_to_file_uploaded_at?
+        record_skill_evidence!(file_uploaded_at)
+      elsif student_transition && saved_change_to_task_status_id? &&
+            task_definition.assess_in_portfolio_only? && upload_requirements.blank?
+        record_skill_evidence!
+      end
+    end
+  end
 
   def break_overlap_seconds(start_time, end_time, teaching_breaks)
     teaching_breaks.sum do |teaching_break|

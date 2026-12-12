@@ -187,6 +187,9 @@ class UnitsApi < Grape::API
     end
 
     unit.update!(unit_parameters)
+    unit_parameters[:code] = unit.code
+    unit_parameters[:name] = unit.name
+    unit_parameters[:description] = unit.description
     present unit_parameters, with: Grape::Presenters::Presenter
   end
 
