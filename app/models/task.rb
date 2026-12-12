@@ -1129,7 +1129,7 @@ class Task < ApplicationRecord
     end
   end
 
-  def record_skill_evidence!(submitted_at = Time.zone.now, endorse: false)
+  def record_skill_evidence!(submitted_at = Time.zone.now)
     mappings = task_definition.task_definition_skill_mappings.reload.to_a
     return if mappings.empty?
 
@@ -1140,8 +1140,7 @@ class Task < ApplicationRecord
         skill_evidences.create!(
           skill_level: mapping.skill_level,
           submission_key: submission_key,
-          submitted_at: submitted_at,
-          endorsed_at: (submitted_at if endorse)
+          submitted_at: submitted_at
         )
       end
     end
@@ -1150,13 +1149,10 @@ class Task < ApplicationRecord
   def endorse_skill_evidence_on_completion
     return unless task_status_id == TaskStatus.complete.id
 
-    current_evidence = skill_evidences.current
-    if current_evidence.exists?
-      current_evidence.where(endorsed_at: nil).find_each do |evidence|
-        evidence.update!(endorsed_at: assessment_date || Time.zone.now)
-      end
-    else
-      record_skill_evidence!(assessment_date || Time.zone.now, endorse: true)
+    # Mappings may have changed since submission. Only endorse the submitted snapshot.
+    endorsed_at = assessment_date || Time.zone.now
+    skill_evidences.current.where(endorsed_at: nil).find_each do |evidence|
+      evidence.update!(endorsed_at: endorsed_at)
     end
   end
 

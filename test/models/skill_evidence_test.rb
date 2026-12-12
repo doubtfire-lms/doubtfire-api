@@ -42,6 +42,35 @@ class SkillEvidenceTest < ActiveSupport::TestCase
     assert evidence.endorsed_at
   end
 
+  def test_completion_ignores_mappings_added_after_an_unmapped_submission
+    @mapping.destroy!
+    @task.create_submission_and_trigger_state_change(@task.student)
+    @task.task_definition.task_definition_skill_mappings.create!(skill: @skill, skill_level: @level_two)
+
+    @task.update!(task_status: TaskStatus.complete)
+
+    assert_empty @task.skill_evidences.reload
+  end
+
+  def test_completion_does_not_recreate_archived_evidence
+    @task.record_skill_evidence!
+    archived = @task.skill_evidences.current.sole
+    archived.update!(archived_at: Time.zone.now)
+
+    @task.update!(task_status: TaskStatus.complete)
+
+    assert_equal archived, @task.skill_evidences.reload.sole
+    assert_nil archived.reload.endorsed_at
+    assert_nil archived.superseded_at
+    assert_empty @task.skill_evidences.current
+  end
+
+  def test_completion_without_a_submission_does_not_create_evidence
+    @task.update!(task_status: TaskStatus.complete)
+
+    assert_empty @task.skill_evidences.reload
+  end
+
   def test_resubmission_also_supersedes_archived_evidence
     @task.record_skill_evidence!
     archived = @task.skill_evidences.sole
