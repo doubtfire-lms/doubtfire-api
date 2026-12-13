@@ -6,7 +6,7 @@ class AllowedCharactersValidator < ActiveModel::EachValidator
     first_name: " -()_/,，.'’",
     last_name: " -()_/,，.'’",
     preferred_name: " -()_/,，.'’",
-    unit_name: " -#()",
+    unit_name: " -#():",
     title: " -#()&/:_.'\"*+",
     unit_code: "-#/_"
   }.freeze
