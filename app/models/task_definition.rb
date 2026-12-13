@@ -106,6 +106,8 @@ class TaskDefinition < ApplicationRecord
   validates :max_quality_pts, numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 100, message: 'must be between 0 and 100' }
 
   validate :upload_requirements, :check_upload_requirements_format
+  validates :upload_requirements, presence: { message: 'must include a file to allow students to select skills' },
+                                  if: :allow_student_skill_selection?
   validate :submission_history_required_for_overseer
 
   validates :description, length: { maximum: 4095, allow_blank: true }
@@ -125,6 +127,10 @@ class TaskDefinition < ApplicationRecord
 
   include TaskDefinitionTiiModule
   include TaskDefinitionSimilarityModule
+
+  def student_skill_selection_enabled?
+    allow_student_skill_selection? && upload_requirements.present? && group_set_id.nil? && !staff_managed_task?
+  end
 
   def grade_due_date_overrides
     grade_due_dates.map do |override|

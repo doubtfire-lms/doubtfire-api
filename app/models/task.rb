@@ -203,6 +203,7 @@ class Task < ApplicationRecord
 
   def require_verified_skill_claims(target = task_status)
     return true unless [TaskStatus.discuss, TaskStatus.complete].include?(target)
+    return true if @applying_batch_feedback
     return true unless skill_evidences.current.unverified.exists?
 
     errors.add(:base, 'You must review the student-selected skills first.')
@@ -803,7 +804,7 @@ class Task < ApplicationRecord
     when nil
       return nil
     when TaskStatus.ready_for_feedback
-      # A staff status change on a no-file task requeues the work the student already submitted.
+      # A staff status change without a new submission requeues the student's existing work.
       return reuse_existing_submission_for_feedback(by_user) if reuse_skill_submission?(role)
 
       submit(by_user, test_submission: test_submission)
@@ -873,6 +874,28 @@ class Task < ApplicationRecord
     end
 
     true
+  end
+
+  # Batch feedback sets the marking outcome without signing off student claims.
+  def apply_batch_feedback!(by_user:, status:, grade:, quality:, comment:)
+    with_lock do
+      status_changed = task_status != status
+      if status_changed
+        @applying_batch_feedback = true
+        changed = trigger_transition(trigger: status.status_key.to_s, by_user: by_user, quality: quality)
+        unless changed && task_status == status
+          raise errors.full_messages.to_sentence.presence || "Unable to update task status to '#{status.name}'."
+        end
+
+        grade_task(grade) if grade.present?
+      end
+
+      comment_added = comment.present? && comments.last&.comment.to_s.strip != comment
+      add_text_comment(by_user, comment) if comment_added
+      [status_changed, comment_added]
+    ensure
+      @applying_batch_feedback = false
+    end
   end
 
   def reuse_existing_submission_for_feedback(by_user)
@@ -1146,7 +1169,7 @@ class Task < ApplicationRecord
   def with_student_claims(user, claims)
     return yield if claims.nil? || claims == []
 
-    unless user == student && student_skill_selection_enabled?
+    unless user == student && task_definition.student_skill_selection_enabled? && !group_task?
       raise SkillEvidence::InvalidClaim, 'Student skill claims are unavailable for this task.'
     end
 
@@ -1170,13 +1193,21 @@ class Task < ApplicationRecord
         raise SkillEvidence::ReviewNotPermitted, 'You do not have permission to verify this submission.'
       end
 
-      pending = skill_evidences.current.unverified.to_a
+      # On a batch-completed task, a separate review can award the requested levels.
+      pending = if complete?
+                  skill_evidences.current.student_selected.where(endorsed_at: nil)
+                else
+                  skill_evidences.current.unverified
+                end.to_a
       if fix_and_resubmit? || redo? || pending.empty? || pending.map(&:id).sort != evidence_ids.sort
         raise SkillEvidence::InvalidClaim, 'The checklist does not match the current submission. Review the latest skills and try again.'
       end
 
       verified_at = Time.current
-      pending.each { |claim| claim.update!(verified_by: reviewer, verified_at: verified_at) }
+      pending.each do |claim|
+        claim.update!(verified_by: reviewer, verified_at: verified_at) unless claim.verified_by_id && claim.verified_at
+      end
+      endorse_reviewed_skills!(verified_at) if complete?
       verified_at
     end
   end
@@ -1205,6 +1236,12 @@ class Task < ApplicationRecord
       next if snapshot.empty?
 
       submission_key = SecureRandom.uuid
+      # A higher claim supersedes its base level immediately. Keep the submitted
+      # level in the same snapshot for batch marking, even if the mapping changes.
+      mappings.slice(*claims.keys).each_value do |level|
+        skill_evidences.create!(skill_level: level, submission_key: submission_key,
+                                submitted_at: submitted_at, superseded_at: submitted_at)
+      end
       snapshot.each_value do |attributes|
         evidence = skill_evidences.build(attributes.merge(submission_key: submission_key, submitted_at: submitted_at))
         evidence.retain_verification_from(previous_claims[evidence.skill_level_id])
@@ -1216,10 +1253,11 @@ class Task < ApplicationRecord
   def endorse_skill_evidence_on_completion
     return unless task_status_id == TaskStatus.complete.id
 
-    # Mappings may have changed since submission. Only endorse the submitted snapshot.
     endorsed_at = assessment_date || Time.zone.now
-    skill_evidences.current.where(endorsed_at: nil).find_each do |evidence|
-      evidence.update!(endorsed_at: endorsed_at)
+    if @applying_batch_feedback
+      endorse_base_skills!(endorsed_at)
+    else
+      endorse_reviewed_skills!(endorsed_at)
     end
   end
 
@@ -2259,16 +2297,62 @@ class Task < ApplicationRecord
 
   private
 
-  def student_skill_selection_enabled?
-    task_definition.allow_student_skill_selection? && !group_task? && !task_definition.staff_managed_task?
+  def endorse_base_skills!(endorsed_at)
+    # A batch mark can be the first record of work for a task.
+    record_skill_evidence!(submission_date) unless skill_evidences.exists?
+    key = skill_evidences.current.pick(:submission_key)
+    return unless key
+
+    snapshot = skill_evidences.where(submission_key: key).includes(:skill_level).to_a
+    snapshot.each do |row|
+      next if row.archived_at
+
+      if row.justification.nil?
+        row.update!(superseded_at: nil, endorsed_at: endorsed_at)
+      elsif row.endorsed_at
+        row.update!(endorsed_at: nil)
+      end
+    end
+    restore_missing_base_levels!(snapshot, endorsed_at)
+  end
+
+  # Older submissions stored only the higher claim. Recover a displaced level
+  # only when the staff mapping has been unchanged since that submission.
+  def restore_missing_base_levels!(snapshot, endorsed_at)
+    base, claims = snapshot.partition { |row| row.justification.nil? }
+    missing = claims.reject(&:archived_at).index_by { |row| row.skill_level.skill_id }
+    base.each { |row| missing.delete(row.skill_level.skill_id) }
+    return if missing.empty?
+
+    task_definition.task_definition_skill_mappings.where(skill_id: missing.keys).includes(:skill_level).find_each do |mapping|
+      claim = missing.fetch(mapping.skill_id)
+      next if mapping.updated_at > claim.submitted_at || mapping.skill_level.rank >= claim.skill_level.rank
+
+      skill_evidences.create!(submission_key: claim.submission_key, submitted_at: claim.submitted_at,
+                              skill_level: mapping.skill_level, endorsed_at: endorsed_at)
+    end
+  end
+
+  def endorse_reviewed_skills!(endorsed_at)
+    rows = skill_evidences.current.includes(:skill_level).to_a
+    claimed_skills = rows.filter_map { |row| row.skill_level.skill_id if row.justification.present? }.to_set
+    rows.each do |row|
+      if row.justification.nil? && claimed_skills.include?(row.skill_level.skill_id)
+        # A later individual review replaces the batch award for this skill.
+        row.update!(superseded_at: endorsed_at)
+      elsif row.endorsed_at.nil?
+        row.update!(endorsed_at: endorsed_at)
+      end
+    end
   end
 
   def student_skill_task?
-    student_skill_selection_enabled? || skill_evidences.current.student_selected.exists?
+    (task_definition.student_skill_selection_enabled? && !group_task?) || skill_evidences.current.student_selected.exists?
   end
 
   def reuse_skill_submission?(role)
-    role.in?([:tutor, :admin]) && upload_requirements.blank? && submission_date.present? && skill_evidences.current.exists?
+    role.in?([:tutor, :admin]) && (upload_requirements.blank? || @applying_batch_feedback) &&
+      submission_date.present? && skill_evidences.current.exists?
   end
 
   def student_transition_allowed?(target, test_submission:)

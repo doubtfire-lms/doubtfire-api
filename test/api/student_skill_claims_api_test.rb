@@ -11,7 +11,8 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     project = unit.active_projects.first
     @tutor = unit.main_convenor_user
     @definition = unit.task_definitions.first
-    @definition.update!(allow_student_skill_selection: true, upload_requirements: [], requires_discussion: false,
+    uploads = [{ 'key' => 'file0', 'name' => 'Kite model', 'type' => 'code' }]
+    @definition.update!(allow_student_skill_selection: true, upload_requirements: uploads, requires_discussion: false,
                         start_date: 1.week.ago, target_date: 1.week.from_now, due_date: 2.weeks.from_now)
     @task = project.task_for_task_definition(@definition)
     @path = "/api/projects/#{project.id}/task_def_id/#{@definition.id}"
@@ -40,6 +41,23 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     assert_empty last_response_body.fetch('course_skill_ids')
     assert_empty last_response_body.fetch('previous_claims')
     assert_includes last_response_body.fetch('allowed_level_ids'), @extra.id
+  end
+
+  def test_student_skill_selection_requires_a_file_upload
+    assert_not @definition.update(upload_requirements: [])
+    assert @definition.errors[:upload_requirements].present?
+    @definition.update!(allow_student_skill_selection: false, upload_requirements: [])
+    assert_not @definition.update(allow_student_skill_selection: true)
+
+    get "#{@path}/skill_claim_options"
+    assert_equal 403, last_response.status
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: @claims }
+    assert_equal 422, last_response.status
+    assert_empty @task.skill_evidences
+
+    put_json @path, { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal @base, @task.skill_evidences.current.sole.skill_level
   end
 
   def test_unit_targets_take_priority_over_enrolled_course_suggestions
@@ -77,7 +95,7 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     assert_not_includes options, fifth.id
     assert_not_includes options, @base.id
     assert_includes options, @higher.id
-    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first.merge(skill_level_id: fifth.id)] }
+    upload_files('ready_for_feedback', [@claims.first.merge(skill_level_id: fifth.id)])
     assert_equal 422, last_response.status
     assert_empty @task.skill_evidences
 
@@ -90,13 +108,13 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     assert_not_includes options, fourth.id
     assert_not_includes options, @extra.id
     assert_includes options, @higher.id
-    put_json @path, { trigger: 'ready_for_feedback', skill_claims: @claims }
+    upload_files('ready_for_feedback', @claims)
     assert_equal 422, last_response.status
     assert_equal previous, @task.skill_evidences.current.ids.sort
 
     definition.student_skill_caps.create!(skill: @base.skill, cap: 1)
-    put_json @path, { trigger: 'ready_for_feedback' }
-    assert_equal 200, last_response.status
+    upload_files('ready_for_feedback')
+    assert_equal 201, last_response.status
     assert_equal @base, @task.skill_evidences.current.sole.skill_level
   end
 
@@ -144,8 +162,8 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     assert_equal [@higher.id, @extra.id].sort, @task.skill_evidences.current.pluck(:skill_level_id).sort
     assert_equal @base, @definition.task_definition_skill_mappings.sole.skill_level
 
-    put_json @path, { trigger: 'ready_for_feedback' }
-    assert_equal 200, last_response.status
+    upload_files('ready_for_feedback')
+    assert_equal 201, last_response.status
     assert_equal @base, @task.skill_evidences.current.sole.skill_level
     assert_empty @task.skill_evidences.current.student_selected
   end
@@ -159,22 +177,22 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
       [@claims.first, @claims.first]
     ]
     invalid.each do |claims|
-      put_json @path, { trigger: 'ready_for_feedback', skill_claims: claims }
+      upload_files('ready_for_feedback', claims)
       assert_equal 422, last_response.status
     end
     @extra.skill.update!(archived: true)
-    put_json @path, { trigger: 'ready_for_feedback', skill_claims: @claims }
+    upload_files('ready_for_feedback', @claims)
     assert_equal 422, last_response.status
     @framework.update!(archived: true)
-    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first] }
+    upload_files('ready_for_feedback', [@claims.first])
     assert_equal 422, last_response.status
     assert_equal ids.sort, @task.skill_evidences.current.ids.sort
   end
 
   def test_admin_without_a_unit_role_can_review_a_claim_and_move_to_discuss
     @definition.task_definition_skill_mappings.create!(skill: @extra.skill, skill_level: @extra)
-    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first] }
-    assert_equal 200, last_response.status, last_response_body
+    upload_files('ready_for_feedback', [@claims.first])
+    assert_equal 201, last_response.status, last_response_body
 
     admin = FactoryBot.create(:user, :admin)
     assert_nil @task.unit.unit_role_for(admin)
@@ -290,8 +308,8 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     assert_equal 422, last_response.status
 
     add_auth_header_for(user: @task.student)
-    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first] }
-    assert_equal 200, last_response.status, last_response_body
+    upload_files('ready_for_feedback', [@claims.first])
+    assert_equal 201, last_response.status, last_response_body
     claim = @task.skill_evidences.current.unverified.sole
     assert_equal @higher.id, claim.skill_level_id
     assert_not_includes ids, claim.id
@@ -329,7 +347,7 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
   end
 
   def test_only_changed_levels_and_new_claims_require_review
-    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first] }
+    upload_files('ready_for_feedback', [@claims.first])
     sign_off_claims
     submit_claims
     assert_equal @extra, @task.skill_evidences.current.unverified.sole.skill_level
@@ -337,8 +355,8 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
 
     higher = @higher.skill.skill_levels.create!(rank: 4, name: 'Soar')
     changed = [@claims.first.merge(skill_level_id: higher.id), @claims.last]
-    put_json @path, { trigger: 'ready_for_feedback', skill_claims: changed }
-    assert_equal 200, last_response.status, last_response_body
+    upload_files('ready_for_feedback', changed)
+    assert_equal 201, last_response.status, last_response_body
     assert_equal higher, @task.skill_evidences.current.unverified.sole.skill_level
     assert_equal @tutor.id, @task.skill_evidences.current.find_by!(skill_level: @extra).verified_by_id
   end
@@ -346,8 +364,8 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
   def test_removing_then_readding_a_claim_requires_a_new_review
     submit_claims
     sign_off_claims
-    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.last] }
-    assert_equal 200, last_response.status, last_response_body
+    upload_files('ready_for_feedback', [@claims.last])
+    assert_equal 201, last_response.status, last_response_body
     submit_claims
     assert_equal @higher, @task.skill_evidences.current.unverified.sole.skill_level
   end
@@ -359,13 +377,13 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     put_json @path, { trigger: 'not_started' }
     assert_equal 200, last_response.status, last_response_body
     assert_equal TaskStatus.not_started, @task.reload.task_status
-    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first.merge(justification: ' ')] }
+    upload_files('ready_for_feedback', [@claims.first.merge(justification: ' ')])
     assert_equal 422, last_response.status
     assert_equal ids, @task.skill_evidences.current.ids.sort
     assert_empty @task.skill_evidences.current.unverified
 
-    put_json @path, { trigger: 'ready_for_feedback' }
-    assert_equal 200, last_response.status, last_response_body
+    upload_files('ready_for_feedback')
+    assert_equal 201, last_response.status, last_response_body
     assert_equal @base, @task.skill_evidences.current.sole.skill_level
     get "#{@path}/skill_claim_options"
     assert_empty last_response_body.fetch('previous_claims')
@@ -378,6 +396,7 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     put_json @path, { trigger: 'discuss' }
     assert_equal 200, last_response.status, last_response_body
     assert_equal TaskStatus.discuss, @task.reload.task_status
+    @definition.update!(allow_student_skill_selection: false, upload_requirements: [])
     submitted_at = @task.submission_date
     signed = @task.skill_evidences.current.order(:id).pluck(:id, :verified_by_id, :verified_at)
 
@@ -394,6 +413,7 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
   def test_tutor_requeuing_pending_claims_still_requires_review
     submit_claims
     pending = @task.skill_evidences.current.unverified.ids.sort
+    @definition.update!(allow_student_skill_selection: false, upload_requirements: [])
     add_auth_header_for(user: @tutor)
     put_json @path, { trigger: 'working_on_it' }
     assert_equal 200, last_response.status, last_response_body
@@ -416,8 +436,8 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
 
     add_auth_header_for(user: @task.student)
     revised = [@claims.first.merge(justification: 'I tuned the bridle again.', verified_by_id: @tutor.id), @claims.last]
-    put_json @path, { trigger: 'ready_for_feedback', skill_claims: revised }
-    assert_equal 200, last_response.status, last_response_body
+    upload_files('ready_for_feedback', revised)
+    assert_equal 201, last_response.status, last_response_body
     add_auth_header_for(user: @tutor)
     get "#{@path}/submission_details"
     assert_equal 'ready_for_feedback', last_response_body.fetch('task_status')
@@ -472,9 +492,9 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
   end
 
   def test_portfolio_submission_without_files_preserves_signed_claims
-    @definition.update!(assess_in_portfolio_only: true)
     submit_claims
     sign_off_claims
+    @definition.update!(assess_in_portfolio_only: true, allow_student_skill_selection: false, upload_requirements: [])
     signed = @task.skill_evidences.current.ids.sort
     put_json @path, { trigger: 'assess_in_portfolio', skill_claims: [@claims.first] }
     assert_equal 422, last_response.status
@@ -495,8 +515,8 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
       put_json @path, { trigger: 'working_on_it' }
       get "#{@path}/skill_claim_options"
       assert_not last_response_body.fetch('feedback_available')
-      put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first] }
-      assert_equal 200, last_response.status, last_response_body
+      upload_files('ready_for_feedback', [@claims.first])
+      assert_equal 201, last_response.status, last_response_body
       expected = portfolio ? TaskStatus.assess_in_portfolio : TaskStatus.time_exceeded
       assert_equal expected, @task.reload.task_status
       assert_equal signed, @task.skill_evidences.current.ids.sort
@@ -504,13 +524,88 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     end
   end
 
+  def test_batch_feedback_preserves_pending_claims_and_awards_only_the_submitted_base
+    submit_claims
+    pending = @task.skill_evidences.current.unverified.ids.sort
+    @definition.task_definition_skill_mappings.destroy_all
+
+    assert_empty batch_feedback('Discuss')
+    assert_equal TaskStatus.discuss, @task.reload.task_status
+    assert_empty @task.skill_evidences.current.endorsed
+    assert_empty batch_feedback('Complete')
+    assert_equal TaskStatus.complete, @task.reload.task_status
+    assert_equal @base, @task.skill_evidences.current.endorsed.sole.skill_level
+    assert_equal pending, @task.skill_evidences.current.unverified.ids.sort
+
+    add_auth_header_for(user: @tutor)
+    put_json @review_path, { claim_ids: pending.take(1) }
+    assert_equal 422, last_response.status
+    put_json @review_path, { claim_ids: pending }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal TaskStatus.complete, @task.reload.task_status
+    assert_equal pending, @task.skill_evidences.current.endorsed.ids.sort
+    assert_empty @task.skill_evidences.current.unverified
+  end
+
+  def test_batch_completion_only_awards_base_levels_even_after_sign_off
+    submit_claims
+    sign_off_claims
+    signed = @task.skill_evidences.current.student_selected.order(:id).pluck(:id, :verified_at)
+    assert_empty batch_feedback('Complete')
+    assert_equal TaskStatus.complete, @task.reload.task_status
+    assert_equal @base, @task.skill_evidences.current.endorsed.sole.skill_level
+    assert_equal signed, @task.skill_evidences.current.student_selected.order(:id).pluck(:id, :verified_at)
+    assert_empty @task.skill_evidences.current.student_selected.endorsed
+  end
+
+  def test_batch_completion_without_a_previous_submission_awards_base_skills
+    assert_empty batch_feedback('Complete')
+    assert_equal TaskStatus.complete, @task.reload.task_status
+    assert_equal @base, @task.skill_evidences.current.endorsed.sole.skill_level
+  end
+
+  def test_batch_completion_recovers_only_unchanged_mappings_for_older_claims
+    submit_claims
+    @task.skill_evidences.find_by!(skill_level: @base).destroy!
+    lower = @extra.skill.skill_levels.create!(rank: 1, name: 'Observe')
+    @definition.task_definition_skill_mappings.create!(skill: lower.skill, skill_level: lower)
+
+    assert_empty batch_feedback('Complete')
+    assert_equal @base, @task.skill_evidences.current.endorsed.sole.skill_level
+    assert_equal 2, @task.skill_evidences.current.unverified.count
+  end
+
+  def test_batch_feedback_reports_a_blocked_transition_without_applying_the_row
+    submit_claims
+    @definition.update!(requires_discussion: true)
+    errors = batch_feedback('Complete')
+    assert_match(/Unable to update task status/, errors.sole[:message])
+    assert_equal TaskStatus.ready_for_feedback, @task.reload.task_status
+    assert_empty @task.skill_evidences.current.endorsed
+    assert_not @task.comments.exists?(comment: 'Imported kite feedback')
+  end
+
   private
 
-  def complete_file_submission
-    @definition.update!(upload_requirements: [{ 'key' => 'file0', 'name' => 'Kite model', 'type' => 'code' }])
-    @task.with_student_claims(@task.student, @claims.map(&:stringify_keys)) do
-      @task.create_submission_and_trigger_state_change(@task.student)
+  def batch_feedback(status)
+    unit = @task.unit
+    csv = CSV.generate do |rows|
+      rows << unit.check_mark_csv_headers.split(',')
+      rows << [@task.student.username, @task.student.name, '', @definition.abbreviation, status, '', '0', 'Imported kite feedback']
     end
+    success = []
+    errors = []
+    unit.update_task_status_from_csv(@tutor, csv, success, [], errors)
+    if errors.empty?
+      assert(success.any? { |result| result[:message].start_with?('Updated task') })
+    else
+      assert_empty success
+    end
+    errors
+  end
+
+  def complete_file_submission
+    submit_claims
     sign_off_claims
     add_auth_header_for(user: @tutor)
     @task.add_text_comment(@tutor, 'The flight measurements match your model.')
@@ -524,6 +619,8 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     params = { trigger: trigger }
     params[:skill_claims] = claims.to_json if claims
     post "#{@path}/submission", with_file('test_files/submissions/program.cs', 'application/json', params)
+    # The fake Sidekiq worker leaves the upload queued, blocking the next submission.
+    FileUtils.rm_rf(@task.student_work_dir(:new, false)) if last_response.status == 201
   end
 
   def sign_off_claims
@@ -540,7 +637,7 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
   end
 
   def submit_claims
-    put_json @path, { trigger: 'ready_for_feedback', skill_claims: @claims }
-    assert_equal 200, last_response.status, last_response_body
+    upload_files('ready_for_feedback', @claims)
+    assert_equal 201, last_response.status, last_response_body
   end
 end

@@ -656,7 +656,7 @@ class CompetenciesApi < Grape::API
     end
 
     definition = project.unit.task_definitions.find(params[:task_definition_id])
-    if !definition.allow_student_skill_selection? || definition.group_set_id || definition.staff_managed_task?
+    unless definition.student_skill_selection_enabled?
       error!({ error: 'Student skill claims are unavailable for this task.' }, 403)
     end
 

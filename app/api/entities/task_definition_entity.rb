@@ -14,7 +14,9 @@ module Entities
     expose :abbreviation
     expose :name
     expose :description
-    expose :allow_student_skill_selection
+    expose :allow_student_skill_selection do |task_definition|
+      task_definition.allow_student_skill_selection? && task_definition.upload_requirements.present?
+    end
     expose :weighting
     expose :target_grade
 

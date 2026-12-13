@@ -3639,21 +3639,10 @@ class Unit < ApplicationRecord
         requested_status = TaskStatus.status_for_name(task_entry['status'].to_s)
         raise "Unable to update task status to '#{task_entry['status']}'." if requested_status.nil?
 
-        status_changed = false
-        comment_added = false
-
-        unless task.task_status == requested_status
-          task.trigger_transition(trigger: task_entry['status'], by_user: user, quality: task_entry['new quality'].to_i) # saves task
-          task.grade_task(task_entry['new grade']) # try to grade task if need be
-          status_changed = true
-        end
-
-        new_comment = task_entry['new comment'].to_s.strip
-        last_comment = task.comments.last&.comment.to_s.strip
-        if new_comment.present? && last_comment != new_comment
-          task.add_text_comment user, new_comment
-          comment_added = true
-        end
+        status_changed, comment_added = task.apply_batch_feedback!(
+          by_user: user, status: requested_status, grade: task_entry['new grade'],
+          quality: task_entry['new quality'].to_i, comment: task_entry['new comment'].to_s.strip
+        )
 
         if status_changed || comment_added
           success << { row: task_entry, message: "Updated task #{task.task_definition.abbreviation} for #{owner_text}" } if status_changed

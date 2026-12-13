@@ -187,8 +187,8 @@ class TasksApi < Grape::API
       task = project.task_for_task_definition(task_definition)
       mark_as_discussed = params[:discussed] == true && authorise?(current_user, project, :assess)
       target = TaskStatus.status_for_name(params[:trigger].to_s)
-      if params[:skill_claims].present? && (needs_upload_docs || params[:reuse_existing_submission] || params[:trigger] != 'ready_for_feedback')
-        error!({ error: 'Skill claims require a new Ready for Feedback submission.' }, 422)
+      if params[:skill_claims].present?
+        error!({ error: 'Skill claims require a new file upload for Ready for Feedback.' }, 422)
       end
 
       # if trigger supplied...
@@ -249,15 +249,13 @@ class TasksApi < Grape::API
                      task.reuse_existing_submission_for_feedback(current_user)
                    else
                      task.with_lock do
-                       changed = task.with_student_claims(current_user, params[:skill_claims]) do
-                         task.trigger_transition(
-                           trigger: params[:trigger],
-                           by_user: current_user,
-                           quality: params[:quality_pts],
-                           recursive_fix: params[:trigger_recursive_fix],
-                           check_feedback: true
-                         )
-                       end
+                       changed = task.trigger_transition(
+                         trigger: params[:trigger],
+                         by_user: current_user,
+                         quality: params[:quality_pts],
+                         recursive_fix: params[:trigger_recursive_fix],
+                         check_feedback: true
+                       )
                        raise ActiveRecord::Rollback unless changed
 
                        changed
@@ -269,9 +267,6 @@ class TasksApi < Grape::API
 
         if result.nil? && task.errors.any?
           error!({ error: task.errors.full_messages.to_sentence }, 403)
-        end
-        if result.nil? && params[:skill_claims].present?
-          error!({ error: 'The current task status does not allow this skill update.' }, 409)
         end
         if result.nil? && reuse_existing_submission
           error!({ error: 'This task cannot reuse its existing submission for feedback.' }, 409)
@@ -372,7 +367,8 @@ class TasksApi < Grape::API
                                   id: claim.id, skill_level_id: level.id, skill_id: level.skill_id,
                                   code: level.skill.code, name: level.skill.name, rank: level.rank,
                                   level_name: level.name, description: level.description,
-                                  justification: claim.justification, verified_at: claim.verified_by_id && claim.verified_at
+                                  justification: claim.justification, verified_at: claim.verified_by_id && claim.verified_at,
+                                  endorsed_at: claim.endorsed_at
                                 }
                               end
                             else
