@@ -803,6 +803,9 @@ class Task < ApplicationRecord
     when nil
       return nil
     when TaskStatus.ready_for_feedback
+      # A staff status change on a no-file task requeues the work the student already submitted.
+      return reuse_existing_submission_for_feedback(by_user) if reuse_skill_submission?(role)
+
       submit(by_user, test_submission: test_submission)
     when TaskStatus.assess_in_portfolio
       assess_in_portfolio(by_user, student_transition: student_transition, test_submission: test_submission)
@@ -878,7 +881,7 @@ class Task < ApplicationRecord
       role = task.role_for(by_user)
       role.in?([:tutor, :admin]) &&
         task.task_status != TaskStatus.ready_for_feedback &&
-        task.submission_date.present? && task.has_pdf &&
+        task.submission_date.present? && (task.upload_requirements.blank? || task.has_pdf) &&
         task.transition_assignment_allowed?(by_user, role, false)
     end
     return nil unless eligible
@@ -2262,6 +2265,10 @@ class Task < ApplicationRecord
 
   def student_skill_task?
     student_skill_selection_enabled? || skill_evidences.current.student_selected.exists?
+  end
+
+  def reuse_skill_submission?(role)
+    role.in?([:tutor, :admin]) && upload_requirements.blank? && submission_date.present? && skill_evidences.current.exists?
   end
 
   def student_transition_allowed?(target, test_submission:)

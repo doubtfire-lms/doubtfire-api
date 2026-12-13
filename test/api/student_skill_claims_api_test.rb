@@ -371,6 +371,41 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     assert_empty last_response_body.fetch('previous_claims')
   end
 
+  def test_tutor_returning_a_no_file_task_to_feedback_preserves_signed_claims
+    submit_claims
+    sign_off_claims
+    add_auth_header_for(user: @tutor)
+    put_json @path, { trigger: 'discuss' }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal TaskStatus.discuss, @task.reload.task_status
+    submitted_at = @task.submission_date
+    signed = @task.skill_evidences.current.order(:id).pluck(:id, :verified_by_id, :verified_at)
+
+    assert_no_difference ['TaskSubmission.count', 'SkillEvidence.count'] do
+      put_json @path, { trigger: 'ready_for_feedback' }
+      assert_equal 200, last_response.status, last_response_body
+    end
+
+    assert_equal TaskStatus.ready_for_feedback, @task.reload.task_status
+    assert_equal submitted_at, @task.submission_date
+    assert_equal signed, @task.skill_evidences.current.order(:id).pluck(:id, :verified_by_id, :verified_at)
+  end
+
+  def test_tutor_requeuing_pending_claims_still_requires_review
+    submit_claims
+    pending = @task.skill_evidences.current.unverified.ids.sort
+    add_auth_header_for(user: @tutor)
+    put_json @path, { trigger: 'working_on_it' }
+    assert_equal 200, last_response.status, last_response_body
+    put_json @path, { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal TaskStatus.ready_for_feedback, @task.reload.task_status
+    assert_equal pending, @task.skill_evidences.current.unverified.ids.sort
+
+    put_json @path, { trigger: 'discuss' }
+    assert_equal 403, last_response.status
+  end
+
   def test_resubmitting_from_discuss_requires_review_of_only_the_edited_explanation
     submit_claims
     sign_off_claims
