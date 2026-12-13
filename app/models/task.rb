@@ -1131,10 +1131,12 @@ class Task < ApplicationRecord
 
   def record_skill_evidence!(submitted_at = Time.zone.now)
     mappings = task_definition.task_definition_skill_mappings.reload.to_a
-    return if mappings.empty?
 
     SkillEvidence.transaction do
+      # A resubmission supersedes the previous evidence even when the last mapping was removed.
       skill_evidences.where(superseded_at: nil).find_each { |evidence| evidence.update!(superseded_at: submitted_at) }
+      next if mappings.empty?
+
       submission_key = SecureRandom.uuid
       mappings.each do |mapping|
         skill_evidences.create!(

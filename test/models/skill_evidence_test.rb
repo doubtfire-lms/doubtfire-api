@@ -31,6 +31,31 @@ class SkillEvidenceTest < ActiveSupport::TestCase
     assert_equal 2, @task.skill_evidences.count
   end
 
+  def test_resubmission_without_mappings_supersedes_previous_evidence_and_leaves_nothing_to_endorse
+    @task.create_submission_and_trigger_state_change(@task.student)
+    original = @task.skill_evidences.current.sole
+    @mapping.destroy!
+
+    @task.create_submission_and_trigger_state_change(@task.student)
+    @task.update!(task_status: TaskStatus.complete)
+
+    assert_empty @task.skill_evidences.current
+    assert_equal original, @task.skill_evidences.reload.sole
+    assert original.reload.superseded_at
+    assert_nil original.endorsed_at
+  end
+
+  def test_completion_without_resubmission_endorses_evidence_after_the_last_mapping_is_removed
+    @task.create_submission_and_trigger_state_change(@task.student)
+    original = @task.skill_evidences.current.sole
+    @mapping.destroy!
+
+    @task.update!(task_status: TaskStatus.complete)
+
+    assert_equal original, @task.skill_evidences.current.sole
+    assert original.reload.endorsed_at
+  end
+
   def test_completion_endorses_the_submitted_snapshot_even_after_mapping_changes
     @task.record_skill_evidence!
     @mapping.update!(skill_level: @level_two)
@@ -99,6 +124,18 @@ class SkillEvidenceTest < ActiveSupport::TestCase
     assert_equal @level_one, original.skill_level
     assert_equal @level_two, @task.skill_evidences.current.sole.skill_level
     assert_equal 2, @task.skill_evidences.count
+  end
+
+  def test_portfolio_resubmission_without_mappings_supersedes_previous_evidence
+    @task.task_definition.update!(assess_in_portfolio_only: true)
+    @task.create_submission_and_trigger_state_change(@task.student, true, nil, 'assess_in_portfolio')
+    original = @task.skill_evidences.current.sole
+    @mapping.destroy!
+
+    @task.create_submission_and_trigger_state_change(@task.student, true, nil, 'assess_in_portfolio')
+
+    assert_empty @task.skill_evidences.current
+    assert_equal @task.reload.file_uploaded_at, original.reload.superseded_at
   end
 
   def test_student_can_submit_portfolio_evidence_without_an_upload_requirement
