@@ -21,8 +21,13 @@ class CurriculumCsv
     @results = { success: [], ignored: [], errors: [] }
     @seen = {}
     rows = read_rows(path)
+    validate_import(rows)
+    return @results if @results[:errors].any?
+
     ApplicationRecord.transaction(requires_new: true) do
-      prepare_import
+      prepare_import(rows)
+      next if @results[:errors].any?
+
       # Allow rows to be reordered by a spreadsheet. Import parents before their children.
       rows.sort_by { |row| self.class::TYPES.index(row['row_type']) || self.class::TYPES.length }.each do |row|
         import_row(row)
@@ -37,6 +42,8 @@ class CurriculumCsv
   end
 
   private
+
+  def validate_import(_rows); end
 
   def read_rows(path)
     data = File.read(path, encoding: 'UTF-8').delete_prefix("\uFEFF")
@@ -64,17 +71,23 @@ class CurriculumCsv
   end
 
   def import_row(row)
-    summary = row.slice('row', 'row_type', 'course_code', 'unit_code', 'skill_code', 'rank')
-    raise InvalidRow, "Unknown row type '#{row['row_type']}'." unless self.class::TYPES.include?(row['row_type'])
+    with_row_errors(row) do |summary|
+      raise InvalidRow, "Unknown row type '#{row['row_type']}'." unless self.class::TYPES.include?(row['row_type'])
 
-    record = record_for(row)
-    if record.new_record? || record.changed?
-      message = record.new_record? ? 'Created' : 'Updated'
-      record.save!
-      @results[:success] << { row: summary, message: message }
-    else
-      @results[:ignored] << { row: summary, message: 'Unchanged' }
+      record = record_for(row)
+      if record.new_record? || record.changed?
+        message = record.new_record? ? 'Created' : 'Updated'
+        record.save!
+        @results[:success] << { row: summary, message: message }
+      else
+        @results[:ignored] << { row: summary, message: 'Unchanged' }
+      end
     end
+  end
+
+  def with_row_errors(row)
+    summary = row.slice('row', 'row_type', 'course_code', 'unit_code', 'skill_code', 'rank')
+    yield summary
   rescue InvalidRow, ActiveRecord::RecordInvalid => e
     @results[:errors] << { row: summary, message: "#{e.message} No changes were saved." }
   end

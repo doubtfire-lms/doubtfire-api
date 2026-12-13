@@ -154,6 +154,46 @@ class CompetencyCsvTest < ActiveSupport::TestCase
     assert_not UnitDefinition.exists?(code: %w[TEST202 TEST203], version: 'v1')
   end
 
+  def test_curriculum_import_reports_duplicate_rows_before_any_writes
+    data = CSV.generate do |csv|
+      csv << CourseCsv::HEADERS
+      csv << ['course', 'FOG', 'v1', nil, nil, 'Cloud Studies', nil, 'degree']
+      csv << ['group', 'FOG', 'v1', nil, nil, 'Weather', nil, nil, '01', 1]
+      csv << ['group', 'FOG', 'v1', nil, nil, 'Kites', nil, nil, '1', 1]
+      csv << ['unit', nil, nil, 'FOG101', 'v1', 'Reading Clouds']
+      csv << ['unit', nil, nil, 'fog101', 'v1', 'Reading Mist']
+      csv << ['placement', 'FOG', 'v1', 'FOG101', 'v1', nil, nil, nil, 'core']
+      csv << ['placement', 'FOG', 'v1', 'FOG101', 'v1', nil, nil, nil, '01']
+    end
+
+    assert_empty curriculum_writes_during_import(data)
+    result = last_response_body
+    assert_empty result.fetch('success')
+    errors = result.fetch('errors').map { |entry| [entry.fetch('row').fetch('row'), entry.fetch('message')] }
+    assert_equal [
+      [4, 'Duplicate of row 3. No changes were saved.'],
+      [6, 'Duplicate of row 5. No changes were saved.'],
+      [8, 'Duplicate of row 7. No changes were saved.']
+    ], errors
+  end
+
+  def test_curriculum_import_checks_for_existing_group_conflicts_before_any_writes
+    course = Course.create!(code: 'KITE', version: 'v1', kind: 'degree', name: 'Kite School')
+    course.course_unit_groups.create!(name: 'Paper Kites', position: 1)
+    duplicate = course.course_unit_groups.build(name: 'Fabric Kites', position: 1)
+    duplicate.save!(validate: false)
+    data = CSV.generate do |csv|
+      csv << CourseCsv::HEADERS
+      csv << ['unit', nil, nil, 'KITE101', 'v1', 'Paper Folding']
+      csv << ['placement', course.code, course.version, 'KITE101', 'v1', nil, nil, nil, '01']
+    end
+
+    assert_empty curriculum_writes_during_import(data)
+    error = last_response_body.fetch('errors').sole
+    assert_equal 3, error.fetch('row').fetch('row')
+    assert_includes error.fetch('message'), 'Multiple groups have position 1 in KITE.'
+  end
+
   def test_only_admins_can_transfer_curriculum_csvs
     add_auth_header_for(user: FactoryBot.create(:user, :convenor))
     [@url, '/api/courses/csv'].each do |url|
@@ -164,6 +204,16 @@ class CompetencyCsvTest < ActiveSupport::TestCase
   end
 
   private
+
+  def curriculum_writes_during_import(data)
+    writes = []
+    subscriber = lambda do |event|
+      sql = event.payload.fetch(:sql)
+      writes << sql if sql.match?(/\A(?:INSERT|UPDATE|DELETE)\b/i) && sql.match?(/\b(?:courses|unit_definitions|course_unit_groups)\b/i)
+    end
+    ActiveSupport::Notifications.subscribed(subscriber, 'sql.active_record') { upload('/api/courses/csv', data) }
+    writes
+  end
 
   def download(url)
     get url

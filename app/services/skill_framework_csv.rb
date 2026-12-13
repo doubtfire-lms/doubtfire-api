@@ -24,7 +24,7 @@ class SkillFrameworkCsv < CurriculumCsv
     end
   end
 
-  def prepare_import
+  def prepare_import(_rows)
     @framework.lock!
     @skills = @framework.skills.includes(:skill_levels).index_by { |skill| skill.code.downcase }
   end

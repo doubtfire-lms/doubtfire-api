@@ -58,6 +58,19 @@ class CompetenciesApiTest < ActiveSupport::TestCase
     assert_equal ['Ground handling', 'Check the bridle', 2], level.reload.attributes.values_at('name', 'description', 'rank')
   end
 
+  def test_group_positions_are_unique_within_a_course
+    add_auth_header_for(user: FactoryBot.create(:user, :admin))
+    course = Course.create!(code: 'MIST', version: 'v1', kind: 'degree', name: 'Mist School')
+    course.course_unit_groups.create!(name: 'Spray', position: 0)
+    group = course.course_unit_groups.create!(name: 'Steam', position: 1)
+
+    put_json "/api/courses/#{course.id}/unit_groups/#{group.id}", { unit_group: { position: 0 } }
+
+    assert_equal 422, last_response.status, last_response_body
+    assert_includes last_response_body.fetch('error'), 'Position has already been taken'
+    assert_equal 1, group.reload.position
+  end
+
   def test_student_cannot_create_a_framework
     add_auth_header_for(user: FactoryBot.create(:user, :student))
 

@@ -391,8 +391,10 @@ class CompetenciesApi < Grape::API
     require_competency_admin!
     course = Course.find(params[:id])
     attributes = params[:unit_group].slice(:name, :min_units)
-    position = (course.course_unit_groups.maximum(:position) || -1) + 1
-    save_catalog_record!(course.course_unit_groups.build(position: position), attributes)
+    course.with_lock do
+      position = (course.course_unit_groups.maximum(:position) || -1) + 1
+      save_catalog_record!(course.course_unit_groups.build(position: position), attributes)
+    end
     course_data(course.reload)
   end
 
@@ -407,7 +409,9 @@ class CompetenciesApi < Grape::API
   put '/courses/:id/unit_groups/:group_id' do
     require_competency_admin!
     course = Course.find(params[:id])
-    save_catalog_record!(find_unit_group!(course, params[:group_id]), params[:unit_group].slice(:name, :min_units, :position))
+    course.with_lock do
+      save_catalog_record!(find_unit_group!(course, params[:group_id]), params[:unit_group].slice(:name, :min_units, :position))
+    end
     course_data(course.reload)
   end
 

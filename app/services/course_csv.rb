@@ -5,7 +5,20 @@
 class CourseCsv < CurriculumCsv
   HEADERS = %w[row_type course_code course_version unit_code unit_version name description kind
                group_position min_units framework_code framework_version skill_code rank].freeze
-  TYPES = %w[course unit framework group placement course_skill unit_skill].freeze
+  COURSE_KEY = %w[course_code course_version].freeze
+  UNIT_KEY = %w[unit_code unit_version].freeze
+  FRAMEWORK_KEY = %w[framework_code framework_version].freeze
+  SKILL_KEY = (FRAMEWORK_KEY + %w[skill_code]).freeze
+  ROW_KEYS = {
+    'course' => COURSE_KEY,
+    'unit' => UNIT_KEY,
+    'framework' => COURSE_KEY + FRAMEWORK_KEY,
+    'group' => COURSE_KEY + %w[group_position],
+    'placement' => COURSE_KEY + UNIT_KEY,
+    'course_skill' => COURSE_KEY + SKILL_KEY,
+    'unit_skill' => UNIT_KEY + SKILL_KEY
+  }.freeze
+  TYPES = ROW_KEYS.keys.freeze
 
   private
 
@@ -49,11 +62,41 @@ class CourseCsv < CurriculumCsv
                         skill_code: target.skill.code, rank: target.skill_level.rank)
   end
 
-  def prepare_import
+  def validate_import(rows)
+    rows.each do |row|
+      with_row_errors(row) do
+        type = row['row_type']
+        columns = ROW_KEYS[type]
+        raise InvalidRow, "Unknown row type '#{type}'." unless columns
+
+        key = row.values_at(*columns).map { |value| value&.rstrip&.downcase }
+        key[-1] = number(row, 'group_position', minimum: 0) if type == 'group'
+        unique_row!(row, *key)
+      end
+    end
+  end
+
+  def prepare_import(rows)
+    group_rows = rows.select do |row|
+      row['row_type'] == 'group' ||
+        (row['row_type'] == 'placement' && row['group_position'].present? && row['group_position'] != 'core')
+    end
+    course_keys = group_rows.map { |row| row.values_at(*COURSE_KEY) }.uniq
+    # Group edits in the API use the same course lock.
+    Course.where(%i[code version] => course_keys).order(:id).lock.load if course_keys.any?
+
     @courses = Course.includes(:course_frameworks, :course_unit_groups, :course_unit_definitions, :course_skill_requirements)
                      .index_by { |record| [record.code, record.version] }
     @units = UnitDefinition.includes(:unit_definition_skill_requirements).index_by { |record| [record.code, record.version] }
     @frameworks = SkillFramework.includes(skills: :skill_levels).index_by { |record| [record.code, record.version] }
+
+    group_rows.each do |row|
+      with_row_errors(row) do
+        position = number(row, 'group_position', minimum: 0)
+        course = @courses[row.values_at(*COURSE_KEY)]
+        existing_group(course, position) if course
+      end
+    end
   end
 
   def record_for(row)
@@ -63,7 +106,6 @@ class CourseCsv < CurriculumCsv
     when 'framework'
       course = lookup(@courses, row, 'course')
       framework = lookup(@frameworks, row, 'framework')
-      unique_row!(row, course.id, framework.id)
       course.course_frameworks.detect { |link| link.skill_framework_id == framework.id } ||
         course.course_frameworks.build(skill_framework: framework)
     when 'group'
@@ -86,7 +128,6 @@ class CourseCsv < CurriculumCsv
   def definition_for(row)
     type = row['row_type']
     code, version = row.values_at("#{type}_code", "#{type}_version")
-    unique_row!(row, code, version)
     if type == 'course'
       record = @courses[[code, version]] ||= Course.new(code: code, version: version)
       record.kind = row['kind'] if row['kind'].present?
@@ -102,7 +143,6 @@ class CourseCsv < CurriculumCsv
   def group_for(row)
     course = lookup(@courses, row, 'course')
     position = number(row, 'group_position', minimum: 0)
-    unique_row!(row, course.id, position)
     group = existing_group(course, position) || course.course_unit_groups.build(position: position)
     group.name = row['name'] if row['name'].present?
     group.min_units = number(row, 'min_units') if row['min_units'].present?
@@ -119,7 +159,6 @@ class CourseCsv < CurriculumCsv
   def placement_for(row)
     course = lookup(@courses, row, 'course')
     unit = lookup(@units, row, 'unit')
-    unique_row!(row, course.id, unit.id)
     placement = course.course_unit_definitions.detect { |item| item.unit_definition_id == unit.id } ||
                 course.course_unit_definitions.build(unit_definition: unit)
     if row['group_position'] == 'core'
@@ -148,7 +187,6 @@ class CourseCsv < CurriculumCsv
       owner = lookup(@units, row, 'unit')
       requirements = owner.unit_definition_skill_requirements
     end
-    unique_row!(row, owner.id, skill.id)
     requirement = requirements.detect { |item| item.skill_id == skill.id } || requirements.build(skill: skill)
     requirement.skill_level = level
     requirement
