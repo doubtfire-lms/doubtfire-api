@@ -71,6 +71,21 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     assert_equal 2, last_response_body.fetch('skill_claims').size
   end
 
+  def test_project_progress_distinguishes_student_claims_from_previous_task_mappings
+    upload_files('ready_for_feedback', [@claims.last])
+    assert_equal 201, last_response.status, last_response_body
+    @definition.task_definition_skill_mappings.destroy_all
+
+    get "/api/projects/#{@task.project_id}/skill_progress"
+    assert_equal 200, last_response.status, last_response_body
+    progress = last_response_body.fetch('tasks').sole
+    assert_empty progress.fetch('skills')
+    evidence = progress.fetch('evidence').index_by { |row| row.fetch('id') }
+    assert_equal false, evidence.fetch(@base.id).fetch('student_selected')
+    assert_equal true, evidence.fetch(@extra.id).fetch('student_selected')
+    assert_not evidence.fetch(@extra.id).key?('justification')
+  end
+
   def test_unit_suggestions_include_other_tasks_even_without_a_unit_definition
     other_task = FactoryBot.create(:task_definition, unit: @task.unit, outcome_count: 0)
     other_task.task_definition_skill_mappings.create!(skill: @extra.skill, skill_level: @extra)

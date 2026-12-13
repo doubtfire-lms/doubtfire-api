@@ -34,7 +34,12 @@ module SkillProgressHelpers
       status: task&.status&.to_s,
       skills: mappings.map { |row| requirement_data(row) },
       evidence: evidence.map do |row|
-        requirement_data(row).merge(evidence_id: row.id, submitted_at: row.submitted_at, endorsed_at: row.endorsed_at)
+        requirement_data(row).merge(
+          evidence_id: row.id,
+          student_selected: !row.justification.nil?,
+          submitted_at: row.submitted_at,
+          endorsed_at: row.endorsed_at
+        )
       end
     }
   end
