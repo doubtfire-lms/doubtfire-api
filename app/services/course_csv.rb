@@ -94,6 +94,9 @@ class CourseCsv < CurriculumCsv
       record = @units[[code, version]] ||= UnitDefinition.new(code: code, version: version)
     end
     update_details(record, row)
+    # Check existing unit names even when the CSV repeats the saved values.
+    record.validate! if type == 'unit' && !record.changed?
+    record
   end
 
   def group_for(row)

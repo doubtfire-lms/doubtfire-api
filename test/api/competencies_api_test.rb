@@ -49,7 +49,7 @@ class CompetenciesApiTest < ActiveSupport::TestCase
   def test_assigning_a_unit_definition_persists_after_reloading_the_offering
     unit = FactoryBot.create(:unit, with_students: false, task_count: 0, outcome_count: 0)
     legacy = UnitDefinition.create!(code: unit.code, name: unit.name, version: 'legacy')
-    target = UnitDefinition.create!(code: unit.code, name: 'Programming foundations', version: '2027-S1')
+    target = UnitDefinition.create!(code: unit.code, name: 'Cloud Origami: Folding Fog', version: '2027-S1')
     unit.update!(unit_definition: legacy)
     another_offering = FactoryBot.create(:unit, code: unit.code, unit_definition: target,
                                                 with_students: false, task_count: 0, outcome_count: 0)

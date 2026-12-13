@@ -115,7 +115,7 @@ class CompetencyCsvTest < ActiveSupport::TestCase
       csv << ['course', 'DEG', 'v1', nil, nil, 'Degree', nil, 'degree']
       csv << ['group', 'DEG', 'v1', nil, nil, 'Electives', nil, nil, 0, 1]
       csv << ['framework', 'DEG', 'v1', nil, nil, nil, nil, nil, nil, nil, 'CSVTEST', '9']
-      csv << ['unit', nil, nil, 'TEST101', 'v1', 'New unit']
+      csv << ['unit', nil, nil, 'TEST101', 'v1', 'Pocket Weather: Bottling Clouds']
     end
 
     upload('/api/courses/csv', data.sub('PROG,2', 'PROG,99'))
@@ -128,7 +128,30 @@ class CompetencyCsvTest < ActiveSupport::TestCase
     course = Course.find_by!(code: 'DEG', version: 'v1')
     assert_equal @level, course.course_skill_requirements.sole.skill_level
     assert_equal @level, course.unit_definitions.sole.unit_definition_skill_requirements.sole.skill_level
+    assert_equal 'Pocket Weather: Bottling Clouds', course.unit_definitions.sole.name
     assert_equal 'Electives', course.course_unit_definitions.sole.course_unit_group.name
+  end
+
+  def test_curriculum_import_reports_invalid_new_and_existing_unit_names
+    existing = UnitDefinition.new(code: 'TEST201', version: 'v1', name: 'Clouds, Fog and Mist')
+    existing.save!(validate: false)
+    data = CSV.generate do |csv|
+      csv << CourseCsv::HEADERS
+      csv << ['unit', nil, nil, 'TEST202', 'v1', 'Pocket Weather: Collecting Dew']
+      csv << ['unit', nil, nil, existing.code, existing.version, existing.name]
+      csv << ['unit', nil, nil, 'TEST203', 'v1', 'Cloud Origami; Folding Fog']
+    end
+
+    upload('/api/courses/csv', data)
+
+    result = last_response_body
+    assert_empty result.fetch('success')
+    errors = result.fetch('errors')
+    invalid_rows = errors.map { |entry| entry.fetch('row').values_at('row', 'unit_code') }
+    assert_equal [[3, 'TEST201'], [4, 'TEST203']], invalid_rows.sort
+    errors.each { |entry| assert_includes entry.fetch('message'), 'Name contains unsupported characters' }
+    assert_equal 'Clouds, Fog and Mist', existing.reload.name
+    assert_not UnitDefinition.exists?(code: %w[TEST202 TEST203], version: 'v1')
   end
 
   def test_only_admins_can_transfer_curriculum_csvs

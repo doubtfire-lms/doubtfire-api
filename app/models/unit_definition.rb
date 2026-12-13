@@ -5,6 +5,7 @@ class UnitDefinition < ApplicationRecord
   has_many :courses, through: :course_unit_definitions
 
   validates :code, :name, :version, presence: true
+  validates :name, allowed_characters: { type: :unit_name }
   validates :version, uniqueness: { scope: :code }
   validate :linked_code_cannot_change, if: -> { will_save_change_to_code? && units.exists? }
 
