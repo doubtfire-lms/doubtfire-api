@@ -867,6 +867,7 @@ class UnitModelTest < ActiveSupport::TestCase
 
   test 'unit and task titles allow common teaching title punctuation' do
     assert FactoryBot.build(:unit, name: 'C# for Beginners (Part 1)').valid?
+    assert FactoryBot.build(:unit, name: 'Moon Gardening 101: Growing Lettuce').valid?
     assert FactoryBot.build(:task_definition, unit: @unit, name: 'Hyphenated-Task #1 (Core)').valid?
     assert FactoryBot.build(:task_definition, unit: @unit, name: 'P1.1 - Hello World').valid?
     assert FactoryBot.build(:task_definition, unit: @unit, name: "Student's Task").valid?
@@ -876,7 +877,7 @@ class UnitModelTest < ActiveSupport::TestCase
   end
 
   test 'unit and task titles reject unsupported punctuation' do
-    ['={', '=2+2', '@command', 'Unit=Name', 'Unit@Name'].each do |value|
+    ['={', '=2+2', '@command', 'Unit=Name', 'Unit@Name', 'Design, Testing', 'Design; Testing'].each do |value|
       unit = FactoryBot.build(:unit, name: value)
       task_definition = FactoryBot.build(:task_definition, unit: @unit, name: value)
 
