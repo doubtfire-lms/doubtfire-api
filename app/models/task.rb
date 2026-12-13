@@ -1906,7 +1906,8 @@ class Task < ApplicationRecord
         end
 
         # The upload already visits each group member, so do not propagate the transition again.
-        trigger_transition trigger: trigger, by_user: user, group_transition: group_task?, test_submission: test_submission
+        transitioned = trigger_transition(trigger: trigger, by_user: user, group_transition: group_task?, test_submission: test_submission)
+        record_skill_evidence!(file_uploaded_at) if transitioned && need_help? && !test_submission
       end
 
       # Destroy the links to ensure we test new files

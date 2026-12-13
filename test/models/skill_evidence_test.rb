@@ -107,6 +107,32 @@ class SkillEvidenceTest < ActiveSupport::TestCase
     assert_equal 1, @task.skill_evidences.current.count
   end
 
+  def test_reusing_a_need_help_upload_preserves_its_skill_snapshot
+    @task.create_submission_and_trigger_state_change(@task.student)
+    previous = @task.skill_evidences.current.sole
+    @mapping.update!(skill_level: @level_two)
+
+    assert @task.trigger_transition(trigger: 'need_help', by_user: @task.student)
+    assert_equal previous, @task.skill_evidences.current.sole
+
+    @task.create_submission_and_trigger_state_change(@task.student, true, nil, 'need_help')
+    evidence = @task.skill_evidences.current.sole
+    assert_equal @level_two, evidence.skill_level
+    assert_equal @task.reload.file_uploaded_at, evidence.submitted_at
+    assert_equal evidence.submitted_at, previous.reload.superseded_at
+    assert_nil evidence.endorsed_at
+
+    @mapping.update!(skill_level: @level_one)
+    @task.stub(:has_pdf, true) do
+      assert @task.reuse_existing_submission_for_feedback(@task.unit.main_convenor_user)
+    end
+
+    @task.update!(task_status: TaskStatus.complete)
+
+    assert_equal evidence, @task.skill_evidences.current.sole
+    assert evidence.reload.endorsed_at
+  end
+
   def test_portfolio_upload_captures_the_mapping_at_submission_without_endorsing_it
     @task.task_definition.update!(assess_in_portfolio_only: true)
     @task.create_submission_and_trigger_state_change(@task.student, true, nil, 'assess_in_portfolio')
