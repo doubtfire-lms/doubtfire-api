@@ -3,7 +3,10 @@
 namespace :db do
   desc 'Seed (or refresh) the Bachelor of IT courses and unit definitions from lib/assets/courses/bit_course_design.json'
   task seed_bit_courses: [:skip_prod, :environment] do
-    data = JSON.parse(Rails.root.join('lib/assets/courses/bit_course_design.json').read)
+    design_path = Rails.root.join('lib/assets/courses/bit_course_design.json')
+    abort "BIT course design file is missing at #{design_path}." unless design_path.file?
+
+    data = JSON.parse(design_path.read)
     framework = SkillFramework.find_by(code: 'SFIA', version: 'Version 9')
     abort 'SFIA Version 9 is missing; run rails db:seed_sfia first.' unless framework
 
