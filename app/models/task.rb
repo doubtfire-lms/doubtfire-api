@@ -182,6 +182,7 @@ class Task < ApplicationRecord
 
   validate :prevent_complete_if_assess_in_portfolio_only
   validate :prevent_complete_if_requires_discussion
+  validate :require_verified_skill_claims, if: :will_save_change_to_task_status_id?
   validate :prevent_feedback_exceeed_if_assess_in_portfolio_enabled
   validate :prevent_time_exceeed_if_assess_in_portfolio_enabled
 
@@ -198,6 +199,14 @@ class Task < ApplicationRecord
        !has_discussed_in_class_comment? && !discussion_confirmed_for_transition
       errors.add(:task_status, "cannot be 'complete' until task has been discussed in class")
     end
+  end
+
+  def require_verified_skill_claims(target = task_status)
+    return true unless [TaskStatus.discuss, TaskStatus.complete].include?(target)
+    return true unless skill_evidences.current.unverified.exists?
+
+    errors.add(:base, 'You must review the student-selected skills first.')
+    false
   end
 
   def prevent_feedback_exceeed_if_assess_in_portfolio_enabled
@@ -779,19 +788,16 @@ class Task < ApplicationRecord
 
     return nil if role.nil?
 
+    status = TaskStatus.status_for_name(trigger)
     student_transition = role.in?([:student, :group_member])
-    if student_transition
-      return nil if task_definition.staff_managed_task
-      return nil if task_definition.restrict_status_updates && task_status.in?(TaskStatus.staff_assigned_statuses)
-      return nil if task_submission_closed?
-    end
+    return nil if student_transition && !student_transition_allowed?(status, test_submission: test_submission)
 
     return nil unless transition_assignment_allowed?(by_user, role, system_transition)
     #
     # State transitions based upon the trigger
     #
 
-    status = TaskStatus.status_for_name(trigger)
+    return nil unless require_verified_skill_claims(status)
 
     case status
     when nil
@@ -804,8 +810,7 @@ class Task < ApplicationRecord
       add_status_comment(by_user, status)
       engage status
     else
-      # Only tutors can perform these actions
-      if role == :tutor
+      if assessment_transition_allowed?(by_user, role, status)
         if status == TaskStatus.complete && task_definition.requires_discussion &&
            !has_discussed_in_class_comment? && !discussion_confirmed_for_transition
           return nil
@@ -823,7 +828,7 @@ class Task < ApplicationRecord
 
           if [TaskStatus.fix_and_resubmit, TaskStatus.redo].include?(status) &&
              !has_recent_manual_feedback_from_tutor?(by_user)
-            errors.add(:task_status, "cannot be moved to '#{status.name}' until feedback has been given")
+            errors.add(:base, 'Before returning this submission, tell the student what they need to change.')
             return nil
           end
         end
@@ -852,7 +857,6 @@ class Task < ApplicationRecord
           add_status_comment(by_user, status)
         end
       else
-        # Attempt to move to tutor state by non-tutor
         return nil
       end
     end
@@ -909,10 +913,11 @@ class Task < ApplicationRecord
   end
 
   def has_recent_manual_feedback_from_tutor?(tutor)
+    claimed_at = skill_evidences.current.student_selected.maximum(:submitted_at)
     comments
       .where(content_type: %w[text audio image pdf discussion])
       .where(user: tutor)
-      .where('created_at >= ?', 10.minutes.ago)
+      .where('created_at >= ?', [10.minutes.ago, claimed_at].compact.max)
       .where.not("COALESCE(comment, '') LIKE ?", '**Automated Message:%')
       .exists?
   end
@@ -1078,12 +1083,16 @@ class Task < ApplicationRecord
     end
   end
 
-  def submitted_before_due?
+  def submitted_before_due?(submitted_at = submission_date)
     return true if due_date.blank?
 
     # When using flexible dates, we need to check against the deadline
     check_date = unit.allow_flexible_dates ? max_date_with_spec_con_days : due_date
-    to_same_day_anywhere_on_earth(check_date) >= self.submission_date
+    to_same_day_anywhere_on_earth(check_date) >= submitted_at
+  end
+
+  def feedback_available?(submitted_at = Time.current)
+    task_status_id == TaskStatus.ready_for_feedback.id || submitted_before_due?(submitted_at)
   end
 
   #
@@ -1098,9 +1107,11 @@ class Task < ApplicationRecord
     add_status_comment(by_user, TaskStatus.ready_for_feedback)
 
     # If it is submitted before the due date, or student has already made a submission before the due date
-    if submitted_before_due? || self.task_status == TaskStatus.ready_for_feedback
+    if feedback_available?(submission_date)
       self.task_status = TaskStatus.ready_for_feedback
     else
+      # A deadline can pass while the student has the form open. Still accept the work.
+      @student_claims = nil
       if unit.mark_late_submissions_as_assess_in_portfolio || task_definition.assess_in_portfolio_only
         assess TaskStatus.assess_in_portfolio, by_user
       else
@@ -1129,21 +1140,72 @@ class Task < ApplicationRecord
     end
   end
 
+  def with_student_claims(user, claims)
+    return yield if claims.nil? || claims == []
+
+    unless user == student && student_skill_selection_enabled?
+      raise SkillEvidence::InvalidClaim, 'Student skill claims are unavailable for this task.'
+    end
+
+    @student_claims = claims
+    result = yield
+    raise SkillEvidence::InvalidClaim, 'Skill claims require a new submission.' if @student_claims
+
+    result
+  ensure
+    @student_claims = nil
+  end
+
+  def can_review_skill_claims?(reviewer)
+    reviewer.present? && reviewer.id != project.user_id && AuthorisationHelpers.authorise?(reviewer, project, :assess) &&
+      transition_assignment_allowed?(reviewer, role_for(reviewer), false)
+  end
+
+  def verify_skill_claims!(reviewer, evidence_ids)
+    with_lock do
+      unless can_review_skill_claims?(reviewer)
+        raise SkillEvidence::ReviewNotPermitted, 'You do not have permission to verify this submission.'
+      end
+
+      pending = skill_evidences.current.unverified.to_a
+      if fix_and_resubmit? || redo? || pending.empty? || pending.map(&:id).sort != evidence_ids.sort
+        raise SkillEvidence::InvalidClaim, 'The checklist does not match the current submission. Review the latest skills and try again.'
+      end
+
+      verified_at = Time.current
+      pending.each { |claim| claim.update!(verified_by: reviewer, verified_at: verified_at) }
+      verified_at
+    end
+  end
+
   def record_skill_evidence!(submitted_at = Time.zone.now)
-    mappings = task_definition.task_definition_skill_mappings.reload.to_a
+    if @student_claims && !ready_for_feedback?
+      raise SkillEvidence::InvalidClaim, 'Choose Ready for Feedback to change your skill claims.'
+    end
+
+    mappings = task_definition.task_definition_skill_mappings.includes(:skill_level).to_h { |row| [row.skill_id, row.skill_level] }
+    claims = @student_claims ? SkillEvidence.student_claims(@student_claims, mappings, project) : {}
+    @student_claims = nil
+    snapshot = mappings.transform_values { |level| { skill_level: level } }.merge(claims)
 
     SkillEvidence.transaction do
-      # A resubmission supersedes the previous evidence even when the last mapping was removed.
-      skill_evidences.where(superseded_at: nil).find_each { |evidence| evidence.update!(superseded_at: submitted_at) }
-      next if mappings.empty?
+      previous = skill_evidences.where(superseded_at: nil).to_a
+      previous_claims = previous.select { |row| row.archived_at.nil? && row.justification.present? }.index_by(&:skill_level_id)
+      # Help, portfolio and late uploads must not silently remove a student's claims.
+      next if previous_claims.any? && !ready_for_feedback?
+
+      previous.each { |evidence| evidence.update!(superseded_at: submitted_at) }
+      # Resubmitting while awaiting feedback can leave the status unchanged.
+      if claims.any? || previous_claims.any?
+        ActiveRecord.after_all_transactions_commit { TaskChannel.broadcast_event(self, 'skill_claims_changed') }
+      end
+      next if snapshot.empty?
 
       submission_key = SecureRandom.uuid
-      mappings.each do |mapping|
-        skill_evidences.create!(
-          skill_level: mapping.skill_level,
-          submission_key: submission_key,
-          submitted_at: submitted_at
-        )
+      snapshot.each_value do |attributes|
+        evidence = skill_evidences.build(attributes.merge(submission_key: submission_key, submitted_at: submitted_at))
+        evidence.retain_verification_from(previous_claims[evidence.skill_level_id])
+        evidence.save!
       end
     end
   end
@@ -1895,11 +1957,13 @@ class Task < ApplicationRecord
       reload
     else
       self.file_uploaded_at = Time.zone.now
-      if self.task_status != TaskStatus.ready_for_feedback || self.submission_date.nil?
-        self.submission_date = Time.zone.now
-      end
+      files_only = trigger == 'reupload_evidence'
+      self.submission_date = file_uploaded_at unless files_only || (ready_for_feedback? && submission_date)
 
-      unless task_submission_closed?
+      # Only a new feedback request can reopen a reviewed submission.
+      closed = task_submission_closed?
+      reopen = closed && trigger == 'ready_for_feedback' && !test_submission && student_skill_task?
+      if !files_only && (!closed || reopen)
         # Carry the submitter's extension into each member's submission before checking the deadline.
         if initial_task && %w[ready_for_feedback assess_in_portfolio].include?(trigger)
           self.extensions = [extensions, initial_task.extensions].max
@@ -1907,6 +1971,9 @@ class Task < ApplicationRecord
 
         # The upload already visits each group member, so do not propagate the transition again.
         transitioned = trigger_transition(trigger: trigger, by_user: user, group_transition: group_task?, test_submission: test_submission)
+        if !transitioned && !test_submission && student_skill_task?
+          raise SkillEvidence::InvalidClaim, 'This task does not allow a new submission.'
+        end
         record_skill_evidence!(file_uploaded_at) if transitioned && need_help? && !test_submission
       end
 
@@ -1932,6 +1999,10 @@ class Task < ApplicationRecord
     end
 
     submission_lock_target.with_lock do
+    if trigger == 'reupload_evidence' && (!submitted_status? || (file_uploaded_at.nil? && !has_pdf))
+      ui.error!({ 'error' => 'There is no submitted work to replace.' }, 409)
+    end
+
     # Ensure there is not a submission already in process
     if processing_pdf?
       ui.error!({ 'error' => 'A submission is already being processed. Please wait for the current submission process to complete.' }, 403)
@@ -2184,6 +2255,31 @@ class Task < ApplicationRecord
   end
 
   private
+
+  def student_skill_selection_enabled?
+    task_definition.allow_student_skill_selection? && !group_task? && !task_definition.staff_managed_task?
+  end
+
+  def student_skill_task?
+    student_skill_selection_enabled? || skill_evidences.current.student_selected.exists?
+  end
+
+  def student_transition_allowed?(target, test_submission:)
+    return false if task_definition.staff_managed_task
+    return false if task_definition.restrict_status_updates && task_status.in?(TaskStatus.staff_assigned_statuses)
+    return true unless task_submission_closed?
+    return false if test_submission || target != TaskStatus.ready_for_feedback || !student_skill_task?
+
+    upload_requirements.blank? || will_save_change_to_file_uploaded_at?
+  end
+
+  def assessment_transition_allowed?(user, role, status)
+    return true if role == :tutor
+
+    # An administrator can assess a project without a tutor role in the unit.
+    [TaskStatus.discuss, TaskStatus.complete, TaskStatus.fix_and_resubmit].include?(status) &&
+      can_review_skill_claims?(user) && skill_evidences.current.student_selected.exists?
+  end
 
   def assess_in_portfolio(by_user, student_transition:, test_submission:)
     Task.transaction do

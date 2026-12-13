@@ -8,6 +8,14 @@ class CompetenciesApi < Grape::API
   before { authenticated? }
 
   helpers do
+    params :claim_limits do
+      optional :student_claim_cap, type: Integer, desc: 'First level students cannot claim'
+      optional :student_skill_caps, type: Array do
+        requires :skill_id, type: Integer
+        requires :cap, type: Integer
+      end
+    end
+
     def require_competency_admin!
       error!({ error: 'Only administrators can manage competency curricula' }, 403) unless current_user.has_admin_capability?
     end
@@ -129,8 +137,44 @@ class CompetenciesApi < Grape::API
       end
     end
 
+    def claim_limits_data(record)
+      {
+        student_claim_cap: record.student_claim_cap,
+        student_skill_caps: record.student_skill_caps.map { |entry| { skill_id: entry.skill_id, cap: entry.cap } }
+      }
+    end
+
+    def student_skill_suggestions(unit, user_id)
+      mapped = TaskDefinitionSkillMapping.where(task_definition: unit.task_definitions).distinct.pluck(:skill_id)
+      definition = unit.unit_definition
+      return { unit_skill_ids: mapped, course_skill_ids: [] } unless definition
+
+      unit_skill_ids = mapped | definition.unit_definition_skill_requirements.pluck(:skill_id)
+      enrolled = definition.courses.joins(:course_enrolments).where(course_enrolments: { user_id: user_id })
+      course_skill_ids = CourseSkillRequirement.where(course: enrolled).distinct.pluck(:skill_id)
+      { unit_skill_ids: unit_skill_ids, course_skill_ids: course_skill_ids - unit_skill_ids }
+    end
+
+    def replace_skill_caps!(record, rows)
+      return if rows.nil?
+
+      skill_ids = rows.map { |row| row[:skill_id] }
+      if skill_ids.uniq.length != skill_ids.length || Skill.where(id: skill_ids).count != skill_ids.length
+        record.errors.add(:student_skill_caps, 'must reference distinct existing skills')
+        raise ActiveRecord::RecordInvalid, record
+      end
+
+      existing = record.student_skill_caps.index_by(&:skill_id)
+      rows.each do |row|
+        entry = existing.delete(row[:skill_id]) || record.student_skill_caps.build(skill_id: row[:skill_id])
+        entry.update!(cap: row[:cap]) if entry.new_record? || entry.cap != row[:cap]
+      end
+      existing.each_value(&:destroy!)
+    end
+
     def course_data(course)
       {
+        **claim_limits_data(course),
         id: course.id,
         code: course.code,
         name: course.name,
@@ -157,6 +201,7 @@ class CompetenciesApi < Grape::API
 
     def unit_definition_data(definition)
       {
+        **claim_limits_data(definition),
         id: definition.id,
         code: definition.code,
         name: definition.name,
@@ -317,7 +362,8 @@ class CompetenciesApi < Grape::API
   desc 'List courses for curriculum administration'
   get '/courses' do
     require_competency_admin!
-    Course.preload(:skill_frameworks, :course_unit_groups, :course_unit_definitions, course_skill_requirements: { skill_level: :skill })
+    Course.preload(:skill_frameworks, :course_unit_groups, :course_unit_definitions, :student_skill_caps,
+                   course_skill_requirements: { skill_level: :skill })
           .order(:code, :version).map { |course| course_data(course) }
   end
 
@@ -343,6 +389,7 @@ class CompetenciesApi < Grape::API
       requires :name, type: String
       requires :version, type: String
       requires :kind, type: String
+      use :claim_limits
       optional :description, type: String
       optional :framework_ids, type: Array[Integer]
       optional :skill_level_ids, type: Array[Integer]
@@ -352,7 +399,8 @@ class CompetenciesApi < Grape::API
     require_competency_admin!
     attributes = params[:course]
     course = Course.transaction do
-      record = Course.create!(attributes.slice(:code, :name, :version, :kind, :description))
+      record = Course.create!(attributes.slice(:code, :name, :version, :kind, :description, :student_claim_cap))
+      replace_skill_caps!(record, attributes[:student_skill_caps])
       record.skill_framework_ids = attributes[:framework_ids] || []
       replace_requirements!(record, :course_skill_requirements, attributes[:skill_level_ids] || [])
       record
@@ -367,6 +415,7 @@ class CompetenciesApi < Grape::API
       optional :name, type: String
       optional :version, type: String
       optional :kind, type: String
+      use :claim_limits
       optional :description, type: String
       optional :framework_ids, type: Array[Integer]
       optional :skill_level_ids, type: Array[Integer]
@@ -385,7 +434,8 @@ class CompetenciesApi < Grape::API
         end
         course.skill_framework_ids = framework_ids
       end
-      course.update!(attributes.slice(:code, :name, :version, :kind, :description))
+      course.update!(attributes.slice(:code, :name, :version, :kind, :description, :student_claim_cap))
+      replace_skill_caps!(course, attributes[:student_skill_caps])
       if attributes.key?(:skill_level_ids)
         replace_requirements!(course, :course_skill_requirements, attributes[:skill_level_ids])
       end
@@ -461,13 +511,14 @@ class CompetenciesApi < Grape::API
   desc 'List unit definition versions'
   get '/unit_definitions' do
     require_competency_admin!
-    UnitDefinition.preload(unit_definition_skill_requirements: { skill_level: :skill })
+    UnitDefinition.preload(:student_skill_caps, unit_definition_skill_requirements: { skill_level: :skill })
                   .order(:code, :version).map { |definition| unit_definition_data(definition) }
   end
 
   desc 'Create a unit definition version'
   params do
     requires :unit_definition, type: Hash do
+      use :claim_limits
       requires :code, type: String
       requires :name, type: String
       requires :version, type: String
@@ -479,7 +530,8 @@ class CompetenciesApi < Grape::API
     require_competency_admin!
     attributes = params[:unit_definition]
     definition = UnitDefinition.transaction do
-      record = UnitDefinition.create!(attributes.slice(:code, :name, :version, :description))
+      record = UnitDefinition.create!(attributes.slice(:code, :name, :version, :description, :student_claim_cap))
+      replace_skill_caps!(record, attributes[:student_skill_caps])
       replace_requirements!(record, :unit_definition_skill_requirements, attributes[:skill_level_ids] || [])
       record
     end
@@ -489,6 +541,7 @@ class CompetenciesApi < Grape::API
   desc 'Update a unit definition version'
   params do
     requires :unit_definition, type: Hash do
+      use :claim_limits
       optional :code, type: String
       optional :name, type: String
       optional :version, type: String
@@ -504,8 +557,9 @@ class CompetenciesApi < Grape::API
       error!({ error: 'Create a new unit definition before changing the code of a linked version' }, 422)
     end
 
-    UnitDefinition.transaction do
-      definition.update!(attributes.slice(:code, :name, :version, :description))
+    definition.with_lock do
+      definition.update!(attributes.slice(:code, :name, :version, :description, :student_claim_cap))
+      replace_skill_caps!(definition, attributes[:student_skill_caps])
       if attributes.key?(:skill_level_ids)
         replace_requirements!(definition, :unit_definition_skill_requirements, attributes[:skill_level_ids])
       end
@@ -594,7 +648,36 @@ class CompetenciesApi < Grape::API
     rows.uniq { |row| row[:id] }
   end
 
-  desc 'Replace staff-defined skill mappings for a task definition'
+  desc 'List the assigned and claimable levels for a student submission'
+  get '/projects/:project_id/task_def_id/:task_definition_id/skill_claim_options' do
+    project = Project.find(params[:project_id])
+    unless current_user.id == project.user_id && authorise?(current_user, project, :make_submission)
+      error!({ error: 'Not authorised to view these skill claims' }, 403)
+    end
+
+    definition = project.unit.task_definitions.find(params[:task_definition_id])
+    if !definition.allow_student_skill_selection? || definition.group_set_id || definition.staff_managed_task?
+      error!({ error: 'Student skill claims are unavailable for this task.' }, 403)
+    end
+
+    mappings = definition.task_definition_skill_mappings.includes(skill_level: :skill).to_a
+    task = project.tasks.find_by(task_definition: definition) || Task.new(project: project, task_definition: definition)
+    previous_claims = task.skill_evidences.current.student_selected.map do |claim|
+      {
+        skill_level_id: claim.skill_level_id, justification: claim.justification,
+        verified_at: claim.verified_by_id && claim.verified_at
+      }
+    end
+    {
+      **student_skill_suggestions(project.unit, project.user_id),
+      mappings: mappings.map { |row| requirement_data(row) },
+      feedback_available: task.feedback_available?,
+      previous_claims: previous_claims,
+      allowed_level_ids: SkillClaimLimits.new(project).allowed_level_ids(mappings)
+    }
+  end
+
+  desc 'List staff-defined skill mappings for a task definition'
   get '/units/:unit_id/task_definitions/:task_definition_id/skill_mappings' do
     unit = Unit.find(params[:unit_id])
     error!({ error: 'Not authorised to view task skills' }, 403) unless authorise?(current_user, unit, :get_unit)

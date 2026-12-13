@@ -106,6 +106,27 @@ class CompetencyCsvTest < ActiveSupport::TestCase
     assert_nil course.course_unit_definitions.find_by!(unit_definition: core).course_unit_group_id
   end
 
+  def test_curriculum_csv_preserves_claim_caps_independently_of_skill_targets
+    course = Course.create!(code: 'CLOUD', name: 'Cloud Studies', kind: 'degree', version: 'v1', student_claim_cap: 5)
+    definition = UnitDefinition.create!(code: 'SKY101', name: 'Reading Clouds', version: 'v1', student_claim_cap: 4)
+    course.student_skill_caps.create!(skill: @skill, cap: 3)
+    definition.student_skill_caps.create!(skill: @skill, cap: 2)
+    rows = download('/api/courses/csv')
+    [course, definition].each do |owner|
+      owner.update!(student_claim_cap: nil)
+      owner.student_skill_caps.destroy_all
+    end
+
+    upload('/api/courses/csv', rows.to_csv)
+    assert_empty last_response_body.fetch('errors')
+    assert_equal 5, course.reload.student_claim_cap
+    assert_equal 3, course.student_skill_caps.sole.cap
+    assert_equal 4, definition.reload.student_claim_cap
+    assert_equal 2, definition.student_skill_caps.sole.cap
+    assert_empty course.course_skill_requirements
+    assert_empty definition.unit_definition_skill_requirements
+  end
+
   def test_course_import_resolves_new_definitions_and_rejects_unknown_levels
     data = CSV.generate do |csv|
       csv << CourseCsv::HEADERS

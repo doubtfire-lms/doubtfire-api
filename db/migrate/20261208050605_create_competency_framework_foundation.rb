@@ -36,6 +36,7 @@ class CreateCompetencyFrameworkFoundation < ActiveRecord::Migration[8.0]
       t.string :version, null: false
       t.string :kind, null: false
       t.text :description
+      t.integer :student_claim_cap
       t.timestamps
       t.index [:code, :version], unique: true
     end
@@ -52,8 +53,17 @@ class CreateCompetencyFrameworkFoundation < ActiveRecord::Migration[8.0]
       t.string :name, null: false
       t.text :description
       t.string :version, null: false
+      t.integer :student_claim_cap
       t.timestamps
       t.index [:code, :version], unique: true
+    end
+
+    create_table :student_skill_caps do |t|
+      t.references :curriculum, polymorphic: true, null: false, index: false
+      t.references :skill, null: false
+      t.integer :cap, null: false
+      t.timestamps
+      t.index [:curriculum_type, :curriculum_id, :skill_id], unique: true, name: 'idx_student_skill_caps_unique'
     end
 
     create_table :course_unit_groups do |t|
@@ -113,6 +123,9 @@ class CreateCompetencyFrameworkFoundation < ActiveRecord::Migration[8.0]
       t.references :skill_level, null: false
       t.string :submission_key, null: false
       t.datetime :submitted_at, null: false
+      t.text :justification
+      t.references :verified_by
+      t.datetime :verified_at
       t.datetime :endorsed_at
       t.datetime :superseded_at
       t.datetime :archived_at

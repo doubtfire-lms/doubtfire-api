@@ -16,14 +16,17 @@ class CourseCsv < CurriculumCsv
     'group' => COURSE_KEY + %w[group_position],
     'placement' => COURSE_KEY + UNIT_KEY,
     'course_skill' => COURSE_KEY + SKILL_KEY,
-    'unit_skill' => UNIT_KEY + SKILL_KEY
+    'unit_skill' => UNIT_KEY + SKILL_KEY,
+    'course_claim_cap' => COURSE_KEY + SKILL_KEY,
+    'unit_claim_cap' => UNIT_KEY + SKILL_KEY
   }.freeze
   TYPES = ROW_KEYS.keys.freeze
 
   private
 
-  def export_rows
+  def export_rows(&)
     courses = Course.includes(:skill_frameworks, :course_unit_groups,
+                              student_skill_caps: { skill: :skill_framework },
                               course_unit_definitions: [:unit_definition, :course_unit_group],
                               course_skill_requirements: [:skill_level, { skill: :skill_framework }])
     courses.order(:code, :version).each do |course|
@@ -41,13 +44,16 @@ class CourseCsv < CurriculumCsv
                                          group_position: placement.course_unit_group&.position || 'core')
       end
       course.course_skill_requirements.each { |target| yield target_fields('course_skill', owner, target) }
+      claim_cap_rows('course_claim_cap', owner, course, &)
     end
 
-    units = UnitDefinition.includes(unit_definition_skill_requirements: [:skill_level, { skill: :skill_framework }])
+    units = UnitDefinition.includes(student_skill_caps: { skill: :skill_framework },
+                                    unit_definition_skill_requirements: [:skill_level, { skill: :skill_framework }])
     units.order(:code, :version).each do |unit|
       owner = { unit_code: unit.code, unit_version: unit.version }
       yield fields('unit', owner, name: unit.name, description: unit.description)
       unit.unit_definition_skill_requirements.each { |target| yield target_fields('unit_skill', owner, target) }
+      claim_cap_rows('unit_claim_cap', owner, unit, &)
     end
   end
 
@@ -62,6 +68,15 @@ class CourseCsv < CurriculumCsv
                         skill_code: target.skill.code, rank: target.skill_level.rank)
   end
 
+  def claim_cap_rows(type, owner, curriculum)
+    yield fields(type, owner, rank: curriculum.student_claim_cap) if curriculum.student_claim_cap
+    curriculum.student_skill_caps.each do |entry|
+      framework = entry.skill.skill_framework
+      yield fields(type, owner, framework_code: framework.code, framework_version: framework.version,
+                                skill_code: entry.skill.code, rank: entry.cap)
+    end
+  end
+
   def validate_import(rows)
     rows.each do |row|
       with_row_errors(row) do
@@ -70,6 +85,14 @@ class CourseCsv < CurriculumCsv
         raise InvalidRow, "Unknown row type '#{type}'." unless columns
 
         key = row.values_at(*columns).map { |value| value&.rstrip&.downcase }
+        if type.end_with?('_claim_cap')
+          number(row, 'rank')
+          if row.values_at(*SKILL_KEY).all?(&:blank?)
+            key.pop(SKILL_KEY.length)
+          elsif row.values_at(*SKILL_KEY).any?(&:blank?)
+            raise InvalidRow, 'Supply the framework, version and skill code together for a skill-specific limit.'
+          end
+        end
         key[-1] = number(row, 'group_position', minimum: 0) if type == 'group'
         unique_row!(row, *key)
       end
@@ -85,9 +108,9 @@ class CourseCsv < CurriculumCsv
     # Group edits in the API use the same course lock.
     Course.where(%i[code version] => course_keys).order(:id).lock.load if course_keys.any?
 
-    @courses = Course.includes(:course_frameworks, :course_unit_groups, :course_unit_definitions, :course_skill_requirements)
+    @courses = Course.includes(:course_frameworks, :course_unit_groups, :course_unit_definitions, :course_skill_requirements, :student_skill_caps)
                      .index_by { |record| [record.code, record.version] }
-    @units = UnitDefinition.includes(:unit_definition_skill_requirements).index_by { |record| [record.code, record.version] }
+    @units = UnitDefinition.includes(:unit_definition_skill_requirements, :student_skill_caps).index_by { |record| [record.code, record.version] }
     @frameworks = SkillFramework.includes(skills: :skill_levels).index_by { |record| [record.code, record.version] }
 
     group_rows.each do |row|
@@ -114,6 +137,8 @@ class CourseCsv < CurriculumCsv
       placement_for(row)
     when 'course_skill', 'unit_skill'
       target_for(row)
+    when 'course_claim_cap', 'unit_claim_cap'
+      claim_cap_for(row)
     end
   end
 
@@ -171,6 +196,23 @@ class CourseCsv < CurriculumCsv
       placement.course_unit_group = group
     end
     placement
+  end
+
+  def claim_cap_for(row)
+    owner = row['row_type'] == 'course_claim_cap' ? lookup(@courses, row, 'course') : lookup(@units, row, 'unit')
+    cap = number(row, 'rank')
+    if row['skill_code'].blank?
+      owner.student_claim_cap = cap
+      return owner
+    end
+
+    framework = lookup(@frameworks, row, 'framework')
+    skill = framework.skills.detect { |item| item.code == row['skill_code'] }
+    raise InvalidRow, "Unknown skill #{row['skill_code']} in #{framework.code}." unless skill
+
+    entry = owner.student_skill_caps.detect { |item| item.skill_id == skill.id } || owner.student_skill_caps.build(skill: skill)
+    entry.cap = cap
+    entry
   end
 
   def target_for(row)

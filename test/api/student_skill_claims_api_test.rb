@@ -1,0 +1,511 @@
+require 'test_helper'
+
+class StudentSkillClaimsApiTest < ActiveSupport::TestCase
+  include Rack::Test::Methods
+  include TestHelpers::AuthHelper
+  include TestHelpers::JsonHelper
+  include TestHelpers::TestFileHelper
+
+  def setup
+    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    project = unit.active_projects.first
+    @tutor = unit.main_convenor_user
+    @definition = unit.task_definitions.first
+    @definition.update!(allow_student_skill_selection: true, upload_requirements: [], requires_discussion: false,
+                        start_date: 1.week.ago, target_date: 1.week.from_now, due_date: 2.weeks.from_now)
+    @task = project.task_for_task_definition(@definition)
+    @path = "/api/projects/#{project.id}/task_def_id/#{@definition.id}"
+    @review_path = "#{@path}/skill_claim_review"
+    @framework = SkillFramework.create!(code: 'KITES', name: 'Kite Workshop', version: '1')
+    skill = @framework.skills.create!(code: 'GLIDE', name: 'Kite tuning')
+    @base = skill.skill_levels.create!(rank: 1, name: 'Launch')
+    @higher = skill.skill_levels.create!(rank: 3, name: 'Glide')
+    extra = @framework.skills.create!(code: 'WIND', name: 'Wind measurement')
+    @extra = extra.skill_levels.create!(rank: 2, name: 'Read wind speed')
+    @definition.task_definition_skill_mappings.create!(skill: skill, skill_level: @base)
+    @claims = [
+      { skill_level_id: @higher.id, justification: 'I adjusted the bridle for a steady glide.' },
+      { skill_level_id: @extra.id, justification: 'I measured gusts with the wind meter.' }
+    ]
+    add_auth_header_for(user: project.student)
+  end
+
+  def test_unit_suggestions_include_other_tasks_even_without_a_unit_definition
+    other_task = FactoryBot.create(:task_definition, unit: @task.unit, outcome_count: 0)
+    other_task.task_definition_skill_mappings.create!(skill: @extra.skill, skill_level: @extra)
+
+    get "#{@path}/skill_claim_options"
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal [@base.skill_id, @extra.skill_id].sort, last_response_body.fetch('unit_skill_ids').sort
+    assert_empty last_response_body.fetch('course_skill_ids')
+    assert_empty last_response_body.fetch('previous_claims')
+    assert_includes last_response_body.fetch('allowed_level_ids'), @extra.id
+  end
+
+  def test_unit_targets_take_priority_over_enrolled_course_suggestions
+    definition = link_curriculum
+    definition.unit_definition_skill_requirements.create!(skill: @extra.skill, skill_level: @extra)
+    course = definition.courses.create!(code: 'KITE', name: 'Kite Studies', version: 'v1', kind: 'degree')
+    course.course_frameworks.create!(skill_framework: @framework)
+    tail = @framework.skills.create!(code: 'TAIL', name: 'Tail design')
+    level = tail.skill_levels.create!(rank: 1, name: 'Balance')
+    course.course_skill_requirements.create!(skill: tail, skill_level: level)
+    course.course_skill_requirements.create!(skill: @extra.skill, skill_level: @extra)
+
+    get "#{@path}/skill_claim_options"
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal [@base.skill_id, @extra.skill_id].sort, last_response_body.fetch('unit_skill_ids').sort
+    assert_empty last_response_body.fetch('course_skill_ids')
+    assert_includes last_response_body.fetch('allowed_level_ids'), level.id
+
+    course.course_enrolments.create!(user: @task.student)
+    get "#{@path}/skill_claim_options"
+    assert_equal [tail.id], last_response_body.fetch('course_skill_ids')
+    assert_includes last_response_body.fetch('unit_skill_ids'), @extra.skill_id
+  end
+
+  def test_student_options_and_submission_use_the_same_exclusive_caps
+    definition = link_curriculum
+    course = definition.courses.create!(code: 'KITE', name: 'Kite Studies', version: 'v1', kind: 'degree', student_claim_cap: 5)
+    fourth = @higher.skill.skill_levels.create!(name: 'Sail', rank: 4)
+    fifth = @higher.skill.skill_levels.create!(name: 'Soar', rank: 5)
+
+    get "#{@path}/skill_claim_options"
+    assert_equal 200, last_response.status, last_response_body
+    options = last_response_body.fetch('allowed_level_ids')
+    assert_includes options, fourth.id
+    assert_not_includes options, fifth.id
+    assert_not_includes options, @base.id
+    assert_includes options, @higher.id
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first.merge(skill_level_id: fifth.id)] }
+    assert_equal 422, last_response.status
+    assert_empty @task.skill_evidences
+
+    submit_claims
+    previous = @task.skill_evidences.current.ids.sort
+    definition.update!(student_claim_cap: 4)
+    course.student_skill_caps.create!(skill: @extra.skill, cap: 2)
+    get "#{@path}/skill_claim_options"
+    options = last_response_body.fetch('allowed_level_ids')
+    assert_not_includes options, fourth.id
+    assert_not_includes options, @extra.id
+    assert_includes options, @higher.id
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: @claims }
+    assert_equal 422, last_response.status
+    assert_equal previous, @task.skill_evidences.current.ids.sort
+
+    definition.student_skill_caps.create!(skill: @base.skill, cap: 1)
+    put_json @path, { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status
+    assert_equal @base, @task.skill_evidences.current.sole.skill_level
+  end
+
+  def test_shared_units_use_matching_enrolments_or_the_strictest_linked_limit
+    definition = link_curriculum
+    degree = definition.courses.create!(code: 'KITE', name: 'Kite Studies', version: 'v1', kind: 'degree', student_claim_cap: 4)
+    major = definition.courses.create!(code: 'WIND', name: 'Wind Studies', version: 'v1', kind: 'major', student_claim_cap: 3)
+    get "#{@path}/skill_claim_options"
+    assert_not_includes last_response_body.fetch('allowed_level_ids'), @higher.id
+
+    degree.course_enrolments.create!(user: @task.student)
+    get "#{@path}/skill_claim_options"
+    assert_includes last_response_body.fetch('allowed_level_ids'), @higher.id
+
+    major.course_enrolments.create!(user: @task.student)
+    get "#{@path}/skill_claim_options"
+    assert_not_includes last_response_body.fetch('allowed_level_ids'), @higher.id
+  end
+
+  def test_admin_can_clear_caps_and_invalid_limits_roll_back_changes
+    definition = link_curriculum
+    add_auth_header_for(user: FactoryBot.create(:user, :admin))
+    url = "/api/unit_definitions/#{definition.id}"
+    limits = { student_claim_cap: 5, student_skill_caps: [{ skill_id: @extra.skill_id, cap: 3 }] }
+    put_json url, { unit_definition: limits }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal 5, last_response_body.fetch('student_claim_cap')
+    assert_equal 3, last_response_body.fetch('student_skill_caps').sole.fetch('cap')
+
+    put_json url, { unit_definition: { student_claim_cap: 4, student_skill_caps: [{ skill_id: @extra.skill_id, cap: 0 }] } }
+    assert_equal 400, last_response.status
+    assert_equal 5, definition.reload.student_claim_cap
+    assert_equal 3, definition.student_skill_caps.sole.cap
+
+    put_json url, { unit_definition: { student_claim_cap: nil, student_skill_caps: [] } }
+    assert_equal 200, last_response.status, last_response_body
+    assert_nil definition.reload.student_claim_cap
+    assert_empty definition.student_skill_caps
+  end
+
+  def test_higher_claim_replaces_the_default_only_for_this_submission
+    submit_claims
+    get "#{@path}/submission_details"
+    assert_equal @claims.pluck(:justification).sort, last_response_body.fetch('skill_claims').pluck('justification').sort
+    assert_equal [@higher.id, @extra.id].sort, @task.skill_evidences.current.pluck(:skill_level_id).sort
+    assert_equal @base, @definition.task_definition_skill_mappings.sole.skill_level
+
+    put_json @path, { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status
+    assert_equal @base, @task.skill_evidences.current.sole.skill_level
+    assert_empty @task.skill_evidences.current.student_selected
+  end
+
+  def test_invalid_claims_leave_the_existing_submission_intact
+    submit_claims
+    ids = @task.skill_evidences.current.ids
+    invalid = [
+      [@claims.first.merge(justification: '  ')],
+      [@claims.first.merge(skill_level_id: @base.id)],
+      [@claims.first, @claims.first]
+    ]
+    invalid.each do |claims|
+      put_json @path, { trigger: 'ready_for_feedback', skill_claims: claims }
+      assert_equal 422, last_response.status
+    end
+    @extra.skill.update!(archived: true)
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: @claims }
+    assert_equal 422, last_response.status
+    @framework.update!(archived: true)
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first] }
+    assert_equal 422, last_response.status
+    assert_equal ids.sort, @task.skill_evidences.current.ids.sort
+  end
+
+  def test_admin_without_a_unit_role_can_review_a_claim_and_move_to_discuss
+    @definition.task_definition_skill_mappings.create!(skill: @extra.skill, skill_level: @extra)
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first] }
+    assert_equal 200, last_response.status, last_response_body
+
+    admin = FactoryBot.create(:user, :admin)
+    assert_nil @task.unit.unit_role_for(admin)
+    add_auth_header_for(user: admin)
+    get "#{@path}/submission_details"
+    assert last_response_body.fetch('can_review_skill_claims')
+    claim_id = last_response_body.fetch('skill_claims').sole.fetch('id')
+
+    put_json @review_path, { claim_ids: [claim_id] }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal TaskStatus.ready_for_feedback, @task.reload.task_status
+    assert_equal admin.id, @task.skill_evidences.find(claim_id).verified_by_id
+    assert_nil @task.skill_evidences.current.find_by!(skill_level: @extra).verified_by_id
+
+    put_json @path, { trigger: 'discuss' }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal TaskStatus.discuss, @task.reload.task_status
+
+    @task.add_text_comment(@tutor, 'The bridle adjustment kept the kite steady.')
+    put_json @path, { trigger: 'complete' }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal TaskStatus.complete, @task.reload.task_status
+    assert_equal 2, @task.skill_evidences.current.endorsed.count
+  end
+
+  def test_admin_cannot_verify_their_own_claims
+    submit_claims
+    @task.student.update!(role: Role.admin)
+    add_auth_header_for(user: @task.student)
+
+    put_json @review_path, { claim_ids: @task.skill_evidences.current.ids }
+    assert_equal 403, last_response.status
+    assert_includes last_response_body.fetch('error'), 'permission to verify'
+    assert_equal TaskStatus.ready_for_feedback, @task.reload.task_status
+    assert_equal 2, @task.skill_evidences.current.unverified.count
+  end
+
+  def test_only_an_assessor_can_confirm_the_entire_current_submission
+    submit_claims
+    old_ids = @task.skill_evidences.current.ids
+    submit_claims
+    ids = @task.skill_evidences.current.ids
+    put_json @review_path, { claim_ids: ids }
+    assert_equal 403, last_response.status
+
+    add_auth_header_for(user: @tutor)
+    %w[discuss complete].each do |trigger|
+      put_json @path, { trigger: trigger }
+      assert_equal 403, last_response.status
+      assert_equal 'You must review the student-selected skills first.', last_response_body.fetch('error')
+    end
+    [old_ids, ids.take(1), ids + ids.take(1)].each do |selection|
+      put_json @review_path, { claim_ids: selection }
+      assert_equal 422, last_response.status
+    end
+    assert_equal TaskStatus.ready_for_feedback, @task.reload.task_status
+    assert_equal ids.sort, @task.skill_evidences.current.unverified.ids.sort
+
+    put_json @review_path, { claim_ids: ids.reverse }
+    assert_equal 200, last_response.status
+    assert last_response_body.fetch('verified_at')
+    assert_equal TaskStatus.ready_for_feedback, @task.reload.task_status
+    assert_empty @task.skill_evidences.current.endorsed
+    verified = @task.skill_evidences.current.pluck(:verified_at)
+    assert verified.all?
+    assert_equal [@tutor.id], @task.skill_evidences.current.distinct.pluck(:verified_by_id)
+
+    put_json @review_path, { claim_ids: ids }
+    assert_equal 422, last_response.status
+
+    put_json @path, { trigger: 'discuss' }
+    assert_equal 200, last_response.status
+    assert_equal TaskStatus.discuss, @task.reload.task_status
+    @task.add_text_comment(@tutor, 'The wind measurements support your adjustments.')
+    put_json @path, { trigger: 'complete' }
+    assert_equal 200, last_response.status
+    assert_equal ids.sort, @task.skill_evidences.endorsed.ids.sort
+    assert_equal verified, @task.skill_evidences.current.pluck(:verified_at)
+  end
+
+  def test_sign_off_persists_if_completion_is_blocked_by_missing_feedback
+    submit_claims
+    add_auth_header_for(user: @tutor)
+    put_json @review_path, { claim_ids: @task.skill_evidences.current.ids }
+    assert_equal 200, last_response.status
+    put_json @path, { trigger: 'complete' }
+    assert_equal 403, last_response.status
+    assert_equal TaskStatus.ready_for_feedback, @task.reload.task_status
+    assert_empty @task.skill_evidences.current.unverified
+    assert_empty @task.skill_evidences.current.endorsed
+    @task.add_text_comment(@tutor, 'The wind measurements support your adjustments.')
+    put_json @path, { trigger: 'complete' }
+    assert_equal 200, last_response.status
+    assert_equal 2, @task.skill_evidences.current.endorsed.count
+    assert_empty @task.skill_evidences.current.unverified
+  end
+
+  def test_fix_requires_feedback_on_the_current_attempt_and_allows_new_claims_without_sign_off
+    @task.add_text_comment(@tutor, 'Earlier feedback.').update!(created_at: 1.minute.ago)
+    submit_claims
+    ids = @task.skill_evidences.current.ids
+    add_auth_header_for(user: @tutor)
+    put_json @path, { trigger: 'fix_and_resubmit' }
+    assert_equal 403, last_response.status
+    assert_equal TaskStatus.ready_for_feedback, @task.reload.task_status
+
+    @task.add_text_comment(@tutor, 'Include the wind measurements for each flight or remove that claim.')
+    put_json @path, { trigger: 'fix_and_resubmit' }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal TaskStatus.fix_and_resubmit, @task.reload.task_status
+    assert_equal ids.sort, @task.skill_evidences.current.unverified.ids.sort
+    put_json @review_path, { claim_ids: ids }
+    assert_equal 422, last_response.status
+
+    add_auth_header_for(user: @task.student)
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first] }
+    assert_equal 200, last_response.status, last_response_body
+    claim = @task.skill_evidences.current.unverified.sole
+    assert_equal @higher.id, claim.skill_level_id
+    assert_not_includes ids, claim.id
+  end
+
+  def test_unchanged_claims_keep_the_original_review_on_a_new_feedback_submission
+    submit_claims
+    sign_off_claims
+    previous = @task.skill_evidences.current.to_a
+
+    get "#{@path}/skill_claim_options"
+    assert last_response_body.fetch('feedback_available')
+    prefilled = last_response_body.fetch('previous_claims')
+    assert_equal(@claims.to_set(&:stringify_keys), prefilled.to_set { |row| row.except('verified_at') })
+    assert prefilled.pluck('verified_at').all?
+
+    submit_claims
+    assert_equal TaskStatus.ready_for_feedback, @task.reload.task_status
+    assert_empty @task.skill_evidences.current.unverified
+    assert_empty @task.skill_evidences.current.endorsed
+    previous.each do |old|
+      assert old.reload.superseded_at
+      assert_equal @tutor.id, old.verified_by_id
+      replacement = @task.skill_evidences.current.find_by!(skill_level_id: old.skill_level_id)
+      assert_not_equal old.submission_key, replacement.submission_key
+      assert_equal old.verified_at, replacement.verified_at
+      assert_equal old.verified_by_id, replacement.verified_by_id
+    end
+
+    add_auth_header_for(user: @tutor)
+    put_json @review_path, { claim_ids: previous.map(&:id) }
+    assert_equal 422, last_response.status
+    put_json @path, { trigger: 'discuss' }
+    assert_equal 200, last_response.status, last_response_body
+  end
+
+  def test_only_changed_levels_and_new_claims_require_review
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first] }
+    sign_off_claims
+    submit_claims
+    assert_equal @extra, @task.skill_evidences.current.unverified.sole.skill_level
+    sign_off_claims
+
+    higher = @higher.skill.skill_levels.create!(rank: 4, name: 'Soar')
+    changed = [@claims.first.merge(skill_level_id: higher.id), @claims.last]
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: changed }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal higher, @task.skill_evidences.current.unverified.sole.skill_level
+    assert_equal @tutor.id, @task.skill_evidences.current.find_by!(skill_level: @extra).verified_by_id
+  end
+
+  def test_removing_then_readding_a_claim_requires_a_new_review
+    submit_claims
+    sign_off_claims
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.last] }
+    assert_equal 200, last_response.status, last_response_body
+    submit_claims
+    assert_equal @higher, @task.skill_evidences.current.unverified.sole.skill_level
+  end
+
+  def test_status_change_and_invalid_resubmission_preserve_the_review
+    submit_claims
+    sign_off_claims
+    ids = @task.skill_evidences.current.ids.sort
+    put_json @path, { trigger: 'not_started' }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal TaskStatus.not_started, @task.reload.task_status
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first.merge(justification: ' ')] }
+    assert_equal 422, last_response.status
+    assert_equal ids, @task.skill_evidences.current.ids.sort
+    assert_empty @task.skill_evidences.current.unverified
+
+    put_json @path, { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal @base, @task.skill_evidences.current.sole.skill_level
+    get "#{@path}/skill_claim_options"
+    assert_empty last_response_body.fetch('previous_claims')
+  end
+
+  def test_resubmitting_from_discuss_requires_review_of_only_the_edited_explanation
+    submit_claims
+    sign_off_claims
+    add_auth_header_for(user: @tutor)
+    put_json @path, { trigger: 'discuss' }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal TaskStatus.discuss, @task.reload.task_status
+
+    add_auth_header_for(user: @task.student)
+    revised = [@claims.first.merge(justification: 'I tuned the bridle again.', verified_by_id: @tutor.id), @claims.last]
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: revised }
+    assert_equal 200, last_response.status, last_response_body
+    add_auth_header_for(user: @tutor)
+    get "#{@path}/submission_details"
+    assert_equal 'ready_for_feedback', last_response_body.fetch('task_status')
+    assert last_response_body.fetch('can_review_skill_claims')
+    claims = last_response_body.fetch('skill_claims').index_by { |claim| claim['skill_level_id'] }
+    assert claims.fetch(@extra.id).fetch('verified_at')
+    assert_nil claims.fetch(@higher.id).fetch('verified_at')
+    put_json @path, { trigger: 'discuss' }
+    assert_equal 403, last_response.status
+    put_json @review_path, { claim_ids: [claims.fetch(@higher.id).fetch('id')] }
+    assert_equal 200, last_response.status, last_response_body
+    assert_empty @task.skill_evidences.current.unverified
+  end
+
+  def test_requesting_feedback_on_completed_work_keeps_the_previous_endorsement_in_history
+    complete_file_submission
+    previous = @task.skill_evidences.current.endorsed.to_a
+    assert_equal 2, previous.size
+
+    revised = [@claims.last.merge(justification: 'I recorded the wind speed on each flight.')]
+    upload_files('ready_for_feedback', revised)
+    assert_equal 201, last_response.status, last_response_body
+    assert_equal TaskStatus.ready_for_feedback, @task.reload.task_status
+    assert_empty @task.skill_evidences.current.endorsed
+    assert_equal revised.first[:justification], @task.skill_evidences.current.unverified.sole.justification
+    assert_equal [@base.id, @extra.id].sort, @task.skill_evidences.current.pluck(:skill_level_id).sort
+    previous.each do |row|
+      assert row.reload.superseded_at
+      assert row.endorsed_at
+    end
+    get "#{@path}/skill_claim_options"
+    assert_equal revised.first.stringify_keys.merge('verified_at' => nil), last_response_body.fetch('previous_claims').sole
+  end
+
+  def test_replacing_files_cannot_change_claims_or_reopen_the_task
+    complete_file_submission
+    submitted_at = @task.reload.submission_date
+    signed = @task.skill_evidences.current.endorsed.ids.sort
+    assert_equal 2, signed.size
+    assert_no_difference ['TaskSubmission.count', 'SkillEvidence.count'] do
+      %w[reupload_evidence assess_in_portfolio need_help].each do |trigger|
+        upload_files(trigger, [@claims.first])
+        assert_equal 422, last_response.status, last_response_body
+      end
+      upload_files('reupload_evidence')
+      assert_equal 201, last_response.status, last_response_body
+    end
+    assert_equal TaskStatus.complete, @task.reload.task_status
+    assert_equal submitted_at, @task.submission_date
+    assert_equal signed, @task.skill_evidences.current.endorsed.ids.sort
+    assert_empty @task.skill_evidences.current.unverified
+  end
+
+  def test_portfolio_submission_without_files_preserves_signed_claims
+    @definition.update!(assess_in_portfolio_only: true)
+    submit_claims
+    sign_off_claims
+    signed = @task.skill_evidences.current.ids.sort
+    put_json @path, { trigger: 'assess_in_portfolio', skill_claims: [@claims.first] }
+    assert_equal 422, last_response.status
+    put_json @path, { trigger: 'assess_in_portfolio' }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal TaskStatus.assess_in_portfolio, @task.reload.task_status
+    assert_equal signed, @task.skill_evidences.current.ids.sort
+    assert_empty @task.skill_evidences.current.unverified
+  end
+
+  def test_late_work_keeps_previous_claims_and_follows_the_unit_deadline_policy
+    submit_claims
+    sign_off_claims
+    signed = @task.skill_evidences.current.ids.sort
+    @definition.update!(start_date: 3.weeks.ago, target_date: 2.weeks.ago, due_date: 1.week.ago)
+    [false, true].each do |portfolio|
+      @task.unit.update!(mark_late_submissions_as_assess_in_portfolio: portfolio)
+      put_json @path, { trigger: 'working_on_it' }
+      get "#{@path}/skill_claim_options"
+      assert_not last_response_body.fetch('feedback_available')
+      put_json @path, { trigger: 'ready_for_feedback', skill_claims: [@claims.first] }
+      assert_equal 200, last_response.status, last_response_body
+      expected = portfolio ? TaskStatus.assess_in_portfolio : TaskStatus.time_exceeded
+      assert_equal expected, @task.reload.task_status
+      assert_equal signed, @task.skill_evidences.current.ids.sort
+      assert_empty @task.skill_evidences.current.unverified
+    end
+  end
+
+  private
+
+  def complete_file_submission
+    @definition.update!(upload_requirements: [{ 'key' => 'file0', 'name' => 'Kite model', 'type' => 'code' }])
+    @task.with_student_claims(@task.student, @claims.map(&:stringify_keys)) do
+      @task.create_submission_and_trigger_state_change(@task.student)
+    end
+    sign_off_claims
+    add_auth_header_for(user: @tutor)
+    @task.add_text_comment(@tutor, 'The flight measurements match your model.')
+    put_json @path, { trigger: 'complete' }
+    assert_equal 200, last_response.status, last_response_body
+    add_auth_header_for(user: @task.student)
+  end
+
+  def upload_files(trigger, claims = nil)
+    header 'CONTENT_TYPE', nil
+    params = { trigger: trigger }
+    params[:skill_claims] = claims.to_json if claims
+    post "#{@path}/submission", with_file('test_files/submissions/program.cs', 'application/json', params)
+  end
+
+  def sign_off_claims
+    add_auth_header_for(user: @tutor)
+    put_json @review_path, { claim_ids: @task.skill_evidences.current.student_selected.ids }
+    assert_equal 200, last_response.status, last_response_body
+    add_auth_header_for(user: @task.student)
+  end
+
+  def link_curriculum
+    definition = UnitDefinition.create!(code: 'KITE101', name: 'Gliding practice', version: 'v1')
+    @task.unit.update!(unit_definition: definition)
+    definition
+  end
+
+  def submit_claims
+    put_json @path, { trigger: 'ready_for_feedback', skill_claims: @claims }
+    assert_equal 200, last_response.status, last_response_body
+  end
+end

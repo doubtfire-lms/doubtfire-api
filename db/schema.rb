@@ -244,6 +244,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_08_050605) do
     t.string "version", null: false
     t.string "kind", null: false
     t.text "description"
+    t.integer "student_claim_cap"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["code", "version"], name: "index_courses_on_code_and_version", unique: true
@@ -710,6 +711,9 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_08_050605) do
     t.bigint "skill_level_id", null: false
     t.string "submission_key", null: false
     t.datetime "submitted_at", null: false
+    t.text "justification"
+    t.bigint "verified_by_id"
+    t.datetime "verified_at"
     t.datetime "endorsed_at"
     t.datetime "superseded_at"
     t.datetime "archived_at"
@@ -719,6 +723,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_08_050605) do
     t.index ["task_id", "submission_key", "skill_level_id"], name: "idx_skill_evidence_unique_claim", unique: true
     t.index ["task_id", "superseded_at"], name: "idx_skill_evidence_current"
     t.index ["task_id"], name: "index_skill_evidences_on_task_id"
+    t.index ["verified_by_id"], name: "index_skill_evidences_on_verified_by_id"
   end
 
   create_table "skill_frameworks", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -769,6 +774,17 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_08_050605) do
     t.index ["reply_to_id"], name: "index_staff_notes_on_reply_to_id"
     t.index ["staff_notes_id"], name: "index_staff_notes_on_staff_notes_id"
     t.index ["user_id"], name: "index_staff_notes_on_user_id"
+  end
+
+  create_table "student_skill_caps", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.string "curriculum_type", null: false
+    t.bigint "curriculum_id", null: false
+    t.bigint "skill_id", null: false
+    t.integer "cap", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["curriculum_type", "curriculum_id", "skill_id"], name: "idx_student_skill_caps_unique", unique: true
+    t.index ["skill_id"], name: "index_student_skill_caps_on_skill_id"
   end
 
   create_table "submission_histories", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -1183,6 +1199,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_08_050605) do
     t.string "name", null: false
     t.text "description"
     t.string "version", null: false
+    t.integer "student_claim_cap"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["code", "version"], name: "index_unit_definitions_on_code_and_version", unique: true
