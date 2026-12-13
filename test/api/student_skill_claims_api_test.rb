@@ -217,7 +217,9 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
       [@claims.first, @claims.first]
     ]
     invalid.each do |claims|
-      upload_files('ready_for_feedback', claims)
+      assert_no_difference -> { @task.comments.count } do
+        upload_files('ready_for_feedback', claims, comment: 'Please check the bridle adjustment.')
+      end
       assert_equal 422, last_response.status
     end
     @extra.skill.update!(archived: true)
@@ -392,6 +394,7 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     submit_claims
     assert_equal @extra, @task.skill_evidences.current.unverified.sole.skill_level
     sign_off_claims
+    assert_empty @task.skill_evidences.current.unverified
 
     higher = @higher.skill.skill_levels.create!(rank: 4, name: 'Soar')
     changed = [@claims.first.merge(skill_level_id: higher.id), @claims.last]
@@ -596,6 +599,9 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     assert_equal @base, @task.skill_evidences.current.endorsed.sole.skill_level
     assert_equal signed, @task.skill_evidences.current.student_selected.order(:id).pluck(:id, :verified_at)
     assert_empty @task.skill_evidences.current.student_selected.endorsed
+
+    sign_off_claims(signed.map(&:first))
+    assert_equal signed, @task.skill_evidences.current.endorsed.order(:id).pluck(:id, :verified_at)
   end
 
   def test_batch_completion_without_a_previous_submission_awards_base_skills
@@ -654,18 +660,19 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     add_auth_header_for(user: @task.student)
   end
 
-  def upload_files(trigger, claims = nil)
+  def upload_files(trigger, claims = nil, comment: nil)
     header 'CONTENT_TYPE', nil
     params = { trigger: trigger }
     params[:skill_claims] = claims.to_json if claims
+    params[:comment] = comment if comment
     post "#{@path}/submission", with_file('test_files/submissions/program.cs', 'application/json', params)
     # The fake Sidekiq worker leaves the upload queued, blocking the next submission.
     FileUtils.rm_rf(@task.student_work_dir(:new, false)) if last_response.status == 201
   end
 
-  def sign_off_claims
+  def sign_off_claims(claim_ids = @task.skill_evidences.current.unverified.ids)
     add_auth_header_for(user: @tutor)
-    put_json @review_path, { claim_ids: @task.skill_evidences.current.student_selected.ids }
+    put_json @review_path, { claim_ids: claim_ids }
     assert_equal 200, last_response.status, last_response_body
     add_auth_header_for(user: @task.student)
   end

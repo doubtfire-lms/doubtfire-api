@@ -76,9 +76,10 @@ module Submission
       files = scoop_files(params, task.upload_requirements)
       task.with_student_claims(current_user, params[:skill_claims]) do
         task.accept_submission(current_user, files, self, params[:contributions], trigger, params[:alignment_data],
-                               accepted_tii_eula: params[:accepted_tii_eula])
+                               accepted_tii_eula: params[:accepted_tii_eula]) do
+          task.add_text_comment(current_user, comment) if comment.present?
+        end
       end
-      task.add_text_comment(current_user, comment) if comment.present?
 
       present task, with: Entities::TaskEntity, update_only: true
     rescue SkillEvidence::InvalidClaim => e

@@ -2103,7 +2103,8 @@ class Task < ApplicationRecord
       end
     end
 
-    # Ready to accept... so create the submission and update the task status
+    # Record the student's comment before the status change, in the same transaction as the submission.
+    yield if block_given?
     create_submission_and_trigger_state_change(current_user, true, contributions, trigger, test_submission: test_submission)
 
     #
