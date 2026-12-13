@@ -422,6 +422,23 @@ class D2lTest < ActiveSupport::TestCase
     assert_includes mail.body.raw_source, "has failed"
   end
 
+  def test_grade_transfer_reports_a_running_sidekiq_job
+    unit = FactoryBot.create(:unit, with_students: false)
+    add_auth_header_for(user: unit.main_convenor_user)
+
+    payload = Sidekiq.dump_json('class' => 'D2lPostGradesJob', 'args' => [unit.id, unit.main_convenor_user.id])
+    work = Sidekiq::Work.new('process', 'thread', 'payload' => payload)
+
+    Sidekiq::Queue.stub(:new, []) do
+      Sidekiq::WorkSet.stub(:new, [[work.process_id, work.thread_id, work]]) do
+        get "/api/units/#{unit.id}/d2l/grades/available"
+
+        assert_equal 200, last_response.status, last_response.inspect
+        assert_equal true, last_response_body['running']
+      end
+    end
+  end
+
   def test_request_grade_transfer
     unit = FactoryBot.create(:unit, with_students: false)
 
