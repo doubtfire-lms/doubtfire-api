@@ -1,0 +1,160 @@
+require 'test_helper'
+require 'csv'
+
+class CompetencyCsvTest < ActiveSupport::TestCase
+  include Rack::Test::Methods
+  include TestHelpers::AuthHelper
+  include TestHelpers::JsonHelper
+
+  def app
+    Rails.application
+  end
+
+  def setup
+    @framework = SkillFramework.create!(code: 'CSVTEST', version: '9', name: 'Test framework')
+    @skill = @framework.skills.create!(code: 'PROG', name: 'Programming', description: '=example')
+    @level = @skill.skill_levels.create!(rank: 2, name: 'Assist', official: true)
+    @url = "/api/skill_frameworks/#{@framework.id}/csv"
+    add_auth_header_for(user: FactoryBot.create(:user, :admin))
+  end
+
+  def test_framework_round_trip_edits_each_description_once_and_keeps_level_ids
+    local = @skill.skill_levels.create!(rank: 1, name: 'Local level')
+    archived = @framework.skills.create!(code: 'OLD', name: 'Retired', archived: true)
+    rows = download(@url)
+    assert_equal %w[framework skill skill level level], rows['row_type']
+    assert_equal "'=example", rows[2]['description']
+    assert_equal %w[false true], rows['official'].compact
+    description = "Résumé, ‘quoted’\nSecond line"
+    rows[2]['description'] = description
+    rows[3]['description'] = 'Local description'
+
+    upload(@url, "\uFEFF#{rows.to_csv}")
+
+    assert_empty last_response_body['errors']
+    assert_equal 2, last_response_body['success'].size
+    assert_equal description, @skill.reload.description
+    assert_equal 'Local description', local.reload.description
+    assert_not local.official?
+    assert @level.reload.official?
+    assert archived.reload.archived?
+    assert_equal [local.id, @level.id], @skill.skill_levels.order(:rank).ids
+
+    upload(@url, download(@url).to_csv)
+    assert_empty last_response_body['errors']
+    assert_empty last_response_body['success']
+    assert_equal 5, last_response_body['ignored'].size
+  end
+
+  def test_new_level_defaults_to_unofficial_and_skills_can_follow_their_levels
+    data = CSV.generate do |csv|
+      csv << SkillFrameworkCsv::HEADERS
+      csv << ['level', 'CSVTEST', '9', 'DESN', 1, 'Level 1']
+      csv << ['skill', 'CSVTEST', '9', 'DESN', nil, 'Design']
+    end
+
+    upload(@url, data)
+
+    assert_empty last_response_body['errors']
+    level = @framework.skills.find_by!(code: 'DESN').skill_levels.sole
+    assert_equal 1, level.rank
+    assert_not level.official?
+    assert_equal '=example', @skill.reload.description
+  end
+
+  def test_invalid_rank_wrong_version_and_duplicate_rows_roll_back_the_whole_file
+    rows = download(@url)
+    rows[1]['description'] = 'Should be rolled back'
+    rows[2]['rank'] = '1.5'
+    rows << rows[1].fields
+    rows << ['level', 'CSVTEST', '8', 'PROG', 4, 'Wrong version']
+
+    upload(@url, rows.to_csv)
+
+    assert_empty last_response_body['success']
+    assert_equal 3, last_response_body['errors'].size
+    assert_equal '=example', @skill.reload.description
+    assert_equal [@level.id], @skill.skill_levels.ids
+  end
+
+  def test_curriculum_round_trip_preserves_core_electives_and_shared_requirements
+    course = Course.create!(code: 'CSVDEG', name: 'IT', kind: 'degree', version: '2026')
+    course.skill_frameworks << @framework
+    course.course_skill_requirements.create!(skill: @skill, skill_level: @level)
+    group = course.course_unit_groups.create!(name: 'Options', position: 0, min_units: 1)
+    core = UnitDefinition.create!(code: 'CSV101', name: 'Core', version: '1')
+    elective = UnitDefinition.create!(code: 'CSV102', name: 'Elective', version: '1')
+    core.unit_definition_skill_requirements.create!(skill: @skill, skill_level: @level)
+    course.unit_definitions << core
+    course.course_unit_definitions.create!(unit_definition: elective, course_unit_group: group)
+    major = Course.create!(code: 'CSVMAJ', name: 'Software', kind: 'major', version: '2026')
+    major.unit_definitions << core
+
+    rows = download('/api/courses/csv')
+    core_rows = rows.select { |row| row['row_type'] == 'unit' && row['unit_code'] == core.code }
+    core_rows.sole['description'] = 'Updated shared unit'
+    rows.find { |row| row['course_code'] == course.code && row['row_type'] == 'course' }['description'] = 'Updated degree'
+    upload('/api/courses/csv', rows.to_csv)
+
+    assert_empty last_response_body['errors']
+    assert_equal 'Updated degree', course.reload.description
+    assert_equal 'Updated shared unit', core.reload.description
+    assert_equal core, major.reload.unit_definitions.sole
+    assert_equal @level, course.course_skill_requirements.sole.skill_level
+    assert_equal @level, core.unit_definition_skill_requirements.sole.skill_level
+    assert_equal [elective.id], group.reload.course_unit_definitions.pluck(:unit_definition_id)
+    assert_nil course.course_unit_definitions.find_by!(unit_definition: core).course_unit_group_id
+  end
+
+  def test_course_import_resolves_new_definitions_and_rejects_unknown_levels
+    data = CSV.generate do |csv|
+      csv << CourseCsv::HEADERS
+      csv << ['placement', 'DEG', 'v1', 'TEST101', 'v1', nil, nil, nil, 0]
+      csv << ['unit_skill', nil, nil, 'TEST101', 'v1', nil, nil, nil, nil, nil, 'CSVTEST', '9', 'PROG', 2]
+      csv << ['course_skill', 'DEG', 'v1', nil, nil, nil, nil, nil, nil, nil, 'CSVTEST', '9', 'PROG', 2]
+      csv << ['course', 'DEG', 'v1', nil, nil, 'Degree', nil, 'degree']
+      csv << ['group', 'DEG', 'v1', nil, nil, 'Electives', nil, nil, 0, 1]
+      csv << ['framework', 'DEG', 'v1', nil, nil, nil, nil, nil, nil, nil, 'CSVTEST', '9']
+      csv << ['unit', nil, nil, 'TEST101', 'v1', 'New unit']
+    end
+
+    upload('/api/courses/csv', data.sub('PROG,2', 'PROG,99'))
+    assert_not_empty last_response_body['errors']
+    assert_not Course.exists?(code: 'DEG', version: 'v1')
+    assert_not UnitDefinition.exists?(code: 'TEST101', version: 'v1')
+
+    upload('/api/courses/csv', data)
+    assert_empty last_response_body['errors']
+    course = Course.find_by!(code: 'DEG', version: 'v1')
+    assert_equal @level, course.course_skill_requirements.sole.skill_level
+    assert_equal @level, course.unit_definitions.sole.unit_definition_skill_requirements.sole.skill_level
+    assert_equal 'Electives', course.course_unit_definitions.sole.course_unit_group.name
+  end
+
+  def test_only_admins_can_transfer_curriculum_csvs
+    add_auth_header_for(user: FactoryBot.create(:user, :convenor))
+    [@url, '/api/courses/csv'].each do |url|
+      get url
+      assert_equal 403, last_response.status
+      upload(url, "name,description\nFoo,Bar\n", status: 403)
+    end
+  end
+
+  private
+
+  def download(url)
+    get url
+    assert_equal 200, last_response.status, last_response.body
+    assert_includes last_response.headers['content-disposition'], '.csv'
+    CSV.parse(last_response.body.dup.force_encoding('UTF-8'), headers: true)
+  end
+
+  def upload(url, data, status: 201)
+    Tempfile.create(['curriculum', '.csv']) do |file|
+      file.write(data)
+      file.flush
+      post url, file: Rack::Test::UploadedFile.new(file.path, 'text/csv')
+      assert_equal status, last_response.status, last_response.body
+    end
+  end
+end

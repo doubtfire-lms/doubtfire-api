@@ -3,12 +3,27 @@ require 'grape'
 class CompetenciesApi < Grape::API
   helpers AuthenticationHelpers
   helpers AuthorisationHelpers
+  helpers MimeCheckHelpers
 
   before { authenticated? }
 
   helpers do
     def require_competency_admin!
       error!({ error: 'Only administrators can manage competency curricula' }, 403) unless current_user.has_admin_capability?
+    end
+
+    def download_curriculum_csv(filename, data)
+      content_type 'text/csv; charset=utf-8'
+      header['Content-Disposition'] = "attachment; filename=#{filename.parameterize}.csv"
+      header['Access-Control-Expose-Headers'] = 'Content-Disposition'
+      env['api.format'] = :binary
+      data
+    end
+
+    def import_curriculum_csv(importer)
+      path = params[:file][:tempfile].path
+      ensure_csv!(path, preserve_utf8: true)
+      present importer.import(path), with: Grape::Presenters::Presenter
     end
 
     def require_unit_definition_editor!(unit)
@@ -184,6 +199,22 @@ class CompetenciesApi < Grape::API
     SkillFramework.includes(skills: :skill_levels).order(:code, :version).map { |framework| framework_data(framework) }
   end
 
+  desc 'Download one framework version with its skills and levels'
+  get '/skill_frameworks/:id/csv' do
+    require_competency_admin!
+    framework = SkillFramework.find(params[:id])
+    download_curriculum_csv("#{framework.code}-#{framework.version}-skills", SkillFrameworkCsv.new(framework).export)
+  end
+
+  desc 'Import skills and levels for one framework version'
+  params do
+    requires :file, type: File
+  end
+  post '/skill_frameworks/:id/csv' do
+    require_competency_admin!
+    import_curriculum_csv(SkillFrameworkCsv.new(SkillFramework.find(params[:id])))
+  end
+
   desc 'Create a skill framework version'
   params do
     requires :skill_framework, type: Hash do
@@ -282,6 +313,21 @@ class CompetenciesApi < Grape::API
   get '/courses' do
     require_competency_admin!
     Course.order(:code, :version).map { |course| course_data(course) }
+  end
+
+  desc 'Download curriculum versions, unit placements and required skills'
+  get '/courses/csv' do
+    require_competency_admin!
+    download_curriculum_csv('courses-and-units', CourseCsv.new.export)
+  end
+
+  desc 'Import curriculum versions, unit placements and required skills'
+  params do
+    requires :file, type: File
+  end
+  post '/courses/csv' do
+    require_competency_admin!
+    import_curriculum_csv(CourseCsv.new)
   end
 
   desc 'Create a course version'
