@@ -4,6 +4,7 @@ class TasksApi < Grape::API
   helpers AuthenticationHelpers
   helpers AuthorisationHelpers
   helpers FileStreamHelper
+  helpers SkillProgressHelpers
 
   before do
     authenticated?
@@ -337,13 +338,8 @@ class TasksApi < Grape::API
     # ensure there can be a pdf...
     needs_upload_docs = !task_definition.upload_requirements.empty?
 
-    task = nil
+    task = project.tasks.find_by(task_definition: task_definition)
     unit_role = project.unit.unit_role_for(current_user)
-
-    # check if we actually have this task... if not must be false.
-    if project.has_task_for_task_definition?(task_definition)
-      task = project.task_for_task_definition(task_definition)
-    end
 
     result = if needs_upload_docs && task
                # return the details as json
@@ -360,20 +356,25 @@ class TasksApi < Grape::API
              end
 
     result[:task_status] = task.task_status.status_key if task && (needs_upload_docs || task_definition.allow_student_skill_selection?)
-    result[:skill_claims] = if task
-                              task.skill_evidences.current.student_selected.includes(skill_level: :skill).map do |claim|
-                                level = claim.skill_level
-                                {
-                                  id: claim.id, skill_level_id: level.id, skill_id: level.skill_id,
-                                  code: level.skill.code, name: level.skill.name, rank: level.rank,
-                                  level_name: level.name, description: level.description,
-                                  justification: claim.justification, verified_at: claim.verified_by_id && claim.verified_at,
-                                  endorsed_at: claim.endorsed_at
-                                }
-                              end
-                            else
-                              []
-                            end
+    evidence = task ? task.skill_evidences.current.includes(skill_level: :skill) : []
+    if current_user.id == project.user_id
+      result[:skill_progress] = task_skill_progress(task_definition, task, evidence)
+    elsif task
+      evidence = evidence.student_selected
+    end
+
+    result[:skill_claims] = evidence.filter_map do |claim|
+      next unless claim.justification
+
+      level = claim.skill_level
+      {
+        id: claim.id, skill_level_id: level.id, skill_id: level.skill_id,
+        code: level.skill.code, name: level.skill.name, rank: level.rank,
+        level_name: level.name, description: level.description,
+        justification: claim.justification, verified_at: claim.verified_by_id && claim.verified_at,
+        endorsed_at: claim.endorsed_at
+      }
+    end
 
     result[:can_review_skill_claims] = result[:skill_claims].any? && task.can_review_skill_claims?(current_user)
 

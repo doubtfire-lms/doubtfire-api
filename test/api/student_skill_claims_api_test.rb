@@ -31,6 +31,46 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     add_auth_header_for(user: project.student)
   end
 
+  def test_student_can_see_task_levels_before_creating_a_submission
+    definition = FactoryBot.create(:task_definition, unit: @task.unit, outcome_count: 0)
+    definition.task_definition_skill_mappings.create!(skill: @base.skill, skill_level: @base)
+
+    assert_no_difference 'Task.count' do
+      get "/api/projects/#{@task.project_id}/task_def_id/#{definition.id}/submission_details"
+    end
+    assert_equal 200, last_response.status, last_response_body
+    progress = last_response_body.fetch('skill_progress')
+    assert_equal @base.id, progress.fetch('skills').sole.fetch('id')
+    assert_empty progress.fetch('evidence')
+  end
+
+  def test_student_task_progress_distinguishes_batch_awards_from_unreviewed_claims
+    submit_claims
+    get "#{@path}/submission_details"
+    progress = last_response_body.fetch('skill_progress')
+    assert_equal @base.id, progress.fetch('skills').sole.fetch('id')
+    assert_equal [@higher.id, @extra.id].sort, progress.fetch('evidence').pluck('id').sort
+
+    assert_empty batch_feedback('Complete')
+    get "#{@path}/submission_details"
+    progress = last_response_body.fetch('skill_progress')
+    assert_equal 'complete', progress.fetch('status')
+    awarded, pending = progress.fetch('evidence').partition { |row| row['endorsed_at'] }
+    assert_equal @base.id, awarded.sole.fetch('id')
+    assert_equal last_response_body.fetch('skill_claims').pluck('id').sort, pending.pluck('evidence_id').sort
+
+    sign_off_claims
+    get "#{@path}/submission_details"
+    evidence = last_response_body.fetch('skill_progress').fetch('evidence')
+    assert_equal [@higher.id, @extra.id].sort, evidence.pluck('id').sort
+    assert evidence.pluck('endorsed_at').all?
+    add_auth_header_for(user: @tutor)
+    get "#{@path}/submission_details"
+    assert_equal 200, last_response.status, last_response_body
+    assert_not last_response_body.key?('skill_progress')
+    assert_equal 2, last_response_body.fetch('skill_claims').size
+  end
+
   def test_unit_suggestions_include_other_tasks_even_without_a_unit_definition
     other_task = FactoryBot.create(:task_definition, unit: @task.unit, outcome_count: 0)
     other_task.task_definition_skill_mappings.create!(skill: @extra.skill, skill_level: @extra)

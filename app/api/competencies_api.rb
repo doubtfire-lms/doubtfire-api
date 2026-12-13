@@ -4,6 +4,7 @@ class CompetenciesApi < Grape::API
   helpers AuthenticationHelpers
   helpers AuthorisationHelpers
   helpers MimeCheckHelpers
+  helpers SkillProgressHelpers
 
   before { authenticated? }
 
@@ -40,17 +41,6 @@ class CompetenciesApi < Grape::API
       error!({ error: 'Not authorised to change the unit definition for this offering' }, 403)
     end
 
-    def level_data(level)
-      {
-        id: level.id,
-        skill_id: level.skill_id,
-        name: level.name,
-        rank: level.rank,
-        description: level.description,
-        official: level.official
-      }
-    end
-
     def skill_data(skill)
       {
         id: skill.id,
@@ -81,22 +71,9 @@ class CompetenciesApi < Grape::API
       record
     end
 
-    def requirement_data(requirement)
-      level_details(requirement.skill_level)
-    end
-
     def required_skills_data(requirements)
       requirements = requirements.preload(skill_level: :skill) unless requirements.loaded?
       requirements.map { |row| requirement_data(row) }
-    end
-
-    def level_details(level)
-      level_data(level).merge(
-        skill_code: level.skill.code,
-        skill_name: level.skill.name,
-        skill_description: level.skill.description,
-        framework_id: level.skill.skill_framework_id
-      )
     end
 
     # Count each task once per level, independently of its current task definition mappings.
@@ -731,22 +708,8 @@ class CompetenciesApi < Grape::API
       unit_definition: project.unit.unit_definition && unit_definition_data(project.unit.unit_definition),
       tasks: definitions.map do |definition|
         task = tasks_by_definition[definition.id]
-        evidence = if task
-                     task.skill_evidences.select { |row| row.superseded_at.nil? && row.archived_at.nil? }.map do |row|
-                       requirement_data(row).merge(evidence_id: row.id, submitted_at: row.submitted_at, endorsed_at: row.endorsed_at)
-                     end
-                   else
-                     []
-                   end
-        {
-          task_definition_id: definition.id,
-          abbreviation: definition.abbreviation,
-          name: definition.name,
-          task_id: task&.id,
-          status: task&.status&.to_s,
-          skills: definition.task_definition_skill_mappings.map { |row| requirement_data(row) },
-          evidence: evidence
-        }
+        evidence = task ? task.skill_evidences.select { |row| row.superseded_at.nil? && row.archived_at.nil? } : []
+        task_skill_progress(definition, task, evidence)
       end
     }
   end
