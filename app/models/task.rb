@@ -1896,9 +1896,14 @@ class Task < ApplicationRecord
         self.submission_date = Time.zone.now
       end
 
-      # This task is now ready to submit - trigger a transition if not in final state
-      unless discuss_or_demonstrate? || complete? || feedback_exceeded? || fail?
-        trigger_transition trigger: trigger, by_user: user, group_transition: group_task? && initial_task != self
+      unless task_submission_closed?
+        # Carry the submitter's extension into each member's submission before checking the deadline.
+        if initial_task && %w[ready_for_feedback assess_in_portfolio].include?(trigger)
+          self.extensions = [extensions, initial_task.extensions].max
+        end
+
+        # The upload already visits each group member, so do not propagate the transition again.
+        trigger_transition trigger: trigger, by_user: user, group_transition: group_task?
       end
 
       # Destroy the links to ensure we test new files
@@ -1983,7 +1988,7 @@ class Task < ApplicationRecord
     end
 
     # Ready to accept... so create the submission and update the task status
-    create_submission_and_trigger_state_change(current_user, true, contributions, trigger, self)
+    create_submission_and_trigger_state_change(current_user, true, contributions, trigger)
 
     #
     # Create student submission folder (<tmpdir>/doubtfire/new/<id>)

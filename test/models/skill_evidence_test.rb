@@ -163,6 +163,36 @@ class SkillEvidenceTest < ActiveSupport::TestCase
     assert_nil original.endorsed_at
   end
 
+  def test_group_upload_records_one_snapshot_per_member_on_each_submission
+    group_set = FactoryBot.create(:group_set, unit: @task.unit)
+    group = FactoryBot.create(:group, group_set: group_set)
+    other = FactoryBot.create(:project, unit: @task.unit)
+    group.add_member(@task.project)
+    group.add_member(other)
+    @task.task_definition.update!(group_set: group_set, target_date: 2.days.ago.to_date)
+    @task.update!(extensions: 1)
+
+    @task.create_submission_and_trigger_state_change(@task.student)
+
+    submissions = [@task, other.matching_task(@task)].map do |task|
+      assert_equal :ready_for_feedback, task.status
+      assert_equal 1, task.extensions
+      evidence = task.skill_evidences.sole
+      assert_equal @level_one, evidence.skill_level
+      assert_nil evidence.superseded_at
+      [task, evidence]
+    end
+
+    @mapping.update!(skill_level: @level_two)
+    @task.create_submission_and_trigger_state_change(@task.student)
+
+    submissions.each do |task, original|
+      assert_equal 2, task.skill_evidences.count
+      assert original.reload.superseded_at
+      assert_equal @level_two, task.skill_evidences.current.sole.skill_level
+    end
+  end
+
   def test_group_portfolio_upload_records_one_snapshot_per_member
     group_set = FactoryBot.create(:group_set, unit: @task.unit)
     group = FactoryBot.create(:group, group_set: group_set)
