@@ -37,6 +37,27 @@ class CompetenciesApiTest < ActiveSupport::TestCase
     assert_equal [2], ranks
   end
 
+  def test_skill_level_rank_cannot_change_after_creation
+    add_auth_header_for(user: FactoryBot.create(:user, :admin))
+    framework = SkillFramework.create!(code: 'KITES', name: 'Kite Workshop', version: 'v1')
+    skill = framework.skills.create!(code: 'GLIDE', name: 'Kite Tuning')
+    level = skill.skill_levels.create!(name: 'Ground practice', rank: 2)
+    evidence = add_evidence(FactoryBot.create(:project), level, endorsed_at: Time.zone.now)
+    path = "/api/skill_levels/#{level.id}"
+
+    put_json path, { skill_level: { rank: 3, name: 'Crosswind practice' } }
+
+    assert_equal 422, last_response.status, last_response_body
+    assert_includes last_response_body.fetch('error'), 'Rank cannot change after a level is created'
+    assert_equal 2, evidence.reload.skill_level.rank
+    assert_equal 'Ground practice', level.reload.name
+
+    put_json path, { skill_level: { rank: 2, name: 'Ground handling', description: 'Check the bridle' } }
+
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal ['Ground handling', 'Check the bridle', 2], level.reload.attributes.values_at('name', 'description', 'rank')
+  end
+
   def test_student_cannot_create_a_framework
     add_auth_header_for(user: FactoryBot.create(:user, :student))
 

@@ -298,7 +298,7 @@ class CompetenciesApi < Grape::API
   params do
     requires :skill_level, type: Hash do
       optional :name, type: String
-      optional :rank, type: Integer
+      optional :rank, type: Integer, desc: 'If provided, must match the current rank'
       optional :description, type: String
       optional :official, type: Boolean
     end
