@@ -62,6 +62,7 @@ class CreateCompetencyFrameworkFoundation < ActiveRecord::Migration[8.0]
       t.integer :min_units, null: false, default: 1
       t.integer :position, null: false, default: 0
       t.timestamps
+      t.index [:course_id, :position], unique: true
     end
 
     create_table :course_unit_definitions do |t|

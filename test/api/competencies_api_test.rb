@@ -69,6 +69,9 @@ class CompetenciesApiTest < ActiveSupport::TestCase
     assert_equal 422, last_response.status, last_response_body
     assert_includes last_response_body.fetch('error'), 'Position has already been taken'
     assert_equal 1, group.reload.position
+
+    duplicate = course.course_unit_groups.build(name: 'Rain', position: 0)
+    assert_raises(ActiveRecord::RecordNotUnique) { duplicate.save!(validate: false) }
   end
 
   def test_student_cannot_create_a_framework

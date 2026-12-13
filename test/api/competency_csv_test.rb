@@ -177,23 +177,6 @@ class CompetencyCsvTest < ActiveSupport::TestCase
     ], errors
   end
 
-  def test_curriculum_import_checks_for_existing_group_conflicts_before_any_writes
-    course = Course.create!(code: 'KITE', version: 'v1', kind: 'degree', name: 'Kite School')
-    course.course_unit_groups.create!(name: 'Paper Kites', position: 1)
-    duplicate = course.course_unit_groups.build(name: 'Fabric Kites', position: 1)
-    duplicate.save!(validate: false)
-    data = CSV.generate do |csv|
-      csv << CourseCsv::HEADERS
-      csv << ['unit', nil, nil, 'KITE101', 'v1', 'Paper Folding']
-      csv << ['placement', course.code, course.version, 'KITE101', 'v1', nil, nil, nil, '01']
-    end
-
-    assert_empty curriculum_writes_during_import(data)
-    error = last_response_body.fetch('errors').sole
-    assert_equal 3, error.fetch('row').fetch('row')
-    assert_includes error.fetch('message'), 'Multiple groups have position 1 in KITE.'
-  end
-
   def test_only_admins_can_transfer_curriculum_csvs
     add_auth_header_for(user: FactoryBot.create(:user, :convenor))
     [@url, '/api/courses/csv'].each do |url|
