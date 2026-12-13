@@ -280,7 +280,9 @@ class TaskDefinition < ApplicationRecord
     end
 
     new_td.save!
-    task_definition_skill_mappings.find_each do |mapping|
+    active_mappings = task_definition_skill_mappings.joins(skill: :skill_framework)
+                                                    .where(skills: { archived: false }, skill_frameworks: { archived: false })
+    active_mappings.find_each do |mapping|
       new_td.task_definition_skill_mappings.create!(skill: mapping.skill, skill_level: mapping.skill_level)
     end
 
