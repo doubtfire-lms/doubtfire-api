@@ -769,8 +769,8 @@ class Task < ApplicationRecord
     group.create_submission self, '', group.projects.map { |proj| { project: proj, pct: 100 / group.projects.count } }
   end
 
-  def trigger_transition(trigger: '', by_user: nil, bulk: false, group_transition: false, quality: 1, recursive_fix: false,
-                         check_feedback: false, system_transition: false)
+  def trigger_transition(trigger: '', by_user: nil, group_transition: false, quality: 1, recursive_fix: false,
+                         check_feedback: false, system_transition: false, test_submission: false)
     #
     # Ensure that assessor is allowed to update the task in the indicated way
     #
@@ -797,9 +797,9 @@ class Task < ApplicationRecord
     when nil
       return nil
     when TaskStatus.ready_for_feedback
-      submit by_user
+      submit(by_user, test_submission: test_submission)
     when TaskStatus.assess_in_portfolio
-      assess_in_portfolio(by_user, student_transition: student_transition)
+      assess_in_portfolio(by_user, student_transition: student_transition, test_submission: test_submission)
     when TaskStatus.not_started, TaskStatus.need_help, TaskStatus.working_on_it
       add_status_comment(by_user, status)
       engage status
@@ -1090,7 +1090,7 @@ class Task < ApplicationRecord
   # A task has been submitted - update the status and record the submission
   # Default submission time to current time.
   #
-  def submit(by_user, submit_date = Time.zone.now)
+  def submit(by_user, submit_date = Time.zone.now, test_submission: false)
     if self.task_status != TaskStatus.ready_for_feedback || self.submission_date.nil?
       self.submission_date = submit_date
     end
@@ -1125,7 +1125,7 @@ class Task < ApplicationRecord
           TaskSubmission.create!(task: self, submission_time: submit_date)
         end
       end
-      record_skill_evidence!(submit_date)
+      record_skill_evidence!(submit_date) unless test_submission
     end
   end
 
@@ -1880,7 +1880,8 @@ class Task < ApplicationRecord
   #
   # The student has uploaded new work...
   #
-  def create_submission_and_trigger_state_change(user, propagate = true, contributions = nil, trigger = 'ready_for_feedback', initial_task = nil)
+  def create_submission_and_trigger_state_change(user, propagate = true, contributions = nil, trigger = 'ready_for_feedback', initial_task = nil,
+                                                 test_submission: false)
     if group_task? && propagate
       if contributions.nil? # even distribution
         contribs = group.projects.map { |proj| { project: proj, pct: 100 / group.projects.count, pts: 3 } }
@@ -1888,7 +1889,9 @@ class Task < ApplicationRecord
         contribs = contributions.map { |data| { project: Project.find(data[:project_id]), pct: data[:pct].to_i, pts: data[:pts].to_i } }
       end
       group_submission = group.create_submission self, "#{user.name} has submitted work", contribs
-      group_submission.tasks.each { |t| t.create_submission_and_trigger_state_change(user, false, contributions, trigger, self) }
+      group_submission.tasks.each do |task|
+        task.create_submission_and_trigger_state_change(user, false, contributions, trigger, self, test_submission: test_submission)
+      end
       reload
     else
       self.file_uploaded_at = Time.zone.now
@@ -1903,7 +1906,7 @@ class Task < ApplicationRecord
         end
 
         # The upload already visits each group member, so do not propagate the transition again.
-        trigger_transition trigger: trigger, by_user: user, group_transition: group_task?
+        trigger_transition trigger: trigger, by_user: user, group_transition: group_task?, test_submission: test_submission
       end
 
       # Destroy the links to ensure we test new files
@@ -1988,7 +1991,7 @@ class Task < ApplicationRecord
     end
 
     # Ready to accept... so create the submission and update the task status
-    create_submission_and_trigger_state_change(current_user, true, contributions, trigger)
+    create_submission_and_trigger_state_change(current_user, true, contributions, trigger, test_submission: test_submission)
 
     #
     # Create student submission folder (<tmpdir>/doubtfire/new/<id>)
@@ -2181,10 +2184,11 @@ class Task < ApplicationRecord
 
   private
 
-  def assess_in_portfolio(by_user, student_transition:)
+  def assess_in_portfolio(by_user, student_transition:, test_submission:)
     Task.transaction do
       add_status_comment(by_user, TaskStatus.assess_in_portfolio)
       engage TaskStatus.assess_in_portfolio
+      next if test_submission
 
       # Staff and group status updates alone must preserve the original mappings.
       if saved_change_to_file_uploaded_at?

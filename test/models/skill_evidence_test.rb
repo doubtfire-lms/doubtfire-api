@@ -5,9 +5,9 @@ class SkillEvidenceTest < ActiveSupport::TestCase
     project = FactoryBot.create(:project)
     @task = project.task_for_task_definition(project.unit.task_definitions.first)
     @skill = Skill.create!(
-      skill_framework: SkillFramework.create!(code: 'SFIA', name: 'SFIA', version: '9'),
-      code: 'PROG',
-      name: 'Programming'
+      skill_framework: SkillFramework.create!(code: 'KITES', name: 'Kite Workshop', version: '1'),
+      code: 'GLIDE',
+      name: 'Kite Tuning'
     )
     @level_one = SkillLevel.create!(skill: @skill, name: 'Level 1', rank: 1)
     @level_two = SkillLevel.create!(skill: @skill, name: 'Level 2', rank: 2)
@@ -184,6 +184,13 @@ class SkillEvidenceTest < ActiveSupport::TestCase
     end
 
     @mapping.update!(skill_level: @level_two)
+    @task.create_submission_and_trigger_state_change(@task.student, test_submission: true)
+
+    submissions.each do |task, original|
+      assert_equal original, task.skill_evidences.reload.sole
+      assert_nil original.reload.superseded_at
+    end
+
     @task.create_submission_and_trigger_state_change(@task.student)
 
     submissions.each do |task, original|
