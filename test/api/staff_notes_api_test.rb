@@ -191,7 +191,7 @@ class StaffNotesApiTest < ActiveSupport::TestCase
     csv_file.write("username,comment\n#{student.username},Permission test note\n")
     csv_file.rewind
 
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       [[convenor, unit], [admin, admin_unit]].each do |user, upload_unit|
         add_auth_header_for(user: user)
         post "/api/csv/units/#{upload_unit.id}/staff_notes", file: Rack::Test::UploadedFile.new(csv_file.path, 'text/csv')
@@ -203,8 +203,6 @@ class StaffNotesApiTest < ActiveSupport::TestCase
         post "/api/csv/units/#{unit.id}/staff_notes", file: Rack::Test::UploadedFile.new(csv_file.path, 'text/csv')
         assert_equal 403, last_response.status, user.role.name
       end
-    ensure
-      Sidekiq::Testing.fake!
     end
   ensure
     csv_file&.close
@@ -231,7 +229,7 @@ class StaffNotesApiTest < ActiveSupport::TestCase
     end)
     csv_file.rewind
 
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       add_auth_header_for(user: convenor)
       post "/api/csv/units/#{unit.id}/staff_notes", file: Rack::Test::UploadedFile.new(csv_file.path, 'text/csv')
 
@@ -244,8 +242,6 @@ class StaffNotesApiTest < ActiveSupport::TestCase
       assert_equal 'Username and login_id do not match the same user', result['errors'].first['message']
       assert_equal ['Username note', 'Duplicate note'], first_project.staff_notes.reload.pluck(:note)
       assert_equal ['Login ID note'], second_project.staff_notes.reload.pluck(:note)
-    ensure
-      Sidekiq::Testing.fake!
     end
   ensure
     csv_file&.close

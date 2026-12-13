@@ -84,7 +84,7 @@ class MarkingSessionsApiTest < ActiveSupport::TestCase
       student, tutor
     ]
 
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       users_can_get.each do |user|
         add_auth_header_for(user: user)
 
@@ -100,7 +100,7 @@ class MarkingSessionsApiTest < ActiveSupport::TestCase
       end
     end
 
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       [admin, tutor].each do |user|
         add_auth_header_for(user: user)
 
@@ -121,7 +121,7 @@ class MarkingSessionsApiTest < ActiveSupport::TestCase
       student
     ]
 
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       users_can_get.each do |user|
         add_auth_header_for(user: user)
 
