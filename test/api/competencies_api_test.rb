@@ -58,6 +58,78 @@ class CompetenciesApiTest < ActiveSupport::TestCase
     assert_equal ['Ground handling', 'Check the bridle', 2], level.reload.attributes.values_at('name', 'description', 'rank')
   end
 
+  def test_curriculum_lists_batch_association_queries_across_versions
+    add_auth_header_for(user: FactoryBot.create(:user, :admin))
+    framework = SkillFramework.create!(code: 'CLOUD', name: 'Cloud Workshop', version: 'v1')
+    curriculum = %w[DRIFT PLUME].map do |code|
+      name = code.capitalize
+      skill = framework.skills.create!(code: code, name: "#{name} reading")
+      level = skill.skill_levels.create!(name: 'Observation', rank: 1)
+      course = Course.create!(code: code, version: 'v1', kind: 'degree', name: "#{name} Studies")
+      definition = UnitDefinition.create!(code: "#{code}101", version: 'v1', name: "Reading #{name}")
+      group = course.course_unit_groups.create!(name: 'Fieldwork', position: 0, min_units: 1)
+      course.skill_frameworks << framework
+      course.course_unit_definitions.create!(unit_definition: definition, course_unit_group: group)
+      course.course_skill_requirements.create!(skill: skill, skill_level: level)
+      definition.unit_definition_skill_requirements.create!(skill: skill, skill_level: level)
+      [course, definition, group, level]
+    end
+
+    course_tables = %w[
+      course_frameworks skill_frameworks course_unit_groups course_unit_definitions
+      course_skill_requirements skill_levels skills
+    ]
+    assert_batched_list_queries('/api/courses', course_tables)
+    courses = last_response_body.index_by { |course| course.fetch('id') }
+
+    assert_batched_list_queries('/api/unit_definitions', %w[unit_definition_skill_requirements skill_levels skills])
+    definitions = last_response_body.index_by { |definition| definition.fetch('id') }
+
+    curriculum.each do |course, definition, group, level|
+      saved_course = courses.fetch(course.id)
+      assert_equal [framework.id], saved_course.fetch('framework_ids')
+      assert_equal [group.id], saved_course.fetch('unit_groups').pluck('id')
+      assert_equal({ 'unit_definition_id' => definition.id, 'course_unit_group_id' => group.id }, saved_course.fetch('units').sole)
+      assert_equal [level.id], saved_course.fetch('required_skills').pluck('id')
+      assert_equal saved_course.fetch('required_skills'), definitions.fetch(definition.id).fetch('required_skills')
+    end
+  end
+
+  def test_course_cannot_drop_a_framework_until_its_required_skill_levels_are_cleared
+    add_auth_header_for(user: FactoryBot.create(:user, :admin))
+    course = Course.create!(code: 'DRAFT', version: 'v1', kind: 'degree', name: 'Wind Studies')
+    framework = SkillFramework.create!(code: 'KITES', name: 'Kite Workshop', version: 'v1')
+    unused_framework = SkillFramework.create!(code: 'DEW', name: 'Dew Collecting', version: 'v1')
+    skill = framework.skills.create!(code: 'GLIDE', name: 'Kite Tuning')
+    level = skill.skill_levels.create!(name: 'Ground practice', rank: 1)
+    course.skill_frameworks << [framework, unused_framework]
+    requirement = course.course_skill_requirements.create!(skill: skill, skill_level: level)
+    path = "/api/courses/#{course.id}"
+
+    [{}, { skill_level_ids: [] }].each do |levels|
+      put_json path, { course: { name: 'Sky Studies', framework_ids: [unused_framework.id] }.merge(levels) }
+
+      assert_equal 422, last_response.status, last_response_body
+      assert_includes last_response_body.fetch('error'), 'Clear the required skill levels'
+      assert_equal 'Wind Studies', course.reload.name
+      assert_equal [framework.id, unused_framework.id].sort, course.skill_framework_ids.sort
+      assert_equal requirement, course.course_skill_requirements.sole
+    end
+
+    put_json path, { course: { framework_ids: [framework.id] } }
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal [framework.id], course.reload.skill_framework_ids
+    assert_equal requirement, course.course_skill_requirements.sole
+
+    put_json path, { course: { skill_level_ids: [] } }
+    assert_equal 200, last_response.status, last_response_body
+
+    put_json path, { course: { framework_ids: [] } }
+    assert_equal 200, last_response.status, last_response_body
+    assert_empty course.reload.skill_framework_ids
+    assert_empty course.course_skill_requirements
+  end
+
   def test_group_positions_are_unique_within_a_course
     add_auth_header_for(user: FactoryBot.create(:user, :admin))
     course = Course.create!(code: 'MIST', version: 'v1', kind: 'degree', name: 'Mist School')
@@ -214,6 +286,18 @@ class CompetenciesApiTest < ActiveSupport::TestCase
   end
 
   private
+
+  def assert_batched_list_queries(path, tables)
+    counts = Hash.new(0)
+    subscriber = lambda do |event|
+      table = event.payload.fetch(:sql)[/\ASELECT\b.*?\bFROM\s+[`"]?(\w+)/im, 1]
+      counts[table] += 1 if tables.include?(table)
+    end
+    ActiveSupport::Notifications.subscribed(subscriber, 'sql.active_record') { get path }
+
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal tables.index_with(1), counts
+  end
 
   def create_skill_level
     framework = SkillFramework.create!(code: 'OVERVIEW', name: 'Test framework', version: '1')

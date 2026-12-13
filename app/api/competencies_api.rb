@@ -77,6 +77,11 @@ class CompetenciesApi < Grape::API
       level_details(requirement.skill_level)
     end
 
+    def required_skills_data(requirements)
+      requirements = requirements.preload(skill_level: :skill) unless requirements.loaded?
+      requirements.map { |row| requirement_data(row) }
+    end
+
     def level_details(level)
       level_data(level).merge(
         skill_code: level.skill.code,
@@ -139,7 +144,7 @@ class CompetenciesApi < Grape::API
         units: course.course_unit_definitions.map do |row|
           { unit_definition_id: row.unit_definition_id, course_unit_group_id: row.course_unit_group_id }
         end,
-        required_skills: course.course_skill_requirements.includes(skill_level: :skill).map { |row| requirement_data(row) }
+        required_skills: required_skills_data(course.course_skill_requirements)
       }
     end
 
@@ -157,7 +162,7 @@ class CompetenciesApi < Grape::API
         name: definition.name,
         description: definition.description,
         version: definition.version,
-        required_skills: definition.unit_definition_skill_requirements.includes(skill_level: :skill).map { |row| requirement_data(row) }
+        required_skills: required_skills_data(definition.unit_definition_skill_requirements)
       }
     end
 
@@ -312,7 +317,8 @@ class CompetenciesApi < Grape::API
   desc 'List courses for curriculum administration'
   get '/courses' do
     require_competency_admin!
-    Course.order(:code, :version).map { |course| course_data(course) }
+    Course.preload(:skill_frameworks, :course_unit_groups, :course_unit_definitions, course_skill_requirements: { skill_level: :skill })
+          .order(:code, :version).map { |course| course_data(course) }
   end
 
   desc 'Download curriculum versions, unit placements and required skills'
@@ -370,9 +376,16 @@ class CompetenciesApi < Grape::API
     require_competency_admin!
     attributes = params[:course]
     course = Course.find(params[:id])
-    Course.transaction do
+    course.with_lock do
+      if attributes.key?(:framework_ids)
+        framework_ids = Array(attributes[:framework_ids])
+        removed_ids = course.skill_framework_ids - framework_ids
+        if course.course_skill_requirements.joins(:skill).exists?(skills: { skill_framework_id: removed_ids })
+          error!({ error: 'Clear the required skill levels and save the course before removing their framework.' }, 422)
+        end
+        course.skill_framework_ids = framework_ids
+      end
       course.update!(attributes.slice(:code, :name, :version, :kind, :description))
-      course.skill_framework_ids = attributes[:framework_ids] if attributes.key?(:framework_ids)
       if attributes.key?(:skill_level_ids)
         replace_requirements!(course, :course_skill_requirements, attributes[:skill_level_ids])
       end
@@ -448,7 +461,8 @@ class CompetenciesApi < Grape::API
   desc 'List unit definition versions'
   get '/unit_definitions' do
     require_competency_admin!
-    UnitDefinition.order(:code, :version).map { |definition| unit_definition_data(definition) }
+    UnitDefinition.preload(unit_definition_skill_requirements: { skill_level: :skill })
+                  .order(:code, :version).map { |definition| unit_definition_data(definition) }
   end
 
   desc 'Create a unit definition version'
