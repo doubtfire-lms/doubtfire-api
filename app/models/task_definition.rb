@@ -74,7 +74,7 @@ class TaskDefinition < ApplicationRecord
 
   SHARED_TASK_ATTRIBUTES = %w[
     name description abbreviation upload_requirements restrict_status_updates staff_managed_task
-    requires_discussion assess_in_portfolio_only max_quality_pts assessment_enabled overseer_image_id
+    requires_discussion max_quality_pts assessment_enabled overseer_image_id
     plagiarism_warn_pct similarity_language use_resources_for_jplag_base_code
     lock_assessments_to_tutorial_stream scorm_enabled scorm_allow_review scorm_bypass_test
     scorm_time_delay_enabled scorm_attempt_limit
@@ -141,6 +141,8 @@ class TaskDefinition < ApplicationRecord
 
   validates :weighting, :start_date, :target_date, presence: true, unless: :module_source?
   validate :valid_module_task_source, if: :module_task_definition_id
+  validates :assess_in_portfolio_only, inclusion: { in: [false], message: 'cannot be enabled for learning module tasks' },
+                                       if: -> { module_source? || module_task_definition_id? }
 
   validate :check_existing_prerequisites, unless: :module_source?
 
@@ -934,6 +936,7 @@ class TaskDefinition < ApplicationRecord
 
   def update_module_placement_from_csv(row, stream, grade_overrides, **dates)
     settings = dates.merge(target_grade: row[:target_grade].to_i, weighting: row[:weighting].to_i)
+    settings[:assess_in_portfolio_only] = self.class.csv_boolean(row[:assess_in_portfolio_only])
     settings[:tutorial_stream] = stream if row[:tutorial_stream].present?
     return [nil, false, errors.full_messages.to_sentence] unless update(settings)
 

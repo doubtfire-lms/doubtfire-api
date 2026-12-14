@@ -226,7 +226,7 @@ class TaskDefinitionsApi < Grape::API
 
     if task_def.module_task_definition
       task_params = task_params.slice(
-        :weighting, :target_grade, :start_date, :target_date, :due_date, :submission_opens_on, :allow_student_skill_selection
+        :weighting, :target_grade, :start_date, :target_date, :due_date, :submission_opens_on, :allow_student_skill_selection, :assess_in_portfolio_only
       )
     end
 

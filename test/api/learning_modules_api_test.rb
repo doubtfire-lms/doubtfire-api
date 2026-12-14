@@ -350,6 +350,41 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_empty task.effective_skill_evidences
   end
 
+  def test_assess_in_portfolio_only_is_rejected_for_module_tasks_and_their_placements
+    definition = create_module_task
+    unit = create_empty_unit
+    placement = place_module_task(unit, definition)
+    convenor = unit.main_convenor_user
+    definition.unit.employ_staff(convenor, Role.convenor)
+    add_auth_header_for(user: convenor)
+
+    [definition, placement].each do |task|
+      put_json "/api/units/#{task.unit_id}/task_definitions/#{task.id}", { task_def: { assess_in_portfolio_only: true } }
+      assert_equal 400, last_response.status, last_response.body
+      assert_includes last_response_body.fetch('error'), 'cannot be enabled for learning module tasks'
+      assert_not task.reload.assess_in_portfolio_only?
+    end
+
+    local = FactoryBot.create(:task_definition, unit: unit, outcome_count: 0)
+    put_json "/api/units/#{unit.id}/task_definitions/#{local.id}", { task_def: { assess_in_portfolio_only: true } }
+    assert_equal 200, last_response.status, last_response.body
+    assert local.reload.assess_in_portfolio_only?
+  end
+
+  def test_assess_in_portfolio_only_is_rejected_on_module_creation_and_placement_csv_update
+    definition = create_module_task
+    other = definition.unit.task_definitions.build(name: 'Review branches', abbreviation: 'GIT2', assess_in_portfolio_only: true)
+    assert_not other.save
+    assert_includes other.errors[:assess_in_portfolio_only], 'cannot be enabled for learning module tasks'
+
+    placement = place_module_task(create_empty_unit, definition)
+    row = { target_grade: placement.target_grade, weighting: placement.weighting, assess_in_portfolio_only: 'Yes' }
+    result, _, error = placement.update_module_placement_from_csv(row, nil, {})
+    assert_nil result
+    assert_includes error, 'cannot be enabled for learning module tasks'
+    assert_not placement.reload.assess_in_portfolio_only?
+  end
+
   def test_student_skill_selection_is_set_per_module_placement
     definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
     unit = create_empty_unit
