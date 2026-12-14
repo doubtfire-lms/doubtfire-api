@@ -772,9 +772,11 @@ class Unit < ApplicationRecord
       outcome_mapping[learning_outcome] = new_outcome
     end
 
-    # Duplicate task definitions
+    # Remap prerequisites to the new teaching definitions, including module placements.
+    task_mapping = {}
     task_definitions.each do |td|
       new_td = td.copy_to(new_unit)
+      task_mapping[td.id] = new_td
 
       td.learning_outcomes.each do |learning_outcome| # for each old task definition, duplicate the learning outcomes associated with it aswell
         new_outcome = learning_outcome.dup
@@ -789,18 +791,19 @@ class Unit < ApplicationRecord
     end
 
     task_definitions.each do |td|
-      new_td = new_unit.task_definitions.find_by(abbreviation: td.abbreviation)
+      new_td = task_mapping.fetch(td.id)
       # Duplicate task prerequisites
       td.task_prerequisites.each do |prereq|
-        new_prerequisite_td = new_unit.task_definitions.find_by(abbreviation: prereq.prerequisite.abbreviation)
         TaskPrerequisite.create!(
           task_definition: new_td,
-          prerequisite: new_prerequisite_td,
+          prerequisite: task_mapping.fetch(prereq.prerequisite_id),
           task_status_id: prereq.task_status_id
         )
       end
 
-      # Duplicate discussion prompts
+      # Module placements read the current prompts from the same source in both units.
+      next if td.module_task_definition_id?
+
       td.discussion_prompts.each do |prompt|
         DiscussionPrompt.create!({
           task_definition: new_td,

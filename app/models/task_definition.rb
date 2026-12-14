@@ -338,15 +338,21 @@ class TaskDefinition < ApplicationRecord
     processing || OverseerAssessment.pre_queued.where(task_id: placements.select(:shared_task_id)).exists?
   end
 
-  # In the rollover process, copy this definition into another unit
-  # Copy this task into the other unit
+  # Rollover copies the teaching settings while the module continues to own the content.
   def copy_to(other_unit)
-    new_td = self.dup
-
-    # change the unit...
-    new_td.unit_id = other_unit.id          # for database
-    new_td.unit = other_unit                # for other operations
-    other_unit.task_definitions << new_td   # so we can see it in unit elsewhere
+    if module_task_definition_id?
+      new_td = other_unit.task_definitions.build(
+        module_task_definition_id: module_task_definition_id,
+        target_grade: target_grade,
+        weighting: weighting,
+        allow_student_skill_selection: allow_student_skill_selection,
+        submission_opens_on: date_in_unit(submission_opens_on&.in_time_zone, other_unit)
+      )
+    else
+      new_td = dup
+      new_td.unit = other_unit
+      other_unit.task_definitions << new_td
+    end
 
     # Change tutorial stream
     new_td.tutorial_stream = other_unit.tutorial_streams.find_by(abbreviation: tutorial_stream.abbreviation) unless tutorial_stream.nil?
@@ -365,7 +371,7 @@ class TaskDefinition < ApplicationRecord
       new_td.due_week_and_day = due_week, due_day
     end
 
-    unless module_task_definition
+    unless module_task_definition_id?
       # Unit-owned files are copied; module-owned files are already shared.
       FileHelper.task_file_dir_for_unit(other_unit, create: true)
 
@@ -386,7 +392,7 @@ class TaskDefinition < ApplicationRecord
     end
 
     new_td.save!
-    unless module_task_definition
+    unless module_task_definition_id?
       active_mappings = task_definition_skill_mappings.joins(skill: :skill_framework)
                                                       .where(skills: { archived: false }, skill_frameworks: { archived: false })
       active_mappings.find_each do |mapping|

@@ -2132,6 +2132,67 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     end
   end
 
+  def test_rollover_keeps_the_module_source_and_reuses_a_returning_students_work
+    original = create_teaching_project(target_grade: 1)
+    source = create_module_task
+    prompt = source.discussion_prompts.create!(content: 'Explain the commit.', priority: 2)
+    placement = place_module_task(original.unit, source)
+    task = original.task_for_task_definition(placement)
+    task.update!(task_status: TaskStatus.complete, completion_date: Date.current)
+    period = FactoryBot.create(:teaching_period)
+
+    add_auth_header_for(user: original.unit.main_convenor_user)
+    post_json "/api/units/#{original.unit_id}/rollover", { teaching_period_id: period.id }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal source.id, last_response_body.fetch('task_definitions').sole.fetch('module_task_definition_id')
+
+    rolled = Unit.find(last_response_body.fetch('id'))
+    copy = rolled.task_definitions.sole
+    assert_not_equal placement.id, copy.id
+    assert_equal source, copy.module_task_definition
+    assert_empty copy.discussion_prompts
+    assert_equal prompt, copy.effective_discussion_prompts.sole
+    assert_empty rolled.projects
+
+    source.update!(name: 'Git fundamentals')
+    assert_equal source.name, copy.reload.name
+    returning = rolled.enrol_student(original.student, nil)
+    linked = returning.tasks.find_by!(task_definition: copy)
+    assert_equal task.shared_task_id, linked.shared_task_id
+    assert_equal TaskStatus.complete, linked.task_status
+  end
+
+  def test_rollover_remaps_module_dates_streams_and_prerequisites_to_the_new_unit
+    unit = create_empty_unit
+    stream = unit.add_tutorial_stream('Workshop', 'WS', FactoryBot.create(:activity_type))
+    source = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    dependent = create_dependent_module_task(source, TaskStatus.discuss)
+    placement = place_module_task(unit, dependent)
+    required = placement.task_prerequisites.sole.prerequisite
+    required.update!(weighting: 7, target_grade: 0, allow_student_skill_selection: true, submission_opens_on: unit.start_date.to_date + 1.week)
+    required.grade_due_dates.create!(target_grade: 2, target_due_date: unit.start_date + 5.weeks)
+    local = FactoryBot.create(:task_definition, unit: unit, abbreviation: 'LOCAL', target_grade: 1, outcome_count: 0)
+    local.task_prerequisites.create!(prerequisite: placement, task_status_id: TaskStatus.complete.id)
+
+    start_date = unit.start_date.to_date + 20.weeks
+    rolled = unit.rollover(nil, start_date, start_date + 14.weeks, 'GITLAB')
+    assert_equal 3, rolled.task_definitions.count
+    copied = rolled.task_definitions.find_by!(module_task_definition: dependent)
+    copied_required = rolled.task_definitions.find_by!(module_task_definition: source)
+    copied_local = rolled.task_definitions.find_by!(abbreviation: local.abbreviation)
+    assert_nil copied_local.module_task_definition_id
+    assert_equal copied, copied_local.task_prerequisites.sole.prerequisite
+    assert_equal copied_required, copied.task_prerequisites.sole.prerequisite
+    assert_equal TaskStatus.discuss.id, copied.task_prerequisites.sole.task_status_id
+    assert_equal required.weighting, copied_required.weighting
+    assert_equal required.target_grade, copied_required.target_grade
+    assert_predicate copied_required, :allow_student_skill_selection?
+    assert_equal rolled.tutorial_streams.find_by!(abbreviation: stream.abbreviation), copied_required.tutorial_stream
+    assert_equal start_date + 1.week, copied_required.submission_opens_on
+    assert_equal start_date + 5.weeks, copied_required.grade_due_dates.sole.target_due_date.to_date
+    assert_equal required.due_date.to_date + 20.weeks, copied_required.due_date.to_date
+  end
+
   private
 
   def module_tasks_with_claim
