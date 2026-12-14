@@ -29,7 +29,7 @@ class TutorialTimetable
     campus_timezone = tutorial.campus&.timezone.presence
     timezone = (ActiveSupport::TimeZone[campus_timezone] if campus_timezone) || Time.zone
     start_at = meeting_start(tutorial, timezone)
-    end_at = start_at && start_at + tutorial.duration_minutes.minutes
+    end_at = start_at && (start_at + tutorial.duration_minutes.minutes)
     teaching_period = tutorial.unit.teaching_period
     data = {
       id: tutorial.id,
