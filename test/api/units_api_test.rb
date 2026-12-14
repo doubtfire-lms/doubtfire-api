@@ -924,17 +924,17 @@ class UnitsApiTest < ActiveSupport::TestCase
 
     older_snapshot = TaskCompletionSnapshot.create!(
       unit: unit,
-      snapshot_timestamp: Time.zone.parse('2026-04-01 10:00:00').to_i.to_s
+      snapshot_timestamp: (unit.start_date + 1.day).to_i.to_s
     )
 
     mid_snapshot = TaskCompletionSnapshot.create!(
       unit: unit,
-      snapshot_timestamp: Time.zone.parse('2026-04-02 10:00:00').to_i.to_s
+      snapshot_timestamp: (unit.start_date + 8.days).to_i.to_s
     )
 
     latest_snapshot = TaskCompletionSnapshot.create!(
       unit: unit,
-      snapshot_timestamp: Time.zone.parse('2026-04-03 10:00:00').to_i.to_s
+      snapshot_timestamp: (unit.start_date + 9.days).to_i.to_s
     )
 
     older_snapshot.store_stats!(build_task_completion_snapshot_csv(tutorial, task_definition, [TaskStatus.not_started.id]))
@@ -956,8 +956,14 @@ class UnitsApiTest < ActiveSupport::TestCase
     assert_equal older_snapshot.snapshot_date.to_s, body[2]['snapshot_date'].to_date.to_s
 
     assert_equal %w[campus_student_counts snapshot_date snapshot_timestamp status_population_stats student_count
-                    submitted_task_count_student_counts target_grade_campus_student_counts target_grade_student_counts],
+                    submitted_task_count_student_counts target_grade_campus_student_counts target_grade_student_counts target_grade_transitions],
                  body[0].keys.sort
+    expected_transitions = {
+      'from_timestamp' => older_snapshot.snapshot_timestamp, 'from_week' => 1, 'to_week' => 2,
+      'all' => { '0' => { '0' => 1 } }, 'campuses' => { tutorial.campus.name => { '0' => { '0' => 1 } } }
+    }
+    assert_equal expected_transitions, body[0]['target_grade_transitions']
+    assert_not body[1].key?('target_grade_transitions')
     latest_population = body[0]['status_population_stats']['target_grades']['0'][tutorial.campus.name]
     assert_equal 3, latest_population[tutorial.abbreviation][task_definition.abbreviation]['complete']
     assert_equal 3, latest_population['__all__'][task_definition.abbreviation]['complete']
@@ -992,7 +998,7 @@ class UnitsApiTest < ActiveSupport::TestCase
     end
     path = FileHelper.unit_task_status_snapshot_stats_path(unit)
     Zlib::GzipWriter.open(path) { |gz| gz.write(JSON.generate([{ 'snapshot_timestamp' => old_snapshot.snapshot_timestamp, 'stats' => {} }])) }
-    File.write(FileHelper.unit_task_status_snapshot_stats_meta_path(unit), JSON.generate({ 'version' => 1 }))
+    File.write(FileHelper.unit_task_status_snapshot_stats_meta_path(unit), JSON.generate({ 'version' => 2 }))
 
     entries = unit.refresh_task_completion_snapshot_stats!(new_snapshot)
 
