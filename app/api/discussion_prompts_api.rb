@@ -112,12 +112,15 @@ class DiscussionPromptsApi < Grape::API
     end
 
     tasks_to_discuss = project.tasks.where(task_status: [TaskStatus.discuss, TaskStatus.rediscuss, TaskStatus.attention_required, TaskStatus.demonstrate])
-    task_definition_ids = tasks_to_discuss.pluck(:task_definition_id)
 
+    # Imported prompts belong to the module, but the tutor view resolves tasks in the teaching unit.
     result = DiscussionPrompt
-             .joins(:task_definition)
-             .where(task_definition_id: task_definition_ids)
+             .joins('INNER JOIN task_definitions ON discussion_prompts.task_definition_id = ' \
+                    'COALESCE(task_definitions.module_task_definition_id, task_definitions.id)')
+             .where(task_definitions: { id: tasks_to_discuss.select(:task_definition_id) })
+             .select(:id, :content, :priority, 'task_definitions.id AS task_definition_id')
              .order('task_definitions.abbreviation ASC, discussion_prompts.priority DESC')
+             .readonly
 
     present result, with: Entities::DiscussionPromptEntity, user: current_user
   end

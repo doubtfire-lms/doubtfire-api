@@ -937,6 +937,35 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_nil task.target_due_date
   end
 
+  def test_project_discussion_prompts_use_module_content_and_teaching_task_definition_ids
+    project = create_teaching_project
+    source = create_module_task
+    placement = place_module_task(project.unit, source)
+    local = FactoryBot.create(:task_definition, unit: project.unit, abbreviation: 'A1', outcome_count: 0)
+    project.task_for_task_definition(placement).update!(task_status: TaskStatus.discuss, submission_date: 1.day.ago)
+    project.task_for_task_definition(local).update!(task_status: TaskStatus.discuss)
+
+    low = source.discussion_prompts.create!(content: 'What is a branch?', priority: 1)
+    high = source.discussion_prompts.create!(content: 'How did you resolve the conflict?', priority: 3)
+    local_prompt = local.discussion_prompts.create!(content: 'Explain your design.', priority: 2)
+
+    add_auth_header_for(user: project.unit.main_convenor_user)
+    get "/api/projects/#{project.id}/discussion_prompts"
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [local_prompt.id, high.id, low.id], last_response_body.pluck('id')
+    assert_equal [local.id, placement.id, placement.id], last_response_body.pluck('task_definition_id')
+    assert_equal high.content, last_response_body.second.fetch('content')
+
+    # A later enrolment requires resubmission even while the shared task is in Discuss.
+    other_unit = create_empty_unit
+    place_module_task(other_unit, source)
+    other_project = other_unit.enrol_student(project.student, nil)
+    add_auth_header_for(user: other_unit.main_convenor_user)
+    get "/api/projects/#{other_project.id}/discussion_prompts"
+    assert_equal 200, last_response.status, last_response.body
+    assert_empty last_response_body
+  end
+
   def test_module_comments_follow_the_original_unit_or_latest_teaching_submission
     student = FactoryBot.create(:user, :student)
     source = create_module_task
