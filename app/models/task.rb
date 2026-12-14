@@ -1349,7 +1349,7 @@ class Task < ApplicationRecord
   def zip_file_path_for_done_task
     if group_task?
       if group_submission.nil?
-        logger.warn("Missing group submission from task identified for task #{id}!")
+        logger.warn("Missing group submission from task identified for task #{id}!") if file_uploaded_at
         "#{Doubtfire::Application.config.student_work_dir}/#{FileHelper.sanitized_path("#{project.unit.code}-#{project.unit.id}", project.student.username.to_s, 'done', id.to_s)[0..-1]}.zip"
       else
         "#{FileHelper.student_group_work_dir(:done, group_submission)[0..-2]}.zip"
@@ -1385,7 +1385,7 @@ class Task < ApplicationRecord
   end
 
   def has_done_file?
-    File.exist? zip_file_path_for_done_task
+    File.file?(zip_file_path_for_done_task)
   end
 
   #
