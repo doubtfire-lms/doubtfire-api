@@ -750,6 +750,8 @@ class TaskDefinition < ApplicationRecord
     self.start_date += date_diff
     self.target_date += date_diff
     self.due_date += date_diff unless self.due_date.nil?
+    # The shift is in seconds, while submission_opens_on stores a calendar date.
+    self.submission_opens_on = (submission_opens_on.in_time_zone + date_diff).to_date if submission_opens_on
     self.save!
 
     grade_due_dates.each do |override|

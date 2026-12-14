@@ -2390,6 +2390,54 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_not definition.unit.projects.exists?(user: project.student)
   end
 
+  def test_moderation_uses_only_feedback_from_the_originating_teaching_task
+    student = FactoryBot.create(:user, :student)
+    tutor = FactoryBot.create(:user, :tutor)
+    definition = create_module_task
+    first, second = Array.new(2) do
+      project = create_teaching_project(student, target_grade: 1)
+      unit = project.unit
+      tutorial = unit.tutorials.first
+      tutorial.update!(unit_role: unit.employ_staff(tutor, Role.tutor))
+      project.enrol_in(tutorial)
+      task = project.task_for_task_definition(place_module_task(unit, definition))
+      ModeratedTask.create!(task: task, task_definition: task.task_definition, assessor_id: tutor.id,
+                            state: :open, moderation_type: :random_sample)
+      task
+    end
+    assert_equal first.shared_task_id, second.shared_task_id
+
+    feedback = travel_to(20.minutes.ago) { first.add_text_comment(tutor, 'Good explanation of the merge conflict.') }
+    assert_equal first.shared_task_id, feedback.task_id
+    RefreshModerationFeedbackTimestampsJob.new.perform
+    assert_equal feedback.created_at, first.reload.last_tutor_feedback_at
+    assert_nil second.reload.last_tutor_feedback_at
+    assert_nil first.shared_task.reload.last_tutor_feedback_at
+
+    # An automated follow-up must only exclude the preceding status from its own unit.
+    first.add_status_comment(tutor, TaskStatus.fix_and_resubmit)
+    status = second.add_status_comment(tutor, TaskStatus.complete)
+    first.add_text_comment(tutor, '**Automated comment**: Some tests did not pass.')
+    RefreshModerationFeedbackTimestampsJob.new.perform
+    assert_equal feedback.created_at, first.reload.last_tutor_feedback_at
+    assert_equal status.created_at, second.reload.last_tutor_feedback_at
+
+    add_auth_header_for(user: first.unit.main_convenor_user)
+    get "/api/units/#{first.unit.id}/tasks/moderation"
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [first.id], last_response_body.pluck('id')
+
+    add_auth_header_for(user: second.unit.main_convenor_user)
+    get "/api/units/#{second.unit.id}/tasks/moderation"
+    assert_equal 200, last_response.status, last_response.body
+    assert_empty last_response_body
+    travel 16.minutes do
+      get "/api/units/#{second.unit.id}/tasks/moderation"
+      assert_equal 200, last_response.status, last_response.body
+      assert_equal [second.id], last_response_body.pluck('id')
+    end
+  end
+
   private
 
   def scorm_teaching_tasks

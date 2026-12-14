@@ -69,6 +69,12 @@ class TaskComment < ApplicationRecord
     @teaching_task || (commentable if commentable_type == 'Task')
   end
 
+  # Shared comments are stored on the module task. Only count them for the teaching task that created them.
+  def self.placement_join_condition(table = 'task_comments')
+    "#{table}.task_id = COALESCE(tasks.shared_task_id, tasks.id) " \
+      "AND (tasks.shared_task_id IS NULL OR (#{table}.commentable_type = 'Task' AND #{table}.commentable_id = tasks.id))"
+  end
+
   def commentable_id_for_unit_request
     return unless is_a?(ExtensionComment) || is_a?(SubmissionComment) || is_a?(ScormExtensionComment)
 

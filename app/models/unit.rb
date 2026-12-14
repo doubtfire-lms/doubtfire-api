@@ -3016,16 +3016,10 @@ class Unit < ApplicationRecord
       .select('tutorials.tutorial_stream_id as tutorial_stream_id', 'tutorials.id as tutorial_id', 'project_id', 'tutorials.unit_role_id as unit_role_id').to_sql
   end
 
-  # Shared comments live on the module task, while each request belongs to its teaching placement.
-  def task_comment_matches_placement(table)
-    "#{table}.task_id = COALESCE(tasks.shared_task_id, tasks.id) " \
-      "AND (tasks.shared_task_id IS NULL OR (#{table}.commentable_type = 'Task' AND #{table}.commentable_id = tasks.id))"
-  end
-
   # SQL condition for comments that count towards staff unread counts
   def staff_inbox_comment_condition(table)
     staff_attention = TaskComment.attention_audiences.fetch('staff')
-    "#{task_comment_matches_placement(table)} " \
+    "#{TaskComment.placement_join_condition(table)} " \
       "AND (#{table}.attention_audience IS NULL OR #{table}.attention_audience = #{staff_attention}) " \
       "AND (#{table}.type IS NULL OR #{table}.type <> 'TaskStatusComment') " \
       "AND (#{table}.content_type IS NULL OR (#{table}.content_type <> 'plan' " \
@@ -3161,7 +3155,7 @@ class Unit < ApplicationRecord
                   .where(projects: { unit_id: id })
                   .joins(:task_definition)
                   .joins(project: { tutorial_enrolments: :tutorial })
-                  .where('tutorials.tutorial_stream_id = task_definitions.tutorial_stream_id')
+                  .where('tutorials.tutorial_stream_id = task_definitions.tutorial_stream_id OR tutorials.tutorial_stream_id IS NULL')
                   .select(
                     'tasks.id AS task_id',
                     'tasks.project_id',
@@ -3197,7 +3191,7 @@ class Unit < ApplicationRecord
       feedback_time = task.last_tutor_feedback_at
       feedback_time.present? &&
         feedback_time <= comment_threshold &&
-        feedback_time > (mt.last_moderated_date || epoch)
+        (mt.last_moderated_date.nil? || feedback_time > mt.last_moderated_date)
     end
 
     tasks.sort_by { |task| [task.moderated_task.escalation? ? 0 : 1, task.last_tutor_feedback_at || Time.zone.at(0)] }
