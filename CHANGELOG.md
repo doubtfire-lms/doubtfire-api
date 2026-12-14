@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [11.1.1](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0...v11.1.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* allow colons in unit names ([2b0035c](https://github.com/b0ink/doubtfire-deploy/commit/2b0035ce524583fdb8e76b6b0e6abb7ad4ed2e9e))
+* prevent convenors from changing other users' names and email ([6527aea](https://github.com/b0ink/doubtfire-deploy/commit/6527aea7c848af6019d7b046f9fe8bf2c7e6d933))
+* prevent path traversal in Overseer submission extraction ([#823](https://github.com/b0ink/doubtfire-deploy/issues/823)) ([1e7d2eb](https://github.com/b0ink/doubtfire-deploy/commit/1e7d2ebadc09a7bfef479668d3725d3f9b6d0831))
+* scope communication reads to the authorised unit ([#825](https://github.com/b0ink/doubtfire-deploy/issues/825)) ([1abc30f](https://github.com/b0ink/doubtfire-deploy/commit/1abc30ff7a7c6ddaa34d357e129d20f722ce16bd))
+* scope moderation to its unit and block observer writes ([#824](https://github.com/b0ink/doubtfire-deploy/issues/824)) ([75302b9](https://github.com/b0ink/doubtfire-deploy/commit/75302b91372d2ae80d5ef95568c15072cb678ada))
+* send Turnitin credential alerts through Sidekiq ([e7eb0c6](https://github.com/b0ink/doubtfire-deploy/commit/e7eb0c677f152db0a388239b0465298dce953417))
+
 ## [11.1.0](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-46...v11.1.0) (2026-12-09)
 
 ## [11.1.0-46](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0-45...v11.1.0-46) (2026-12-09)
