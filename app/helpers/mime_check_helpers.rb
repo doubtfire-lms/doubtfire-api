@@ -16,7 +16,7 @@ module MimeCheckHelpers
     File.write(file, ss.sheet(ss.sheets.first).to_csv)
   end
 
-  def ensure_csv!(file_path)
+  def ensure_csv!(file_path, preserve_utf8: false)
     file_path = file_path.path if file_path.is_a?(Tempfile)
     type = mime_type(file_path)
 
@@ -31,7 +31,7 @@ module MimeCheckHelpers
       excel_to_csv file_path, :xls
     elsif type.start_with? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
       excel_to_csv file_path, :xlsx
-    else
+    elsif !preserve_utf8
       FileHelper.ensure_utf8_code file_path, true
     end
   end
