@@ -4,12 +4,6 @@ class TaskPrerequisite < ApplicationRecord
 
   def met_for?(project, tasks_by_definition: nil)
     task = tasks_by_definition ? tasks_by_definition[prerequisite_id] : project.tasks.find_by(task_definition_id: prerequisite_id)
-    if task&.shared_task
-      shared_level = Task::PREREQUISITE_STATUS_LEVELS[task.shared_task.status]
-      required_level = Task::PREREQUISITE_STATUS_LEVELS[TaskStatus.find(task_status_id).status_key]
-      return shared_level.present? && shared_level >= required_level
-    end
-
     return false unless task&.ready_or_complete?
 
     Task::PREREQUISITE_STATUS_LEVELS[task.status] >=

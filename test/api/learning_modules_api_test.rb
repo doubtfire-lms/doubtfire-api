@@ -1249,8 +1249,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   def test_importing_a_dependant_while_its_prerequisite_is_backfilling
     unit = create_empty_unit
     prerequisite = create_module_task
-    dependent = prerequisite.unit.task_definitions.create!(name: 'Git branches', abbreviation: 'GIT2', upload_requirements: [])
-    TaskPrerequisite.create!(task_definition: dependent, prerequisite: prerequisite, task_status_id: TaskStatus.complete.id)
+    dependent = create_dependent_module_task(prerequisite, TaskStatus.complete)
     add_auth_header_for(user: unit.main_convenor_user)
 
     post_json "/api/units/#{unit.id}/module_task_definitions", { task_definition_ids: [prerequisite.id] }
@@ -1258,6 +1257,55 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     post_json "/api/units/#{unit.id}/module_task_definitions", { task_definition_ids: [dependent.id] }
     assert_equal 201, last_response.status, last_response.body
     assert_equal [prerequisite.id, dependent.id].sort, BackfillModuleTasksJob.jobs.pluck('args').pluck(2).sort
+  end
+
+  def test_module_prerequisite_uses_each_teaching_units_deadline_outcome
+    late = create_teaching_project(target_grade: 1)
+    on_time = create_teaching_project(late.student, target_grade: 1)
+    prerequisite = create_module_task
+    dependent = create_dependent_module_task(prerequisite, TaskStatus.ready_for_feedback)
+    overdue = placement_settings(target_date: Date.current - 3.days, due_date: Date.current - 3.days)
+    late_prerequisite = place_module_task(late.unit, prerequisite, settings: overdue)
+    late_dependent = place_module_task(late.unit, dependent)
+    on_time_dependent = place_module_task(on_time.unit, dependent)
+
+    task = late.task_for_task_definition(late_prerequisite)
+    assert task.trigger_transition(trigger: 'ready_for_feedback', by_user: late.student)
+    assert_equal TaskStatus.time_exceeded, task.reload.task_status
+    assert_equal TaskStatus.ready_for_feedback, task.shared_task.task_status
+
+    add_auth_header_for(user: late.student)
+    put_json "/api/projects/#{late.id}/task_def_id/#{late_dependent.id}", { trigger: 'ready_for_feedback' }
+    assert_equal 409, last_response.status, last_response.body
+    assert_includes last_response_body.fetch('error'), late_prerequisite.abbreviation
+
+    put_json "/api/projects/#{on_time.id}/task_def_id/#{on_time_dependent.id}", { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response.body
+  end
+
+  def test_new_enrolment_cannot_use_a_shared_discuss_prerequisite_until_local_progress_qualifies
+    original = create_teaching_project
+    prerequisite = create_module_task
+    dependent = create_dependent_module_task(prerequisite, TaskStatus.discuss)
+    original_task = original.task_for_task_definition(place_module_task(original.unit, prerequisite))
+    original_task.update!(task_status: TaskStatus.discuss, submission_date: 1.day.ago)
+
+    destination = create_empty_unit
+    placement = place_module_task(destination, dependent)
+    project = destination.enrol_student(original.student, nil)
+    requirement = placement.task_prerequisites.sole
+    tasks_by_definition = project.tasks.index_by(&:task_definition_id)
+    assert_equal TaskStatus.fix_and_resubmit, tasks_by_definition.fetch(requirement.prerequisite_id).task_status
+    assert_not requirement.met_for?(project, tasks_by_definition: tasks_by_definition)
+
+    add_auth_header_for(user: original.student)
+    url = "/api/projects/#{project.id}/task_def_id/#{placement.id}"
+    put_json url, { trigger: 'ready_for_feedback' }
+    assert_equal 409, last_response.status, last_response.body
+
+    original_task.update!(task_status: TaskStatus.complete, completion_date: Date.current)
+    put_json url, { trigger: 'ready_for_feedback' }
+    assert_equal 200, last_response.status, last_response.body
   end
 
   def test_adding_and_removing_a_module_task_refreshes_stats_without_creating_work
@@ -2027,6 +2075,12 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   def create_module_task(**attributes)
     unit = Unit.create!(name: 'Git basics', code: 'GIT', description: 'Git basics', learning_module: true, active: false)
     unit.task_definitions.create!({ name: 'Intro to Git', abbreviation: 'GIT1', upload_requirements: [] }.merge(attributes))
+  end
+
+  def create_dependent_module_task(prerequisite, required_status)
+    dependent = prerequisite.unit.task_definitions.create!(name: 'Git branches', abbreviation: 'GIT2', upload_requirements: [])
+    dependent.task_prerequisites.create!(prerequisite: prerequisite, task_status_id: required_status.id)
+    dependent
   end
 
   def create_definition_via_api(module_id, name, abbreviation)
