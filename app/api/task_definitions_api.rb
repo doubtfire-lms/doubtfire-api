@@ -29,6 +29,7 @@ class TaskDefinitionsApi < Grape::API
       requires :abbreviation,             type: String,   desc: 'The abbreviation of the task'
       requires :restrict_status_updates,  type: Boolean,  desc: 'Restrict updating of the status to staff'
       optional :staff_managed_task,       type: Boolean,  desc: 'Only staff can upload submissions and change task status'
+      optional :allow_student_skill_selection, type: Boolean, desc: 'Allow students to justify their own skill claims'
       optional :upload_requirements,      type: String,   desc: 'Task file upload requirements'
       requires :plagiarism_warn_pct,      type: Integer,  desc: 'The percent at which to record and warn about plagiarism'
       optional :is_graded,                type: Boolean,  desc: 'Whether or not this task definition is a graded task'
@@ -68,6 +69,7 @@ class TaskDefinitionsApi < Grape::API
                                                 :abbreviation,
                                                 :restrict_status_updates,
                                                 :staff_managed_task,
+                                                :allow_student_skill_selection,
                                                 :plagiarism_warn_pct,
                                                 :scorm_enabled,
                                                 :scorm_allow_review,
@@ -133,6 +135,7 @@ class TaskDefinitionsApi < Grape::API
       optional :abbreviation,             type: String,   desc: 'The abbreviation of the task'
       optional :restrict_status_updates,  type: Boolean,  desc: 'Restrict updating of the status to staff'
       optional :staff_managed_task,       type: Boolean,  desc: 'Only staff can upload submissions and change task status'
+      optional :allow_student_skill_selection, type: Boolean, desc: 'Allow students to justify their own skill claims'
       optional :upload_requirements,      type: String,   desc: 'Task file upload requirements'
       optional :plagiarism_warn_pct,      type: Integer,  desc: 'The percent at which to record and warn about plagiarism'
       optional :scorm_enabled,            type: Boolean,  desc: 'Whether or not SCORM test assessment is enabled for this task'
@@ -181,6 +184,7 @@ class TaskDefinitionsApi < Grape::API
                                                 :abbreviation,
                                                 :restrict_status_updates,
                                                 :staff_managed_task,
+                                                :allow_student_skill_selection,
                                                 :plagiarism_warn_pct,
                                                 :scorm_enabled,
                                                 :scorm_allow_review,

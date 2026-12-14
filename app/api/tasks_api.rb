@@ -4,6 +4,7 @@ class TasksApi < Grape::API
   helpers AuthenticationHelpers
   helpers AuthorisationHelpers
   helpers FileStreamHelper
+  helpers SkillProgressHelpers
 
   before do
     authenticated?
@@ -147,6 +148,24 @@ class TasksApi < Grape::API
     end
   end
 
+  desc 'Sign off the student-selected skills on the current submission'
+  params do
+    requires :id, type: Integer
+    requires :task_definition_id, type: Integer
+    requires :claim_ids, type: Array[Integer], allow_blank: false
+  end
+  put '/projects/:id/task_def_id/:task_definition_id/skill_claim_review' do
+    project = Project.find(params[:id])
+    task = project.tasks.find_by!(task_definition_id: params[:task_definition_id])
+    verified_at = task.verify_skill_claims!(current_user, params[:claim_ids])
+    TaskChannel.broadcast_event(task, 'skill_claims_verified')
+    { verified_at: verified_at }
+  rescue SkillEvidence::ReviewNotPermitted => e
+    error!({ error: e.message }, 403)
+  rescue SkillEvidence::InvalidClaim => e
+    error!({ error: e.message }, 422)
+  end
+
   desc 'Update a task using its related project and task definition'
   params do
     # requires :id, type: Integer, desc: 'The project id to locate'
@@ -158,6 +177,10 @@ class TasksApi < Grape::API
     optional :discussed, type: Boolean, desc: 'Mark task as discussed'
     optional :trigger_recursive_fix, desc: 'If marking fix and resubmit, recursively update preqreuisite submissions to fix'
     optional :reuse_existing_submission, type: Boolean, desc: 'Staff may reuse submitted evidence when requesting feedback'
+    optional :skill_claims, type: Array do
+      requires :skill_level_id, type: Integer
+      requires :justification, type: String
+    end
   end
   put '/projects/:id/task_def_id/:task_definition_id' do
     project = Project.find(params[:id])
@@ -182,6 +205,10 @@ class TasksApi < Grape::API
 
       task = project.task_for_task_definition(task_definition)
       mark_as_discussed = params[:discussed] == true && authorise?(current_user, project, :assess)
+      target = TaskStatus.status_for_name(params[:trigger].to_s)
+      if params[:skill_claims].present?
+        error!({ error: 'Skill claims require a new file upload for Ready for Feedback.' }, 422)
+      end
 
       # if trigger supplied...
       unless params[:trigger].nil?
@@ -192,7 +219,7 @@ class TasksApi < Grape::API
         end
 
         # Check if they should be using portfolio_evidence api
-        if needs_upload_docs && params[:trigger] == 'ready_for_feedback' && !reuse_existing_submission
+        if needs_upload_docs && target == TaskStatus.ready_for_feedback && !reuse_existing_submission
           error!({ error: 'Cannot set this task status to ready to mark without uploading documents.' }, 403)
         end
 
@@ -240,13 +267,18 @@ class TasksApi < Grape::API
           result = if reuse_existing_submission
                      task.reuse_existing_submission_for_feedback(current_user)
                    else
-                     task.trigger_transition(
-                       trigger: params[:trigger],
-                       by_user: current_user,
-                       quality: params[:quality_pts],
-                       recursive_fix: params[:trigger_recursive_fix],
-                       check_feedback: true
-                     )
+                     task.with_lock do
+                       changed = task.trigger_transition(
+                         trigger: params[:trigger],
+                         by_user: current_user,
+                         quality: params[:quality_pts],
+                         recursive_fix: params[:trigger_recursive_fix],
+                         check_feedback: true
+                       )
+                       raise ActiveRecord::Rollback unless changed
+
+                       changed
+                     end
                    end
         ensure
           task.discussion_confirmed_for_transition = false
@@ -290,6 +322,8 @@ class TasksApi < Grape::API
     else
       error!({ error: "Couldn't find Task with id=#{params[:id]}" }, 403)
     end
+  rescue SkillEvidence::InvalidClaim => e
+    error!({ error: e.message }, 422)
   end
 
   desc 'Check in a student for a specific task.'
@@ -322,21 +356,15 @@ class TasksApi < Grape::API
     # ensure there can be a pdf...
     needs_upload_docs = !task_definition.upload_requirements.empty?
 
-    task = nil
+    task = project.tasks.find_by(task_definition: task_definition)
     unit_role = project.unit.unit_role_for(current_user)
-
-    # check if we actually have this task... if not must be false.
-    if project.has_task_for_task_definition?(task_definition)
-      task = project.task_for_task_definition(task_definition)
-    end
 
     result = if needs_upload_docs && task
                # return the details as json
                {
                  has_pdf: task.has_pdf,
                  submission_date: task.submission_date,
-                 processing_pdf: task.processing_pdf?,
-                 task_status: task.task_status.status_key
+                 processing_pdf: task.processing_pdf?
                }
              else
                {
@@ -344,6 +372,29 @@ class TasksApi < Grape::API
                  processing_pdf: false
                }
              end
+
+    result[:task_status] = task.task_status.status_key if task && (needs_upload_docs || task_definition.allow_student_skill_selection?)
+    evidence = task ? task.skill_evidences.current.includes(skill_level: :skill) : []
+    if current_user.id == project.user_id
+      result[:skill_progress] = task_skill_progress(task_definition, task, evidence)
+    elsif task
+      evidence = evidence.student_selected
+    end
+
+    result[:skill_claims] = evidence.filter_map do |claim|
+      next unless claim.justification
+
+      level = claim.skill_level
+      {
+        id: claim.id, skill_level_id: level.id, skill_id: level.skill_id,
+        code: level.skill.code, name: level.skill.name, rank: level.rank,
+        level_name: level.name, description: level.description,
+        justification: claim.justification, verified_at: claim.verified_by_id && claim.verified_at,
+        endorsed_at: claim.endorsed_at
+      }
+    end
+
+    result[:can_review_skill_claims] = result[:skill_claims].any? && task.can_review_skill_claims?(current_user)
 
     # Expose task claim to staff only
     if unit_role

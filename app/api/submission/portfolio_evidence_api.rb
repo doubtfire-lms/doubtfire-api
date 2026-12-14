@@ -32,9 +32,10 @@ module Submission
     params do
       optional :file0, type: File, desc: 'file 0.'
       optional :file1, type: File, desc: 'file 1.'
+      optional :skill_claims, type: JSON, desc: 'Student-selected skill levels and justifications'
       optional :contributions, type: JSON, desc: "Contribution details JSON, eg: [ { project_id: 1, pct:'0.44', pts: 4 }, ... ]"
       optional :alignment_data, type: JSON, desc: "Data for task alignment, eg: [ { ilo_id: 1, rating: 5, rationale: 'Hello' }, ... ]"
-      optional :trigger, type: String, desc: 'Can be need_help to indicate upload is not a ready to mark submission'
+      optional :trigger, type: String, desc: 'ready_for_feedback, need_help, assess_in_portfolio or reupload_evidence'
       optional :accepted_tii_eula, type: Boolean, desc: 'Whether or not the user has accepted the TII EULA as part of the submission.'
       optional :comment, type: String, desc: 'Comment to be added together with the submission'
     end
@@ -70,14 +71,15 @@ module Submission
         error!({ error: prerequisite_error }, 409)
       end
 
-      trigger = if params[:trigger] && params[:trigger].tr('"\'', '') == 'need_help'
-                  'need_help'
-                elsif params[:trigger] && params[:trigger].tr('"\'', '') == 'assess_in_portfolio'
-                  'assess_in_portfolio'
-                else
-                  'ready_for_feedback'
-                end
-
+      trigger = params[:trigger]&.tr('"\'', '')
+      if params[:skill_claims].present? && trigger != 'ready_for_feedback'
+        error!({ error: 'Choose Ready for Feedback to change your skill claims.' }, 422)
+      end
+      # Older clients omit the trigger for ordinary submissions.
+      trigger ||= 'ready_for_feedback'
+      unless %w[ready_for_feedback need_help assess_in_portfolio reupload_evidence].include?(trigger)
+        error!({ error: 'Unknown submission type.' }, 422)
+      end
 
       comment = params[:comment]
       comment = comment.strip unless comment.nil?
@@ -85,16 +87,17 @@ module Submission
         error!({ error: 'Please provide a comment requesting specific feedback on your submission.' }, 422)
       end
 
-      task.add_text_comment(current_user, comment) if comment.present?
-
-      alignments = params[:alignment_data]
-      upload_reqs = task.upload_requirements
-
-      # Copy files to be PDFed
-      task.accept_submission(current_user, scoop_files(params, upload_reqs), self, params[:contributions], trigger, alignments, accepted_tii_eula: params[:accepted_tii_eula])
-
+      files = scoop_files(params, task.upload_requirements)
+      task.with_student_claims(current_user, params[:skill_claims]) do
+        task.accept_submission(current_user, files, self, params[:contributions], trigger, params[:alignment_data],
+                               accepted_tii_eula: params[:accepted_tii_eula]) do
+          task.add_text_comment(current_user, comment) if comment.present?
+        end
+      end
 
       present task, with: Entities::TaskEntity, update_only: true
+    rescue SkillEvidence::InvalidClaim => e
+      error!({ error: e.message }, 422)
     end
     # post
 
