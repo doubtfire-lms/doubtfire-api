@@ -158,7 +158,7 @@ class TasksApi < Grape::API
     project = Project.find(params[:id])
     task = project.tasks.find_by!(task_definition_id: params[:task_definition_id])
     verified_at = task.verify_skill_claims!(current_user, params[:claim_ids])
-    TaskChannel.broadcast_event(task, 'skill_claims_verified')
+    task.broadcast_group_event('skill_claims_verified')
     { verified_at: verified_at }
   rescue SkillEvidence::ReviewNotPermitted => e
     error!({ error: e.message }, 403)
@@ -267,7 +267,7 @@ class TasksApi < Grape::API
           result = if reuse_existing_submission
                      task.reuse_existing_submission_for_feedback(current_user)
                    else
-                     task.with_lock do
+                     task.with_assessment_lock do
                        changed = task.trigger_transition(
                          trigger: params[:trigger],
                          by_user: current_user,
@@ -374,7 +374,7 @@ class TasksApi < Grape::API
              end
 
     result[:task_status] = task.task_status.status_key if task && (needs_upload_docs || task_definition.allow_student_skill_selection?)
-    evidence = task ? task.skill_evidences.current.includes(skill_level: :skill) : []
+    evidence = task ? task.effective_skill_evidences.current.includes(skill_level: :skill) : []
     if current_user.id == project.user_id
       result[:skill_progress] = task_skill_progress(task_definition, task, evidence)
     elsif task

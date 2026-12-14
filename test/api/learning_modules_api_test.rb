@@ -133,9 +133,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     task = project.task_for_task_definition(placement)
     task.create_submission_and_trigger_state_change(project.student)
-    original = task.skill_evidences.current.sole
+    original = task.shared_task.skill_evidences.current.sole
     assert_equal base, original.skill_level
-    assert_empty task.shared_task.skill_evidences
+    assert_empty task.skill_evidences
     mapping.update!(skill_level: higher)
 
     get "#{path}/submission_details"
@@ -151,7 +151,137 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     task.create_submission_and_trigger_state_change(project.student)
     assert original.reload.superseded_at
-    assert_equal higher, task.skill_evidences.current.sole.skill_level
+    assert_equal higher, task.shared_task.skill_evidences.current.sole.skill_level
+  end
+
+  def test_one_module_claim_can_be_reviewed_in_another_unit_and_awarded_once
+    first, second, base, higher = module_tasks_with_claim
+    shared = first.shared_task
+    claim = shared.skill_evidences.current.sole
+    assert_equal higher, claim.skill_level
+    assert_empty first.skill_evidences
+    assert_empty second.skill_evidences
+    assert_equal [base.id, higher.id].sort, shared.skill_evidences.pluck(:skill_level_id).sort
+    first_path = "/api/projects/#{first.project_id}/task_def_id/#{first.task_definition_id}"
+    second_path = "/api/projects/#{second.project_id}/task_def_id/#{second.task_definition_id}"
+
+    add_auth_header_for(user: first.student)
+    get "#{first_path}/skill_claim_options"
+    assert_equal higher.id, last_response_body.fetch('previous_claims').sole.fetch('skill_level_id')
+    get "#{second_path}/skill_claim_options"
+    assert_equal 403, last_response.status
+    put_json "#{second_path}/skill_claim_review", { claim_ids: [claim.id] }
+    assert_equal 403, last_response.status
+
+    reviewer = second.unit.main_convenor_user
+    add_auth_header_for(user: reviewer)
+    get "#{second_path}/submission_details"
+    assert_equal 200, last_response.status, last_response.body
+    assert last_response_body.fetch('can_review_skill_claims')
+    assert_equal claim.id, last_response_body.fetch('skill_claims').sole.fetch('id')
+    put_json second_path, { trigger: 'complete' }
+    assert_equal 403, last_response.status
+    assert_match(/review the student-selected skills/, last_response_body.fetch('error'))
+    put_json "#{second_path}/skill_claim_review", { claim_ids: [claim.id] }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal reviewer, claim.reload.verified_by
+    assert_nil claim.endorsed_at
+
+    tutor = first.unit.main_convenor_user
+    add_auth_header_for(user: tutor)
+    first.add_text_comment(tutor, 'Your merge preserves both changes.')
+    put_json first_path, { trigger: 'complete' }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal claim, shared.skill_evidences.current.endorsed.sole
+    assert_equal reviewer, claim.reload.verified_by
+  end
+
+  def test_shared_skill_progress_keeps_the_teaching_task_identity_and_counts_the_award_once
+    first, second, _base, higher = module_tasks_with_claim
+    shared = first.shared_task
+    claim = shared.skill_evidences.current.sole
+    first.verify_skill_claims!(first.unit.main_convenor_user, [claim.id])
+    assert second.trigger_transition(trigger: 'complete', by_user: second.unit.main_convenor_user)
+    add_auth_header_for(user: first.student)
+    [first, second, shared].each do |task|
+      get "/api/projects/#{task.project_id}/task_def_id/#{task.task_definition_id}/submission_details"
+      assert_equal 200, last_response.status, last_response.body
+      assert_equal claim.id, last_response_body.fetch('skill_claims').sole.fetch('id')
+      assert last_response_body.fetch('skill_claims').sole.fetch('verified_at')
+      assert_module_skill_progress(last_response_body.fetch('skill_progress'), task, claim)
+      next if task == shared
+
+      get "/api/projects/#{task.project_id}/skill_progress"
+      assert_equal 200, last_response.status, last_response.body
+      assert_module_skill_progress(last_response_body.fetch('tasks').sole, task, claim)
+    end
+
+    get "/api/users/#{first.project.user_id}/skill_progress"
+    assert_equal 200, last_response.status, last_response.body
+    units = last_response_body.fetch('units')
+    assert_equal [first.project_id, second.project_id].sort, units.pluck('project_id').sort
+    expected = { 'skill_level_id' => higher.id, 'submitted' => 1, 'endorsed' => 1 }
+    units.each { |unit| assert_equal expected, unit.fetch('evidence').sole }
+    assert_equal expected, last_response_body.fetch('totals').sole
+  end
+
+  def test_submitting_through_another_placement_replaces_the_shared_snapshot
+    first, second, base, higher = module_tasks_with_claim
+    original = first.effective_skill_evidences.current.sole
+    second.task_definition.update!(allow_student_skill_selection: true)
+    path = "/api/projects/#{second.project_id}/task_def_id/#{second.task_definition_id}"
+    add_auth_header_for(user: second.student)
+    get "#{path}/skill_claim_options"
+    assert_equal higher.id, last_response_body.fetch('previous_claims').sole.fetch('skill_level_id')
+
+    second.create_submission_and_trigger_state_change(second.student)
+    assert original.reload.superseded_at
+    assert_equal base, first.effective_skill_evidences.current.sole.skill_level
+    assert_equal first.effective_skill_evidences.current.ids, second.effective_skill_evidences.current.ids
+    assert_raises(SkillEvidence::InvalidClaim) do
+      first.verify_skill_claims!(first.unit.main_convenor_user, [original.id])
+    end
+  end
+
+  def test_module_batch_completion_and_later_review_update_one_shared_award
+    first, second, base, higher = module_tasks_with_claim
+    second.apply_batch_feedback!(by_user: second.unit.main_convenor_user, status: TaskStatus.complete, grade: nil, quality: 0, comment: '')
+    assert first.reload.complete?
+    assert_equal base, first.effective_skill_evidences.current.endorsed.sole.skill_level
+    pending = first.effective_skill_evidences.current.unverified.sole
+    assert_equal higher, pending.skill_level
+
+    first.verify_skill_claims!(first.unit.main_convenor_user, [pending.id])
+    assert_equal pending, second.effective_skill_evidences.current.endorsed.sole
+    assert_empty second.effective_skill_evidences.current.unverified
+    assert_empty first.skill_evidences
+    assert_empty second.skill_evidences
+  end
+
+  def test_removing_and_reimporting_the_only_placement_preserves_the_shared_skill_award
+    project = create_teaching_project
+    definition = create_module_task
+    level = module_skill_levels.first
+    definition.task_definition_skill_mappings.create!(skill: level.skill, skill_level: level)
+    placement = place_module_task(project.unit, definition)
+    BackfillModuleTasksJob.drain
+    task = project.task_for_task_definition(placement)
+    tutor = project.unit.main_convenor_user
+    assert task.trigger_transition(trigger: 'ready_for_feedback', by_user: project.student)
+    assert task.trigger_transition(trigger: 'complete', by_user: tutor)
+    award = task.shared_task.skill_evidences.current.endorsed.sole
+
+    add_auth_header_for(user: tutor)
+    delete_json "/api/units/#{project.unit_id}/task_definitions/#{placement.id}"
+    assert_equal 200, last_response.status, last_response.body
+    assert_not Task.exists?(task.id)
+    assert award.reload.endorsed_at
+
+    replacement = place_module_task(project.unit, definition)
+    BackfillModuleTasksJob.drain
+    linked = project.tasks.find_by!(task_definition: replacement)
+    assert_equal award, linked.effective_skill_evidences.current.endorsed.sole
+    assert_empty linked.skill_evidences
   end
 
   def test_batch_completion_does_not_apply_new_module_skills_to_an_earlier_unmapped_submission
@@ -160,14 +290,14 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     placement = place_module_task(project.unit, definition)
     task = project.task_for_task_definition(placement)
     assert task.trigger_transition(trigger: 'ready_for_feedback', by_user: project.student)
-    assert_empty task.skill_evidences
+    assert_empty task.effective_skill_evidences
 
     level = module_skill_levels.first
     definition.task_definition_skill_mappings.create!(skill: level.skill, skill_level: level)
     task.apply_batch_feedback!(by_user: project.unit.main_convenor_user, status: TaskStatus.complete, grade: nil, quality: 0, comment: '')
 
     assert task.reload.complete?
-    assert_empty task.skill_evidences
+    assert_empty task.effective_skill_evidences
   end
 
   def test_student_skill_selection_is_set_per_module_placement
@@ -1483,6 +1613,29 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   end
 
   private
+
+  def module_tasks_with_claim
+    first = create_teaching_project(target_grade: 1)
+    second = create_teaching_project(first.student, target_grade: 1)
+    definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    base, higher = module_skill_levels
+    definition.task_definition_skill_mappings.create!(skill: base.skill, skill_level: base)
+    placement = place_module_task(first.unit, definition)
+    placement.update!(allow_student_skill_selection: true)
+    other = place_module_task(second.unit, definition)
+    task = first.task_for_task_definition(placement)
+    claims = [{ 'skill_level_id' => higher.id, 'justification' => 'I resolved conflicting edits on two branches.' }]
+    task.with_student_claims(first.student, claims) { task.create_submission_and_trigger_state_change(first.student) }
+    [task, second.tasks.find_by!(task_definition: other), base, higher]
+  end
+
+  def assert_module_skill_progress(progress, task, claim)
+    assert_equal task.id, progress.fetch('task_id')
+    assert_equal task.task_definition_id, progress.fetch('task_definition_id')
+    evidence = progress.fetch('evidence').sole
+    assert_equal claim.id, evidence.fetch('evidence_id')
+    assert evidence.fetch('endorsed_at')
+  end
 
   def with_archived_overseer_assessment(task)
     history = FactoryBot.create(:submission_history, task: task.shared_work_task)
