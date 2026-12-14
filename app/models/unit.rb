@@ -36,6 +36,7 @@ class Unit < ApplicationRecord
     # What can tutors do with units?
     tutor_role_permissions = [
       :get_unit,
+      :get_tutorial_timetable,
       :get_students,
       :enrol_student,
       :provide_feedback,
@@ -55,6 +56,7 @@ class Unit < ApplicationRecord
     # What can convenors do with units?
     convenor_role_permissions = [
       :get_unit,
+      :get_tutorial_timetable,
       :get_students,
       :enrol_student,
       :upload_csv,

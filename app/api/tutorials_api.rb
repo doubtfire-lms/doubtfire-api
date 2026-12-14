@@ -9,6 +9,21 @@ class TutorialsApi < Grape::API
     authenticated?
   end
 
+  desc 'Get the weekly timetable for a unit in its current teaching period'
+  params do
+    requires :unit_id, type: Integer
+    optional :week_start, type: Date, desc: 'Any date in the week to place the tutorials in'
+  end
+  get '/units/:unit_id/tutorials/timetable' do
+    unit = Unit.find(params[:unit_id])
+    unless authorise? current_user, unit, :get_tutorial_timetable
+      error!({ error: 'Not authorised to view the tutorial timetable for this unit' }, 403)
+    end
+
+    timetable = TutorialTimetable.new(week_start: params[:week_start], unit: unit, viewer: current_user)
+    present timetable.entries, with: Grape::Presenters::Presenter
+  end
+
   desc 'Search a campus for active rooms to assign to a tutorial'
   params do
     requires :unit_id, :campus_id, type: Integer
