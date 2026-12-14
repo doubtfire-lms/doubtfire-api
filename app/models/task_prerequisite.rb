@@ -15,6 +15,7 @@ class TaskPrerequisite < ApplicationRecord
   validate :no_reverse_prerequisite
   validates :prerequisite_id, uniqueness: { scope: :task_definition_id, message: "already exists for this task" }
   validate :same_unit
+  validate :no_module_prerequisite_for_local_task, if: -> { will_save_change_to_task_definition_id? || will_save_change_to_prerequisite_id? }
   validate :prerequisite_grade_not_higher, unless: :module_placement_prerequisite?
   validate :no_module_prerequisite_cycle, if: -> { task_definition&.module_source? }
   validate :complete_not_required_for_portfolio_only_prerequisite
@@ -24,6 +25,12 @@ class TaskPrerequisite < ApplicationRecord
 
   def module_placement_prerequisite?
     task_definition&.module_task_definition_id.present? && prerequisite&.module_task_definition_id.present?
+  end
+
+  def no_module_prerequisite_for_local_task
+    return unless prerequisite&.module_task_definition_id? && !task_definition&.module_task_definition_id?
+
+    errors.add(:base, 'Module tasks cannot be prerequisites for regular teaching unit tasks')
   end
 
   def no_module_prerequisite_cycle

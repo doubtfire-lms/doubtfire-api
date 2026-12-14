@@ -794,9 +794,13 @@ class Unit < ApplicationRecord
       new_td = task_mapping.fetch(td.id)
       # Duplicate task prerequisites
       td.task_prerequisites.each do |prereq|
+        new_prerequisite = task_mapping.fetch(prereq.prerequisite_id)
+        # Older units could require a module task for a regular teaching task.
+        next if new_prerequisite.module_task_definition_id? && !new_td.module_task_definition_id?
+
         TaskPrerequisite.create!(
           task_definition: new_td,
-          prerequisite: task_mapping.fetch(prereq.prerequisite_id),
+          prerequisite: new_prerequisite,
           task_status_id: prereq.task_status_id
         )
       end
@@ -1995,10 +1999,9 @@ class Unit < ApplicationRecord
                      header_converters: [->(i) { i.nil? ? '' : i }, :downcase, ->(hdr) { hdr.strip.tr(' ', '_').to_sym unless hdr.nil? }],
                      converters: [->(body) { body&.encode('UTF-8', 'binary', invalid: :replace, undef: :replace, replace: '') }])
 
-    # Place module tasks first so a missing module prerequisite can reject its dependent row.
+    # Place modules first so we can recognise their current abbreviations, including inherited prerequisites.
     module_rows, local_rows = rows.partition { |row| row[:module_task_definition_id].present? || row[:module_unit_id].present? }
-    # Older exports only identified the source on the module row. Keep failed rows in this index too.
-    module_ids = module_rows.to_h { |row| [row[:abbreviation].to_s.strip.downcase, row[:module_task_definition_id].to_s.strip] }
+    module_abbreviations = nil
 
     (module_rows + local_rows).each do |row|
       next if ['Task Name', 'name'].include?(row[0].to_s.strip) # Skip header rows
@@ -2015,7 +2018,8 @@ class Unit < ApplicationRecord
           raise ArgumentError, result unless definition
 
           unless definition.module_task_definition_id?
-            prerequisites_by_task[definition] = import_module_prerequisites!(definition, row, module_ids)
+            module_abbreviations ||= module_abbreviations_for_csv(module_rows)
+            prerequisites_by_task[definition] = local_prerequisites_from_csv(definition, row, module_abbreviations)
           end
           result
         end
@@ -4530,25 +4534,25 @@ class Unit < ApplicationRecord
 
   private
 
-  # Keep module links in the same transaction as the standalone task and its previous prerequisites.
-  def import_module_prerequisites!(definition, row, module_ids)
+  def module_abbreviations_for_csv(module_rows)
+    # Older exports only identified the source on the module row, which may have failed to import.
+    imported = module_rows.map { |row| row[:abbreviation] }
+    placed = task_definitions.where.not(module_task_definition_id: nil).pluck(:abbreviation)
+    (imported + placed).to_set { |abbreviation| abbreviation.to_s.strip.downcase }
+  end
+
+  # Reject the entire row before committing changes to the task or its existing prerequisites.
+  def local_prerequisites_from_csv(definition, row, module_abbreviations)
     return [] if row[:task_prerequisites].blank?
 
-    module_references, local_references = JSON.parse(row[:task_prerequisites]).partition do |reference|
-      reference.key?('module_task_definition_id') || module_ids.key?(reference.fetch('abbreviation').strip.downcase)
-    end
-
-    module_references.each do |reference|
+    references = JSON.parse(row[:task_prerequisites])
+    references.each do |reference|
       abbreviation = reference.fetch('abbreviation').strip
-      source_id = reference.fetch('module_task_definition_id') { module_ids.fetch(abbreviation.downcase) }.to_s.strip
-      placement = task_definitions.find_by(module_task_definition_id: source_id) if source_id.match?(/\A[1-9]\d*\z/)
-      unless placement
-        raise ArgumentError, "Cannot import #{definition.abbreviation}: module prerequisite #{abbreviation} (source ID #{source_id}) is missing from this unit."
-      end
+      next unless reference.key?('module_task_definition_id') || module_abbreviations.include?(abbreviation.downcase)
 
-      definition.task_prerequisites.create!(prerequisite: placement, task_status_id: reference.fetch('task_status_id'))
+      raise ArgumentError, "Cannot import #{definition.abbreviation}: module prerequisite #{abbreviation} is not allowed on a regular teaching unit task."
     end
-    local_references
+    references
   end
 
   # Read an uploaded CSV with normalised headers (lowercase, spaces as underscores) for the tutorial imports

@@ -74,6 +74,24 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 1, dependent.target_grade
   end
 
+  def test_teaching_unit_convenor_can_only_add_local_tasks_as_prerequisites
+    unit = create_empty_unit
+    placement = place_module_task(unit, create_module_task)
+    local = FactoryBot.create(:task_definition, unit: unit, abbreviation: 'LAB', target_grade: 1, outcome_count: 0)
+    dependent = FactoryBot.create(:task_definition, unit: unit, abbreviation: 'REPORT', target_grade: 1, outcome_count: 0)
+    url = "/api/units/#{unit.id}/task_definitions/#{dependent.id}/prerequisites"
+    add_auth_header_for(user: unit.main_convenor_user)
+
+    post_json url, { prerequisite_id: placement.id }
+    assert_equal 400, last_response.status, last_response.body
+    assert_includes last_response_body.fetch('error'), 'Module tasks cannot be prerequisites'
+    assert_empty dependent.task_prerequisites
+
+    post_json url, { prerequisite_id: local.id }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal local, dependent.task_prerequisites.reload.sole.prerequisite
+  end
+
   def test_module_skill_mappings_are_editable_only_on_the_source_and_shared_by_all_placements
     definition = create_module_task
     convenor = FactoryBot.create(:user, :convenor)
@@ -2175,16 +2193,19 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     required.update!(weighting: 7, target_grade: 0, allow_student_skill_selection: true, submission_opens_on: unit.start_date.to_date + 1.week)
     required.grade_due_dates.create!(target_grade: 2, target_due_date: unit.start_date + 5.weeks)
     local = FactoryBot.create(:task_definition, unit: unit, abbreviation: 'LOCAL', target_grade: 1, outcome_count: 0)
-    local.task_prerequisites.create!(prerequisite: placement, task_status_id: TaskStatus.complete.id)
+    lab = FactoryBot.create(:task_definition, unit: unit, abbreviation: 'LAB', target_grade: 1, outcome_count: 0)
+    local.task_prerequisites.create!(prerequisite: lab, task_status_id: TaskStatus.complete.id)
+    add_legacy_module_prerequisite(local, placement)
 
     start_date = unit.start_date.to_date + 20.weeks
     rolled = unit.rollover(nil, start_date, start_date + 14.weeks, 'GITLAB')
-    assert_equal 3, rolled.task_definitions.count
+    assert_equal 4, rolled.task_definitions.count
     copied = rolled.task_definitions.find_by!(module_task_definition: dependent)
     copied_required = rolled.task_definitions.find_by!(module_task_definition: source)
     copied_local = rolled.task_definitions.find_by!(abbreviation: local.abbreviation)
     assert_nil copied_local.module_task_definition_id
-    assert_equal copied, copied_local.task_prerequisites.sole.prerequisite
+    assert_equal rolled.task_definitions.find_by!(abbreviation: 'LAB'), copied_local.task_prerequisites.sole.prerequisite
+    assert_includes local.reload.prerequisites, placement
     assert_equal copied_required, copied.task_prerequisites.sole.prerequisite
     assert_equal TaskStatus.discuss.id, copied.task_prerequisites.sole.task_status_id
     assert_equal required.weighting, copied_required.weighting
@@ -2196,18 +2217,16 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal required.due_date.to_date + 20.weeks, copied_required.due_date.to_date
   end
 
-  def test_csv_links_standalone_tasks_to_the_destination_module_placement_after_a_rename
+  def test_csv_keeps_local_prerequisites_when_importing_a_renamed_module_task
     source = create_module_task
     original = create_empty_unit
     placement = place_module_task(original, source)
     local = FactoryBot.create(:task_definition, unit: original, abbreviation: 'LAB', target_grade: 0, outcome_count: 0)
     dependent = FactoryBot.create(:task_definition, unit: original, abbreviation: 'REPORT', target_grade: 1, outcome_count: 0)
-    dependent.task_prerequisites.create!(prerequisite: placement, task_status_id: TaskStatus.discuss.id)
     dependent.task_prerequisites.create!(prerequisite: local, task_status_id: TaskStatus.complete.id)
     csv = TaskDefinition.to_csv(original, [dependent, placement, local])
-    references = JSON.parse(CSV.parse(csv, headers: true).first['task_prerequisites']).index_by { |entry| entry['abbreviation'] }
-    assert_equal source.id, references.fetch('GIT1').fetch('module_task_definition_id')
-    assert_not references.fetch('LAB').key?('module_task_definition_id')
+    reference = JSON.parse(CSV.parse(csv, headers: true).first['task_prerequisites']).sole
+    assert_not reference.key?('module_task_definition_id')
 
     source.update!(abbreviation: 'GIT2')
     destination = create_empty_unit
@@ -2218,8 +2237,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     imported = destination.task_definitions.find_by!(abbreviation: 'REPORT')
     imported_placement = destination.task_definitions.find_by!(module_task_definition: source)
     imported_local = destination.task_definitions.find_by!(abbreviation: 'LAB')
-    assert_equal({ imported_placement.id => TaskStatus.discuss.id, imported_local.id => TaskStatus.complete.id },
-                 imported.task_prerequisites.pluck(:prerequisite_id, :task_status_id).to_h)
+    assert_equal 'GIT2', imported_placement.abbreviation
+    assert_equal imported_local, imported.task_prerequisites.sole.prerequisite
+    assert_equal TaskStatus.complete.id, imported.task_prerequisites.sole.task_status_id
   end
 
   def test_csv_module_conflict_preserves_the_existing_dependent_and_its_prerequisites
@@ -2227,7 +2247,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     original = create_empty_unit
     placement = place_module_task(original, source)
     dependent = FactoryBot.create(:task_definition, unit: original, abbreviation: 'REPORT', target_grade: 1, outcome_count: 0)
-    dependent.task_prerequisites.create!(prerequisite: placement, task_status_id: TaskStatus.complete.id)
+    add_legacy_module_prerequisite(dependent, placement)
     rows = CSV.parse(TaskDefinition.to_csv(original, [dependent, placement]), headers: true)
 
     destination = create_empty_unit
@@ -2250,33 +2270,29 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     end
   end
 
-  def test_partial_csv_requires_the_exact_module_placement_before_creating_a_dependent
+  def test_partial_csv_rejects_module_prerequisites_by_source_id_or_placement_abbreviation
     source = create_module_task
     original = create_empty_unit
     placement = place_module_task(original, source)
     dependent = FactoryBot.create(:task_definition, unit: original, abbreviation: 'REPORT', target_grade: 1, outcome_count: 0)
-    dependent.task_prerequisites.create!(prerequisite: placement, task_status_id: TaskStatus.complete.id)
-    csv = TaskDefinition.to_csv(original, [dependent])
-    source.update!(abbreviation: 'GIT2', name: 'Git fundamentals')
-    replacement = source.unit.task_definitions.create!(name: 'Git configuration', abbreviation: 'GIT1', upload_requirements: [])
-    destination = create_empty_unit
-    other = place_module_task(destination, replacement)
-
-    result = import_task_csv(destination, csv)
-    assert_includes result[:errors].sole[:message], 'REPORT: module prerequisite GIT1'
-    assert_equal [other], destination.task_definitions.reload.to_a
-
-    correct = place_module_task(destination, source)
-    rows = CSV.parse(csv, headers: true)
+    add_legacy_module_prerequisite(dependent, placement)
+    rows = CSV.parse(TaskDefinition.to_csv(original, [dependent]), headers: true)
     reference = JSON.parse(rows[0]['task_prerequisites']).sole
-    reference['module_task_definition_id'] = "#{source.id}invalid"
-    rows[0]['task_prerequisites'] = [reference].to_json
-    assert_equal 1, import_task_csv(destination, rows.to_csv)[:errors].size
-    assert_not destination.task_definitions.exists?(abbreviation: 'REPORT')
+    assert_equal source.id, reference.fetch('module_task_definition_id')
+    destination = create_empty_unit
 
-    assert_empty import_task_csv(destination, csv)[:errors]
-    imported = destination.task_definitions.find_by!(abbreviation: 'REPORT')
-    assert_equal correct, imported.task_prerequisites.sole.prerequisite
+    result = import_task_csv(destination, rows.to_csv)
+    assert_includes result[:errors].sole[:message], 'REPORT: module prerequisite GIT1'
+    assert_empty destination.task_definitions.reload
+
+    placed = place_module_task(destination, source)
+    [reference, reference.except('module_task_definition_id')].each do |entry|
+      rows[0]['task_prerequisites'] = [entry].to_json
+      result = import_task_csv(destination, rows.to_csv)
+      assert_empty result[:success]
+      assert_includes result[:errors].sole[:message], 'REPORT: module prerequisite GIT1'
+      assert_equal [placed], destination.task_definitions.reload.to_a
+    end
   end
 
   def test_only_the_active_teaching_project_can_start_or_finish_a_shared_scorm_attempt
@@ -2645,6 +2661,11 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
   def place_module_task(unit, definition, settings: placement_settings)
     ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: settings)
+  end
+
+  def add_legacy_module_prerequisite(task, placement)
+    # Reproduce a teaching unit saved before module prerequisites were restricted.
+    task.task_prerequisites.build(prerequisite: placement, task_status_id: TaskStatus.complete.id).save!(validate: false)
   end
 
   def submission_pdf
