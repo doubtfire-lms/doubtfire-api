@@ -187,6 +187,7 @@ class Task < ApplicationRecord
   validate :extensions_must_end_with_due_date, if: -> { has_requested_extension? && !unit.allow_flexible_dates }
 
   validate :shared_task_matches_source, if: :will_save_change_to_shared_task_id?
+  validate :preserve_historical_module_progress, if: :shared_task_id?
 
   validate :prevent_complete_if_assess_in_portfolio_only
   validate :prevent_complete_if_requires_discussion
@@ -214,6 +215,11 @@ class Task < ApplicationRecord
   end
 
   def attach_shared_task
+    unless project.module_progress_active?
+      errors.add(:base, ModuleTaskSync::READ_ONLY_MESSAGE)
+      return
+    end
+
     shared = Task.for_module_student!(task_definition.module_task_definition, student, except_project_id: project_id)
     shared.lock! if new_record?
     initialize_from_shared_task(shared)
@@ -233,7 +239,7 @@ class Task < ApplicationRecord
   end
 
   def link_enrolled_module_projects!(except_project_id:)
-    projects_by_unit = Project.where(user_id: project.user_id, enrolled: true).where.not(id: except_project_id).index_by(&:unit_id)
+    projects_by_unit = Project.active_for_modules.where(user_id: project.user_id).where.not(id: except_project_id).index_by(&:unit_id)
     task_definition.module_placements.where(unit_id: projects_by_unit.keys).find_each do |placement|
       projects_by_unit.fetch(placement.unit_id).link_module_task!(placement, self)
     end
@@ -271,6 +277,17 @@ class Task < ApplicationRecord
     shared_task_id.present? || module_source?
   end
 
+  def historical_module_task?
+    shared_task_id? && (module_progress_frozen_at? || !project.module_progress_active?)
+  end
+
+  def preserve_historical_module_progress
+    return unless new_record? || will_save_change_to_task_status_id? || will_save_change_to_submission_date? || will_save_change_to_grade? ||
+                  will_save_change_to_file_uploaded_at? || ModuleTaskSync::PROGRESS_FIELDS.any? { |field| will_save_change_to_attribute?(field) }
+
+    errors.add(:base, ModuleTaskSync::READ_ONLY_MESSAGE) if historical_module_task?
+  end
+
   def submission_records
     shared_work_task.task_submissions
   end
@@ -278,7 +295,11 @@ class Task < ApplicationRecord
   # Keep the association local for dependent destruction. Removing a teaching
   # placement must never destroy the student's shared evidence.
   def effective_skill_evidences
-    shared_work_task.skill_evidences
+    module_progress_frozen_at? ? skill_evidences : shared_work_task.skill_evidences
+  end
+
+  def skill_evidence_owner_id
+    module_progress_frozen_at? ? id : shared_task_id || id
   end
 
   def related_test_attempts
@@ -871,6 +892,11 @@ class Task < ApplicationRecord
   end
 
   def transition_assignment_allowed?(by_user, role, system_transition, status:)
+    if historical_module_task?
+      errors.add(:base, ModuleTaskSync::READ_ONLY_MESSAGE) if status
+      return false
+    end
+
     if shared_task_id? && !role.in?(%i[tutor admin]) &&
        [TaskStatus.ready_for_feedback, TaskStatus.assess_in_portfolio].include?(status) &&
        (opening_error = submission_not_open_error)
@@ -1066,6 +1092,9 @@ class Task < ApplicationRecord
   # Overseer can set the configured outcome while a tutor's skill review is pending.
   def apply_overseer_status!(status)
     with_assessment_lock do
+      # An assessment queued before closure can finish on the shared work.
+      next shared_task.apply_overseer_status!(status) if historical_module_task?
+
       @applying_overseer_status = true
       update!(task_status: status)
     ensure
@@ -1404,6 +1433,7 @@ class Task < ApplicationRecord
         raise SkillEvidence::InvalidClaim, 'The checklist does not match the current submission. Review the latest skills and try again.'
       end
 
+      ModuleTaskSync.capture_inactive!(shared_task) if shared_task
       verified_at = Time.current
       pending.each do |claim|
         claim.update!(verified_by: reviewer, verified_at: verified_at) unless claim.verified_by_id && claim.verified_at
@@ -1415,6 +1445,7 @@ class Task < ApplicationRecord
 
   def record_skill_evidence!(submitted_at = Time.zone.now)
     return if module_source?
+    raise SkillEvidence::InvalidClaim, ModuleTaskSync::READ_ONLY_MESSAGE if historical_module_task?
 
     if @student_claims && !ready_for_feedback?
       raise SkillEvidence::InvalidClaim, 'Choose Ready for Feedback to change your skill claims.'
@@ -1426,6 +1457,7 @@ class Task < ApplicationRecord
     snapshot = mappings.transform_values { |level| { skill_level: level } }.merge(claims)
 
     SkillEvidence.transaction do
+      ModuleTaskSync.capture_inactive!(shared_task) if shared_task
       evidence_rows = effective_skill_evidences
       previous = evidence_rows.where(superseded_at: nil).to_a
       previous_claims = previous.select { |row| row.archived_at.nil? && row.justification.present? }.index_by(&:skill_level_id)
@@ -2225,11 +2257,12 @@ class Task < ApplicationRecord
   #
   def create_submission_and_trigger_state_change(user, propagate = true, contributions = nil, trigger = 'ready_for_feedback', initial_task = nil,
                                                  test_submission: false)
-    if module_source? && Thread.current[:shared_task_transition_lock] != id
+    if module_work? && Thread.current[:shared_task_transition_lock] != shared_work_task.id
       return with_shared_task_transition_lock do
         create_submission_and_trigger_state_change(user, propagate, contributions, trigger, initial_task, test_submission: test_submission)
       end
     end
+    raise SkillEvidence::InvalidClaim, ModuleTaskSync::READ_ONLY_MESSAGE if historical_module_task?
 
     if group_task? && propagate
       if contributions.nil? # even distribution
@@ -2274,8 +2307,9 @@ class Task < ApplicationRecord
     task_ids = [id]
     if module_work?
       shared = shared_work_task
-      task_ids = [shared.id, *shared.module_placements.ids]
-      # Every placement uses the replacement files and must be eligible for a new similarity scan.
+      ModuleTaskSync.capture_inactive!(shared)
+      task_ids = [shared.id, *shared.module_placements.where(module_progress_frozen_at: nil).ids]
+      # Only live placements participate in the new similarity scan.
       Task.where(id: task_ids).where.not(id: id).update_all(file_uploaded_at: file_uploaded_at) # rubocop:disable Rails/SkipsModelValidations
     end
 
@@ -2428,6 +2462,7 @@ class Task < ApplicationRecord
     # Deletion checks the queue and stored work under this same definition lock.
     task_definition.lock!
     reload
+    ui.error!({ error: ModuleTaskSync::READ_ONLY_MESSAGE }, 403) if historical_module_task?
     if !role_for(current_user).in?(%i[tutor admin]) && (opening_error = submission_not_open_error)
       ui.error!({ 'error' => opening_error }, 403)
     end

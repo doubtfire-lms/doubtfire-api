@@ -51,6 +51,9 @@ module Submission
       if project.unit.learning_module?
         error!({ error: 'Open this task in a teaching unit to submit your work.' }, 403)
       end
+      if task_definition.module_task_definition_id? && !project.module_progress_active?
+        error!({ error: ModuleTaskSync::READ_ONLY_MESSAGE }, 403)
+      end
 
       if task_definition.staff_managed_task && !authorise?(current_user, project, :assess)
         error!({ error: 'Only teaching staff can upload a submission for this task.' }, 403)
@@ -235,6 +238,9 @@ module Submission
 
       unless authorise? current_user, project, :reprocess_submission
         error!({ error: "Not authorised to get task '#{task_definition.name}'" }, 401)
+      end
+      if task_definition.module_task_definition_id? && !project.module_progress_active?
+        error!({ error: ModuleTaskSync::READ_ONLY_MESSAGE }, 403)
       end
 
       task = project.task_for_task_definition(task_definition)

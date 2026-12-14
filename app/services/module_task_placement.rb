@@ -48,7 +48,7 @@ class ModuleTaskPlacement
     placements.where.not(module_task_definition_id: nil).where(unlinked_tasks.arel.exists)
   end
 
-  def self.enqueue_backfills(unit, placement_ids, new_placement_ids)
+  def self.enqueue_backfills(unit, placement_ids, new_placement_ids = [])
     ActiveRecord.after_all_transactions_commit do
       unit.with_lock do
         placements = unit.task_definitions.where(id: placement_ids)
@@ -58,7 +58,6 @@ class ModuleTaskPlacement
       end
     end
   end
-  private_class_method :enqueue_backfills
 
   def self.add_with_prerequisites!(unit, definition, seen, options)
     return seen[definition.id] if seen.key?(definition.id)

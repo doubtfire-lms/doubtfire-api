@@ -25,7 +25,7 @@ class BackfillModuleTasksJob
   end
 
   def perform(unit_id, placement_ids, _definition_id = nil)
-    unit = Unit.find_by(id: unit_id, learning_module: false)
+    unit = Unit.active_for_modules.find_by(id: unit_id)
     return unless unit
 
     # Use the same unit lock as import and deletion while checking placement IDs.

@@ -53,8 +53,16 @@ class Project < ApplicationRecord
   after_create_commit :initialize_module_tasks, if: :enrolled?
   after_update_commit -> { initialize_module_tasks }, if: -> { saved_change_to_enrolled? && enrolled? }
 
+  scope :active_for_modules, -> { where(enrolled: true, unit_id: Unit.active_for_modules.select(:id)) }
+
+  def module_progress_active?
+    Project.active_for_modules.exists?(id)
+  end
+
   def initialize_module_tasks
     placements = unit.task_definitions.where.not(module_task_definition_id: nil)
+    return unless placements.exists? && module_progress_active?
+
     shared_tasks = Task.joins(:project)
                        .where(task_definition_id: placements.select(:module_task_definition_id), projects: { user_id: user_id })
                        .index_by(&:task_definition_id)
@@ -748,6 +756,7 @@ class Project < ApplicationRecord
   def module_task_for_definition!(definition)
     current = tasks.find_by(task_definition: definition)
     return current if current
+    raise ActiveRecord::RecordNotFound unless module_progress_active?
 
     shared = Task.for_module_student!(definition.module_task_definition, student, except_project_id: id)
     link_module_task!(definition, shared) || raise(ActiveRecord::RecordNotFound)
@@ -756,9 +765,12 @@ class Project < ApplicationRecord
 
   def link_module_task!(definition, shared, queue_stats: true)
     current = tasks.find_by(task_definition: definition)
+    return ModuleTaskSync.resume!(current) if current&.module_progress_frozen_at
     return current if current
 
     shared.with_lock do
+      next unless module_progress_active?
+
       placement = unit.task_definitions.lock.find_by(id: definition.id, module_task_definition_id: shared.task_definition_id)
       next unless placement
 

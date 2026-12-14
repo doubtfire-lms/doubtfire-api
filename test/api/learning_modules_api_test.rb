@@ -225,6 +225,172 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal expected, last_response_body.fetch('totals').sole
   end
 
+  def test_inactive_unit_keeps_its_mark_and_claim_until_reactivated
+    first, second, base, higher = module_tasks_with_claim
+    assert first.trigger_transition(trigger: 'fix', by_user: first.unit.main_convenor_user)
+    fields = %w[submission_date file_uploaded_at assessment_date times_assessed completion_date quality_pts]
+    original = first.reload.attributes.slice(*fields)
+    first.unit.update!(active: false)
+
+    second.reload.create_submission_and_trigger_state_change(second.student)
+    assert second.trigger_transition(trigger: 'complete', by_user: second.unit.main_convenor_user)
+    assert first.reload.fix_and_resubmit?
+    assert_equal original, first.attributes.slice(*fields)
+    frozen_claim = first.effective_skill_evidences.current.sole
+    assert_equal higher, frozen_claim.skill_level
+    assert_nil frozen_claim.endorsed_at
+    shared = first.shared_task
+    assert shared.complete?
+    award = shared.skill_evidences.current.endorsed.sole
+    assert_equal base, award.skill_level
+    assert_equal award, second.effective_skill_evidences.current.sole
+
+    path = "/api/projects/#{first.project_id}/task_def_id/#{first.task_definition_id}"
+    add_auth_header_for(user: first.student)
+    get "#{path}/submission_details"
+    assert_equal 200, last_response.status, last_response.body
+    assert last_response_body.fetch('historical_module_task')
+    assert_equal frozen_claim.id, last_response_body.fetch('skill_claims').sole.fetch('id')
+    get "/api/projects/#{first.project_id}/skill_progress"
+    assert_equal frozen_claim.id, last_response_body.fetch('tasks').sole.fetch('evidence').sole.fetch('evidence_id')
+    get "/api/users/#{first.project.user_id}/skill_progress"
+    units = last_response_body.fetch('units').index_by { |row| row.fetch('project_id') }
+    assert_equal higher.id, units.fetch(first.project_id).fetch('evidence').sole.fetch('skill_level_id')
+    assert_equal base.id, units.fetch(second.project_id).fetch('evidence').sole.fetch('skill_level_id')
+
+    post "#{path}/submission", { file0: submission_pdf, trigger: 'ready_for_feedback' }
+    assert_equal 403, last_response.status, last_response.body
+    add_auth_header_for(user: first.unit.main_convenor_user)
+    put_json path, { trigger: 'complete' }
+    assert_equal 403, last_response.status, last_response.body
+    assert first.reload.fix_and_resubmit?
+
+    first.unit.update!(active: true)
+    assert first.reload.complete?
+    assert_equal shared.reload.attributes.slice(*fields), first.attributes.slice(*fields)
+    assert_nil first.module_progress_frozen_at
+    assert_empty first.skill_evidences
+    assert_equal award, first.effective_skill_evidences.current.sole
+  end
+
+  def test_skill_sign_off_after_withdrawal_waits_for_re_enrolment_to_sync
+    first, second, _base, higher = module_tasks_with_claim
+    claim = first.effective_skill_evidences.current.sole
+    first.project.update!(enrolled: false)
+    reviewer = second.unit.main_convenor_user
+    second.verify_skill_claims!(reviewer, [claim.id])
+    historical = first.reload.effective_skill_evidences.current.sole
+    assert_equal higher, historical.skill_level
+    assert_nil historical.verified_at
+    assert_nil historical.verified_by_id
+    assert_not first.can_review_skill_claims?(first.unit.main_convenor_user)
+
+    assert second.trigger_transition(trigger: 'complete', by_user: reviewer)
+    assert first.reload.ready_for_feedback?
+    assert_nil historical.reload.endorsed_at
+    first.unit.enrol_student(first.student, first.project.campus)
+    assert first.reload.complete?
+    assert_empty first.skill_evidences
+    assert_equal claim, first.effective_skill_evidences.current.endorsed.sole
+    assert_equal reviewer, claim.reload.verified_by
+  end
+
+  def test_period_expiry_preserves_time_exceeded_and_empty_evidence_until_extended
+    first = create_teaching_project
+    period = FactoryBot.create(:teaching_period, start_date: first.unit.start_date, end_date: first.unit.end_date)
+    first.unit.update!(teaching_period: period, mark_late_submissions_as_assess_in_portfolio: false)
+    second = create_teaching_project(first.student)
+    definition = create_module_task
+    overdue = placement_settings(target_date: Date.current - 3.days, due_date: Date.current - 3.days)
+    placement = place_module_task(first.unit, definition, settings: overdue)
+    other = place_module_task(second.unit, definition)
+    past = first.task_for_task_definition(placement)
+    assert past.trigger_transition(trigger: 'ready_for_feedback', by_user: first.student)
+    assert_equal TaskStatus.time_exceeded, past.reload.task_status
+    base = module_skill_levels.first
+    definition.task_definition_skill_mappings.create!(skill: base.skill, skill_level: base)
+
+    travel_to(period.active_until + 1.day) do
+      current = second.task_for_task_definition(other)
+      current.create_submission_and_trigger_state_change(second.student)
+      current.apply_overseer_status!(TaskStatus.complete)
+      assert_equal TaskStatus.time_exceeded, past.reload.task_status
+      assert past.module_progress_frozen_at
+      assert_empty past.effective_skill_evidences.current
+      assert_equal base, current.effective_skill_evidences.current.endorsed.sole.skill_level
+
+      period.update!(active_until: 2.days.from_now)
+      assert past.reload.complete?
+      assert_equal base, past.effective_skill_evidences.current.endorsed.sole.skill_level
+    end
+  end
+
+  def test_archived_unit_keeps_its_award_when_a_tutor_reviews_a_completed_module_task
+    first, second, base, higher = module_tasks_with_claim
+    first.apply_overseer_status!(TaskStatus.complete)
+    first.unit.update!(archived: true)
+    claim = second.reload.effective_skill_evidences.current.unverified.sole
+    second.verify_skill_claims!(second.unit.main_convenor_user, [claim.id])
+    assert_equal base, first.reload.effective_skill_evidences.current.endorsed.sole.skill_level
+    assert_equal higher, first.effective_skill_evidences.current.unverified.sole.skill_level
+    assert_equal higher, second.effective_skill_evidences.current.endorsed.sole.skill_level
+
+    add_auth_header_for(user: first.student)
+    get "/api/users/#{first.project.user_id}/skill_progress"
+    counts = last_response_body.fetch('totals').index_by { |row| row.fetch('skill_level_id') }
+    assert_equal 1, counts.fetch(higher.id).fetch('submitted')
+    assert_equal 1, counts.fetch(higher.id).fetch('endorsed')
+
+    first.project.update!(enrolled: false)
+    first.unit.update!(archived: false)
+    assert_equal base, first.reload.effective_skill_evidences.current.endorsed.sole.skill_level
+    first.project.update!(enrolled: true)
+    assert_equal claim, first.reload.effective_skill_evidences.current.endorsed.sole
+  end
+
+  def test_reopening_a_unit_backfills_work_started_elsewhere_while_it_was_closed
+    first = create_teaching_project
+    second = create_teaching_project(first.student)
+    definition = create_module_task
+    placement = place_module_task(first.unit, definition)
+    other = place_module_task(second.unit, definition)
+    first.unit.update!(active: false)
+    current = second.task_for_task_definition(other)
+    current.update!(task_status: TaskStatus.complete, completion_date: Date.current)
+    BackfillModuleTasksJob.drain
+    assert_empty first.tasks
+    add_auth_header_for(user: first.student)
+    post "/api/projects/#{first.id}/task_def_id/#{placement.id}/module_task"
+    assert_equal 403, last_response.status, last_response.body
+    assert_not first.tasks.exists?
+
+    first.unit.update!(active: true)
+    BackfillModuleTasksJob.drain
+    linked = first.tasks.find_by!(task_definition: placement)
+    assert_equal current.shared_task_id, linked.shared_task_id
+    assert linked.complete?
+  end
+
+  def test_queued_overseer_mark_skips_closed_unit_and_reconciliation_can_resume_it
+    first, second, base, = module_tasks_with_claim
+    first.unit.update!(active: false)
+    first.apply_overseer_status!(TaskStatus.complete)
+    assert first.reload.ready_for_feedback?
+    assert_empty first.effective_skill_evidences.current.endorsed
+    assert first.shared_task.complete?
+    assert second.reload.complete?
+    award = second.effective_skill_evidences.current.endorsed.sole
+    assert_equal base, award.skill_level
+
+    # Simulate an interruption between the unit commit and the resync callback.
+    first.unit.stub(:resume_module_progress, nil) { first.unit.update!(active: true) }
+    assert first.reload.module_progress_frozen_at
+    ReconcileModuleTaskLinksJob.new.perform
+    assert first.reload.complete?
+    assert_equal award, first.effective_skill_evidences.current.endorsed.sole
+    assert_empty first.skill_evidences
+  end
+
   def test_submitting_through_another_placement_replaces_the_shared_snapshot
     first, second, base, higher = module_tasks_with_claim
     original = first.effective_skill_evidences.current.sole

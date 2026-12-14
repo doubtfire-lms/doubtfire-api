@@ -23,6 +23,7 @@ class TeachingPeriod < ApplicationRecord
 
   after_update :propogate_date_changes
   after_update :refresh_communication_schedule_caches, if: :saved_change_to_teaching_dates?
+  after_update_commit :resume_module_progress, if: -> { saved_change_to_active_until? && active? && active_until_before_last_save <= Time.current }
 
   # Public methods
 
@@ -75,6 +76,10 @@ class TeachingPeriod < ApplicationRecord
   # marking can finish.
   def active?(date = Time.zone.now)
     active_until > date
+  end
+
+  def resume_module_progress
+    units.active_for_modules.find_each(&:resume_module_progress)
   end
 
   # The breaks that pause the week count for the teaching period. Breaks without

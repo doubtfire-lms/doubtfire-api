@@ -79,7 +79,8 @@ class CompetenciesApi < Grape::API
     # Scope access by the enrolled project. Module storage projects are not enrolments.
     def user_evidence(user)
       evidence = SkillEvidence.current
-                              .joins('INNER JOIN tasks ON skill_evidences.task_id = COALESCE(tasks.shared_task_id, tasks.id)')
+                              .joins('INNER JOIN tasks ON skill_evidences.task_id = CASE WHEN tasks.module_progress_frozen_at IS NULL ' \
+                                     'THEN COALESCE(tasks.shared_task_id, tasks.id) ELSE tasks.id END')
                               .joins('INNER JOIN projects ON projects.id = tasks.project_id')
                               .where(projects: { user_id: user.id, enrolled: true })
       if current_user != user && current_user.has_auditor_capability?
@@ -92,8 +93,8 @@ class CompetenciesApi < Grape::API
     def evidence_counts(evidence, *dimensions)
       evidence.group(*dimensions, :skill_level_id)
               .pluck(*dimensions, :skill_level_id,
-                     Arel.sql('COUNT(DISTINCT skill_evidences.task_id)'),
-                     Arel.sql('COUNT(DISTINCT CASE WHEN skill_evidences.endorsed_at IS NOT NULL THEN skill_evidences.task_id END)'))
+                     Arel.sql('COUNT(DISTINCT COALESCE(tasks.shared_task_id, tasks.id))'),
+                     Arel.sql('COUNT(DISTINCT CASE WHEN skill_evidences.endorsed_at IS NOT NULL THEN COALESCE(tasks.shared_task_id, tasks.id) END)'))
     end
 
     def evidence_count_data(level_id, submitted, endorsed)
@@ -721,13 +722,13 @@ class CompetenciesApi < Grape::API
     mappings = { task_definition_skill_mappings: { skill_level: :skill } }
     definitions = project.unit.task_definitions.preload(mappings, module_task_definition: mappings)
     tasks_by_definition = project.tasks.index_by(&:task_definition_id)
-    owner_ids = tasks_by_definition.values.map { |task| task.shared_task_id || task.id }
+    owner_ids = tasks_by_definition.values.map(&:skill_evidence_owner_id)
     evidence_by_task = SkillEvidence.current.where(task_id: owner_ids).preload(skill_level: :skill).group_by(&:task_id)
     {
       unit_definition: project.unit.unit_definition && unit_definition_data(project.unit.unit_definition),
       tasks: definitions.map do |definition|
         task = tasks_by_definition[definition.id]
-        evidence = task ? evidence_by_task.fetch(task.shared_task_id || task.id, []) : []
+        evidence = task ? evidence_by_task.fetch(task.skill_evidence_owner_id, []) : []
         task_skill_progress(definition, task, evidence)
       end
     }

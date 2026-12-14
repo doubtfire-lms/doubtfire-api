@@ -75,10 +75,7 @@ class StudentLearningModules
   private
 
   def projects
-    Project.for_user(@user, false)
-           .left_joins(unit: :teaching_period)
-           .where(units: { learning_module: false })
-           .where('units.teaching_period_id IS NULL OR teaching_periods.active_until > ?', Time.current)
+    Project.active_for_modules.where(user_id: @user.id)
   end
 
   def required_placements

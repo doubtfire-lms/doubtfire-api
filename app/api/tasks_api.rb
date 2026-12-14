@@ -79,6 +79,7 @@ class TasksApi < Grape::API
     end
 
     definition = project.unit.task_definitions.where.not(module_task_definition_id: nil).find(params[:task_definition_id])
+    error!({ error: ModuleTaskSync::READ_ONLY_MESSAGE }, 403) unless project.module_progress_active?
     project.task_for_task_definition(definition)
     result = project.task_details_for_shallow_serializer(current_user, task_definition_id: definition.id).first
     present result, with: Entities::TaskEntity, in_project: true
@@ -190,6 +191,10 @@ class TasksApi < Grape::API
 
     # check the user can put this task
     if authorise? current_user, project, :make_submission
+      if task_definition.module_task_definition_id? && (params[:trigger].present? || !grade.nil?) && !project.module_progress_active?
+        error!({ error: ModuleTaskSync::READ_ONLY_MESSAGE }, 403)
+      end
+
       if project.unit.learning_module? && params[:trigger].present? &&
          TaskStatus.status_for_name(params[:trigger]).in?([TaskStatus.ready_for_feedback, TaskStatus.assess_in_portfolio])
         error!({ error: 'Open this task in a teaching unit to submit your work.' }, 403)
@@ -373,6 +378,9 @@ class TasksApi < Grape::API
                }
              end
 
+    if task_definition.module_task_definition_id?
+      result[:historical_module_task] = task ? task.historical_module_task? : !project.module_progress_active?
+    end
     result[:task_status] = task.task_status.status_key if task && (needs_upload_docs || task_definition.allow_student_skill_selection?)
     evidence = task ? task.effective_skill_evidences.current.includes(skill_level: :skill) : []
     if current_user.id == project.user_id

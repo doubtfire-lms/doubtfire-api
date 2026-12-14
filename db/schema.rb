@@ -1004,6 +1004,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_09_053902) do
     t.datetime "notified_discuss_warning_at"
     t.datetime "notified_discuss_expiry_at"
     t.bigint "shared_task_id"
+    t.datetime "module_progress_frozen_at"
     t.index ["group_submission_id"], name: "index_tasks_on_group_submission_id"
     t.index ["project_id", "task_definition_id"], name: "tasks_uniq_proj_task_def", unique: true
     t.index ["project_id"], name: "index_tasks_on_project_id"

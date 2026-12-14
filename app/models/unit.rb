@@ -190,6 +190,7 @@ class Unit < ApplicationRecord
   after_update :propogate_date_changes_to_tasks, if: :saved_change_to_start_date?
   after_update :update_overdue_tasks_aip, if: :saved_change_to_mark_late_submissions_as_assess_in_portfolio?
   after_update :refresh_communication_schedule_caches, if: :saved_change_to_communication_schedule_inputs?
+  after_update_commit :resume_module_progress, if: -> { saved_change_to_active? || saved_change_to_archived? || saved_change_to_teaching_period_id? }
 
   # Model associations.
   # When a Unit is destroyed, any TaskDefinitions, Tutorials, and ProjectConvenor instances will also be destroyed.
@@ -283,6 +284,12 @@ class Unit < ApplicationRecord
   scope :not_current_for_date,  ->(date) { where('start_date > ? OR end_date < ?', date, date) }
   scope :set_active,            -> { where('active = ?', true) }
   scope :set_inactive,          -> { where('active = ?', false) }
+  # Module progress stays live through marking, independently of task deadlines.
+  scope :active_for_modules, lambda {
+    left_joins(:teaching_period)
+      .where(learning_module: false, active: true, archived: false)
+      .where('units.teaching_period_id IS NULL OR teaching_periods.active_until > ?', Time.current)
+  }
   # SQL equivalent of #within_teaching_dates?
   scope :within_teaching_dates, lambda { |now = Time.zone.now|
     set_active.where('units.end_date IS NULL OR units.end_date >= ?', now.to_date)
@@ -441,6 +448,12 @@ class Unit < ApplicationRecord
 
   def active_projects
     projects.where(enrolled: true)
+  end
+
+  def resume_module_progress
+    return unless Unit.active_for_modules.exists?(id)
+
+    ModuleTaskSync.resume_unit!(self)
   end
 
   def refresh_communication_schedule_caches

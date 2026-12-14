@@ -10,6 +10,7 @@ class CreateLearningModulesAndModuleTasks < ActiveRecord::Migration[8.0]
     add_index :task_definitions, [:unit_id, :module_task_definition_id], unique: true, name: 'idx_task_definitions_on_unit_and_module_definition'
 
     add_column :tasks, :shared_task_id, :bigint
+    add_column :tasks, :module_progress_frozen_at, :datetime
     add_index :tasks, [:shared_task_id, :project_id], unique: true
 
     add_column :task_submissions, :source_unit_id, :bigint
@@ -25,6 +26,7 @@ class CreateLearningModulesAndModuleTasks < ActiveRecord::Migration[8.0]
 
     remove_column :task_submissions, :source_unit_id, if_exists: true
     remove_index :tasks, [:shared_task_id, :project_id], if_exists: true
+    remove_column :tasks, :module_progress_frozen_at, if_exists: true
     remove_column :tasks, :shared_task_id, if_exists: true
     remove_index :task_definitions, name: 'idx_task_definitions_on_unit_and_module_definition', if_exists: true
     remove_index :task_definitions, :module_task_definition_id, if_exists: true
