@@ -1,3 +1,4 @@
+require 'entities/task_prerequisite_entity'
 require 'entities/unit_content_link_entity'
 
 module Entities
@@ -78,6 +79,7 @@ module Entities
     expose :lock_assessments_to_tutorial_stream, if: ->(unit, options) { staff?(options[:my_role]) }
 
     expose :learning_outcomes, using: LearningOutcomeEntity, as: :ilos
+    expose :task_prerequisites, using: TaskPrerequisiteEntity, if: :preloaded_unit
 
     expose :discussion_prompts_count do |task_def|
       task_def.effective_discussion_prompts.size
