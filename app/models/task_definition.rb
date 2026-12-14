@@ -190,6 +190,7 @@ class TaskDefinition < ApplicationRecord
   def inherit_module_task_definition
     self.attributes = module_task_definition.attributes.slice(*SHARED_TASK_ATTRIBUTES)
     self.group_set = nil
+    self.allow_student_skill_selection = false if will_save_change_to_upload_requirements? && upload_requirements.blank?
   end
 
   def student_skill_selection_enabled?

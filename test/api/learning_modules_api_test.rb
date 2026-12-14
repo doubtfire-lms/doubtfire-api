@@ -74,6 +74,44 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 1, dependent.target_grade
   end
 
+  def test_student_skill_selection_is_set_per_module_placement
+    definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    unit = create_empty_unit
+    placement = place_module_task(unit, definition)
+    other_placement = place_module_task(create_empty_unit, definition)
+    url = "/api/units/#{unit.id}/task_definitions/#{placement.id}"
+    add_auth_header_for(user: unit.main_convenor_user)
+
+    put_json url, { task_def: { allow_student_skill_selection: true, name: 'Local task name' } }
+    assert_equal 200, last_response.status, last_response.body
+    assert last_response_body.fetch('allow_student_skill_selection')
+    assert placement.reload.student_skill_selection_enabled?
+    assert_equal definition.name, placement.name
+    assert_not definition.reload.allow_student_skill_selection?
+    assert_not other_placement.reload.allow_student_skill_selection?
+
+    definition.update!(name: 'Git fundamentals')
+    assert placement.reload.student_skill_selection_enabled?
+
+    put_json url, { task_def: { allow_student_skill_selection: false } }
+    assert_equal 200, last_response.status, last_response.body
+    assert_not last_response_body.fetch('allow_student_skill_selection')
+    assert_not placement.reload.allow_student_skill_selection?
+  end
+
+  def test_removing_the_last_module_upload_disables_student_skill_selection_on_placements
+    definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    placement = place_module_task(create_empty_unit, definition)
+    placement.update!(allow_student_skill_selection: true)
+
+    definition.update!(upload_requirements: [])
+
+    assert_empty placement.reload.upload_requirements
+    assert_not placement.allow_student_skill_selection?
+    assert_not placement.update(allow_student_skill_selection: true)
+    assert placement.errors[:upload_requirements].present?
+  end
+
   def test_refusing_to_delete_an_imported_definition_keeps_its_files
     definition = create_module_task
     placement = place_module_task(create_empty_unit, definition)
