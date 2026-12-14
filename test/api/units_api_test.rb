@@ -572,6 +572,23 @@ class UnitsApiTest < ActiveSupport::TestCase
     assert(last_response_body['staff'].none? { |staff| staff.key?('tutor_note_count') })
   end
 
+  def test_unit_details_include_prerequisites_for_each_task
+    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    prerequisite, dependent = FactoryBot.create_list(:task_definition, 2, unit: unit, target_grade: 0)
+    dependent.task_prerequisites.create!(prerequisite: prerequisite, task_status_id: TaskStatus.discuss.id)
+
+    add_auth_header_for(user: unit.active_projects.first.student)
+    get "/api/units/#{unit.id}"
+    assert_equal 200, last_response.status, last_response.body
+    definitions = last_response_body['task_definitions'].index_by { |td| td['id'] }
+    assert_equal [], definitions[prerequisite.id]['task_prerequisites']
+
+    get "/api/units/#{unit.id}/task_definitions/#{dependent.id}/prerequisites"
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 'discuss', last_response_body.first['task_status']
+    assert_equal last_response_body, definitions[dependent.id]['task_prerequisites']
+  end
+
   def test_unit_details_match_content_links_using_database_collation
     unit = FactoryBot.create :unit, with_students: false, task_count: 0
     task_definition = FactoryBot.create :task_definition, unit: unit, abbreviation: 'café'

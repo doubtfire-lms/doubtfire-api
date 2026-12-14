@@ -44,7 +44,7 @@ class UnitsApi < Grape::API
   get '/units/:id' do
     unit = Unit.includes(
       { unit_roles: [:role, :user] },
-      { task_definitions: [:tutorial_stream, :overseer_steps, :discussion_prompts, :grade_due_dates, { learning_outcomes: :linked_outcomes }] },
+      { task_definitions: [:tutorial_stream, :overseer_steps, :discussion_prompts, :grade_due_dates, :task_prerequisites, { learning_outcomes: :linked_outcomes }] },
       { learning_outcomes: :linked_outcomes },
       { unit_content_links: :unit_content_site },
       { tutorial_streams: :activity_type },
