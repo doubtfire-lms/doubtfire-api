@@ -1,4 +1,4 @@
-require 'sidekiq/web'
+require_relative '../lib/sidekiq_web_theme'
 
 Doubtfire::Application.routes.draw do
   get 'api/submission/unit/:id/portfolio', to: 'portfolio_downloads#index'
