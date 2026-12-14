@@ -774,7 +774,9 @@ class TaskDefinition < ApplicationRecord
       submission_opens_day: submission_opens_on&.strftime('%a'),
       tutorial_stream: tutorial_stream&.abbreviation,
       task_prerequisites: task_prerequisites.map do |requirement|
-        { abbreviation: requirement.prerequisite.abbreviation, task_status_id: requirement.task_status_id }
+        prerequisite = requirement.prerequisite
+        source_id = prerequisite.module_source? ? prerequisite.id : prerequisite.module_task_definition_id
+        { abbreviation: prerequisite.abbreviation, task_status_id: requirement.task_status_id, module_task_definition_id: source_id }.compact
       end.to_json,
       discussion_prompts: effective_discussion_prompts.map { |prompt| prompt.slice(:content, :priority) }.to_json,
       overseer_steps: overseer_steps_csv_value

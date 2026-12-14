@@ -1990,10 +1990,17 @@ class Unit < ApplicationRecord
 
     prerequisites_by_task = {}
 
-    CSV.parse(data,
-              headers: true,
-              header_converters: [->(i) { i.nil? ? '' : i }, :downcase, ->(hdr) { hdr.strip.tr(' ', '_').to_sym unless hdr.nil? }],
-              converters: [->(body) { body&.encode('UTF-8', 'binary', invalid: :replace, undef: :replace, replace: '') }]).each do |row|
+    rows = CSV.parse(data,
+                     headers: true,
+                     header_converters: [->(i) { i.nil? ? '' : i }, :downcase, ->(hdr) { hdr.strip.tr(' ', '_').to_sym unless hdr.nil? }],
+                     converters: [->(body) { body&.encode('UTF-8', 'binary', invalid: :replace, undef: :replace, replace: '') }])
+
+    # Place module tasks first so a missing module prerequisite can reject its dependent row.
+    module_rows, local_rows = rows.partition { |row| row[:module_task_definition_id].present? || row[:module_unit_id].present? }
+    # Older exports only identified the source on the module row. Keep failed rows in this index too.
+    module_ids = module_rows.to_h { |row| [row[:abbreviation].to_s.strip.downcase, row[:module_task_definition_id].to_s.strip] }
+
+    (module_rows + local_rows).each do |row|
       next if ['Task Name', 'name'].include?(row[0].to_s.strip) # Skip header rows
 
       begin
@@ -2003,33 +2010,24 @@ class Unit < ApplicationRecord
           next
         end
 
-        task_definition, _, message = TaskDefinition.task_def_for_csv_row(self, row)
+        message = TaskDefinition.transaction(requires_new: true) do
+          definition, _, result = TaskDefinition.task_def_for_csv_row(self, row)
+          raise ArgumentError, result unless definition
 
-        if task_definition.nil?
-          errors << { row: row, message: message }
-          next
+          unless definition.module_task_definition_id?
+            prerequisites_by_task[definition] = import_module_prerequisites!(definition, row, module_ids)
+          end
+          result
         end
-
-        unless task_definition.module_task_definition_id || row[:task_prerequisites].nil?
-          prerequisites_by_task[task_definition.abbreviation] = JSON.parse(row[:task_prerequisites])
-        end
-
         success << { row: row, message: message }
-      rescue Exception => e
+      rescue StandardError => e
         errors << { row: row, message: e.message }
       end
     end
 
-    # Parse task prerequisites once all task definitions have been imported
-    prerequisites_by_task.each do |task_abbreviation, prerequisites_list|
-      td = task_definitions.find_by(abbreviation: task_abbreviation)
-      next if td.nil? || td.module_task_definition_id.present?
-
+    # Ordinary prerequisites can refer to standalone tasks appearing later in the file.
+    prerequisites_by_task.each do |td, prerequisites_list|
       begin
-        td.task_prerequisites.destroy_all
-
-        next if prerequisites_list.nil?
-        next if prerequisites_list.empty?
         prerequisites_list.each do |prerequisite|
           abbreviation = prerequisite['abbreviation']
           prerequisite_td = task_definitions.find_by(abbreviation: abbreviation)
@@ -2037,7 +2035,7 @@ class Unit < ApplicationRecord
 
           if prerequisite_td.nil?
             errors << {
-              row: "TaskDef '#{task_abbreviation}' prerequisites: #{prerequisites_list}",
+              row: "TaskDef '#{td.abbreviation}' prerequisites: #{prerequisites_list}",
               message: "Unable to find prerequisite task definition with abbreviation #{abbreviation}."
             }
             next
@@ -2049,8 +2047,8 @@ class Unit < ApplicationRecord
             task_status_id: task_status_id
           })
         end
-      rescue Exception => e
-        errors << { row: "TaskDef '#{task_abbreviation}' prerequisites: #{prerequisites_list}", message: e.message }
+      rescue StandardError => e
+        errors << { row: "TaskDef '#{td.abbreviation}' prerequisites: #{prerequisites_list}", message: e.message }
       end
     end
 
@@ -4531,6 +4529,27 @@ class Unit < ApplicationRecord
   end
 
   private
+
+  # Keep module links in the same transaction as the standalone task and its previous prerequisites.
+  def import_module_prerequisites!(definition, row, module_ids)
+    return [] if row[:task_prerequisites].blank?
+
+    module_references, local_references = JSON.parse(row[:task_prerequisites]).partition do |reference|
+      reference.key?('module_task_definition_id') || module_ids.key?(reference.fetch('abbreviation').strip.downcase)
+    end
+
+    module_references.each do |reference|
+      abbreviation = reference.fetch('abbreviation').strip
+      source_id = reference.fetch('module_task_definition_id') { module_ids.fetch(abbreviation.downcase) }.to_s.strip
+      placement = task_definitions.find_by(module_task_definition_id: source_id) if source_id.match?(/\A[1-9]\d*\z/)
+      unless placement
+        raise ArgumentError, "Cannot import #{definition.abbreviation}: module prerequisite #{abbreviation} (source ID #{source_id}) is missing from this unit."
+      end
+
+      definition.task_prerequisites.create!(prerequisite: placement, task_status_id: reference.fetch('task_status_id'))
+    end
+    local_references
+  end
 
   # Read an uploaded CSV with normalised headers (lowercase, spaces as underscores) for the tutorial imports
   def parse_import_csv(file)

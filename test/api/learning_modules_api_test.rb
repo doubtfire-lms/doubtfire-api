@@ -2193,6 +2193,89 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal required.due_date.to_date + 20.weeks, copied_required.due_date.to_date
   end
 
+  def test_csv_links_standalone_tasks_to_the_destination_module_placement_after_a_rename
+    source = create_module_task
+    original = create_empty_unit
+    placement = place_module_task(original, source)
+    local = FactoryBot.create(:task_definition, unit: original, abbreviation: 'LAB', target_grade: 0, outcome_count: 0)
+    dependent = FactoryBot.create(:task_definition, unit: original, abbreviation: 'REPORT', target_grade: 1, outcome_count: 0)
+    dependent.task_prerequisites.create!(prerequisite: placement, task_status_id: TaskStatus.discuss.id)
+    dependent.task_prerequisites.create!(prerequisite: local, task_status_id: TaskStatus.complete.id)
+    csv = TaskDefinition.to_csv(original, [dependent, placement, local])
+    references = JSON.parse(CSV.parse(csv, headers: true).first['task_prerequisites']).index_by { |entry| entry['abbreviation'] }
+    assert_equal source.id, references.fetch('GIT1').fetch('module_task_definition_id')
+    assert_not references.fetch('LAB').key?('module_task_definition_id')
+
+    source.update!(abbreviation: 'GIT2')
+    destination = create_empty_unit
+    FactoryBot.create(:task_definition, unit: destination, abbreviation: 'GIT1', target_grade: 0, outcome_count: 0)
+    result = import_task_csv(destination, csv)
+    assert_empty result[:errors], result
+    assert_equal 3, result[:success].size
+    imported = destination.task_definitions.find_by!(abbreviation: 'REPORT')
+    imported_placement = destination.task_definitions.find_by!(module_task_definition: source)
+    imported_local = destination.task_definitions.find_by!(abbreviation: 'LAB')
+    assert_equal({ imported_placement.id => TaskStatus.discuss.id, imported_local.id => TaskStatus.complete.id },
+                 imported.task_prerequisites.pluck(:prerequisite_id, :task_status_id).to_h)
+  end
+
+  def test_csv_module_conflict_preserves_the_existing_dependent_and_its_prerequisites
+    source = create_module_task
+    original = create_empty_unit
+    placement = place_module_task(original, source)
+    dependent = FactoryBot.create(:task_definition, unit: original, abbreviation: 'REPORT', target_grade: 1, outcome_count: 0)
+    dependent.task_prerequisites.create!(prerequisite: placement, task_status_id: TaskStatus.complete.id)
+    rows = CSV.parse(TaskDefinition.to_csv(original, [dependent, placement]), headers: true)
+
+    destination = create_empty_unit
+    FactoryBot.create(:task_definition, unit: destination, abbreviation: 'GIT1', target_grade: 0, outcome_count: 0)
+    existing = FactoryBot.create(:task_definition, unit: destination, abbreviation: 'REPORT', target_grade: 1, outcome_count: 0)
+    previous = FactoryBot.create(:task_definition, unit: destination, abbreviation: 'LAB', target_grade: 0, outcome_count: 0)
+    requirement = existing.task_prerequisites.create!(prerequisite: previous, task_status_id: TaskStatus.discuss.id)
+    original_name = existing.name
+
+    # Earlier exports included the source ID on the placement row only.
+    legacy = [{ abbreviation: 'GIT1', task_status_id: TaskStatus.complete.id }].to_json
+    [rows[0]['task_prerequisites'], legacy].each do |references|
+      rows[0]['task_prerequisites'] = references
+      result = import_task_csv(destination, rows.to_csv)
+      assert_empty result[:success], result
+      assert_equal 2, result[:errors].size, result
+      assert_includes result[:errors].pluck(:message).join, 'REPORT: module prerequisite GIT1'
+      assert_equal original_name, existing.reload.name
+      assert_equal requirement, existing.task_prerequisites.sole
+    end
+  end
+
+  def test_partial_csv_requires_the_exact_module_placement_before_creating_a_dependent
+    source = create_module_task
+    original = create_empty_unit
+    placement = place_module_task(original, source)
+    dependent = FactoryBot.create(:task_definition, unit: original, abbreviation: 'REPORT', target_grade: 1, outcome_count: 0)
+    dependent.task_prerequisites.create!(prerequisite: placement, task_status_id: TaskStatus.complete.id)
+    csv = TaskDefinition.to_csv(original, [dependent])
+    source.update!(abbreviation: 'GIT2', name: 'Git fundamentals')
+    replacement = source.unit.task_definitions.create!(name: 'Git configuration', abbreviation: 'GIT1', upload_requirements: [])
+    destination = create_empty_unit
+    other = place_module_task(destination, replacement)
+
+    result = import_task_csv(destination, csv)
+    assert_includes result[:errors].sole[:message], 'REPORT: module prerequisite GIT1'
+    assert_equal [other], destination.task_definitions.reload.to_a
+
+    correct = place_module_task(destination, source)
+    rows = CSV.parse(csv, headers: true)
+    reference = JSON.parse(rows[0]['task_prerequisites']).sole
+    reference['module_task_definition_id'] = "#{source.id}invalid"
+    rows[0]['task_prerequisites'] = [reference].to_json
+    assert_equal 1, import_task_csv(destination, rows.to_csv)[:errors].size
+    assert_not destination.task_definitions.exists?(abbreviation: 'REPORT')
+
+    assert_empty import_task_csv(destination, csv)[:errors]
+    imported = destination.task_definitions.find_by!(abbreviation: 'REPORT')
+    assert_equal correct, imported.task_prerequisites.sole.prerequisite
+  end
+
   private
 
   def module_tasks_with_claim
