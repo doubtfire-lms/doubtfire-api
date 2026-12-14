@@ -258,6 +258,56 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_empty second.skill_evidences
   end
 
+  def test_passing_overseer_completes_shared_work_before_a_tutor_reviews_the_claim
+    first, second, base, higher = module_tasks_with_claim
+    claim = first.effective_skill_evidences.current.unverified.sole
+    source = first.task_definition.module_task_definition
+    step = source.overseer_steps.create!(name: 'Merge check', display_name: 'Merge check', step_type: 'status_check',
+                                         halt_on_success: true, status_on_success_id: TaskStatus.complete.id)
+    source.task_definition_skill_mappings.destroy_all
+
+    assessment = run_module_overseer_step(first, step, pass: true)
+    assert assessment.passed?
+    assert_equal 'complete', assessment.result_task_status
+
+    assert first.reload.complete?
+    assert second.reload.complete?
+    assert first.shared_task.complete?
+    assert_equal base, first.effective_skill_evidences.current.endorsed.sole.skill_level
+    assert_nil claim.reload.verified_by_id
+    assert_nil claim.verified_at
+    assert_nil claim.endorsed_at
+
+    add_auth_header_for(user: first.student)
+    get "/api/projects/#{first.project_id}/task_def_id/#{first.task_definition_id}/submission_details"
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal claim.id, last_response_body.fetch('skill_claims').sole.fetch('id')
+    assert_nil last_response_body.fetch('skill_claims').sole.fetch('endorsed_at')
+
+    add_auth_header_for(user: second.unit.main_convenor_user)
+    put_json "/api/projects/#{second.project_id}/task_def_id/#{second.task_definition_id}/skill_claim_review", { claim_ids: [claim.id] }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal higher, first.effective_skill_evidences.current.endorsed.sole.skill_level
+    assert_equal second.unit.main_convenor_user, claim.reload.verified_by
+    assert first.reload.complete?
+  end
+
+  def test_failed_overseer_can_request_discussion_without_signing_off_claims
+    first, second = module_tasks_with_claim
+    step = first.task_definition.module_task_definition.overseer_steps.create!(
+      name: 'History check', display_name: 'History check', step_type: 'status_check',
+      halt_on_failure: true, status_on_failure_id: TaskStatus.discuss.id
+    )
+    assessment = run_module_overseer_step(first, step, pass: false)
+    assert assessment.failed?
+    assert_equal 'discuss', assessment.result_task_status
+    assert_equal TaskStatus.discuss, second.reload.task_status
+    assert_empty second.effective_skill_evidences.current.endorsed
+    assert_equal 1, second.effective_skill_evidences.current.unverified.count
+    assert_not second.update(task_status: TaskStatus.complete)
+    assert_includes second.errors[:base], 'You must review the student-selected skills first.'
+  end
+
   def test_removing_and_reimporting_the_only_placement_preserves_the_shared_skill_award
     project = create_teaching_project
     definition = create_module_task
@@ -1637,7 +1687,21 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert evidence.fetch('endorsed_at')
   end
 
-  def with_archived_overseer_assessment(task)
+  def run_module_overseer_step(task, step, pass:)
+    with_archived_overseer_assessment(task, status: :pre_queued) do |assessment|
+      job = AcceptOverseerJob.new
+      result = assessment.overseer_step_results.create!(overseer_step: step, pass: pass)
+      job.stub(:ensure_docker_image_present, nil) do
+        job.stub(:run_overseer_step, result) do
+          job.perform(task.id, assessment.output_path, 'test-image', assessment.submission_zip_file_name,
+                      task.task_definition.task_assessment_resources, assessment.submission_timestamp, assessment.id)
+        end
+      end
+      assessment.reload
+    end
+  end
+
+  def with_archived_overseer_assessment(task, status: :passed)
     history = FactoryBot.create(:submission_history, task: task.shared_work_task)
     done_path = task.zip_file_path_for_done_task
     FileUtils.mkdir_p([history.output_path, File.dirname(done_path)])
@@ -1645,7 +1709,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
       zip.get_output_stream("#{history.submission_entry_prefix}000-code.rb") { |entry| entry.write('Archived submission') }
     end
     FileUtils.cp(history.archive_file_name, done_path)
-    yield FactoryBot.create(:overseer_assessment, submission_history: history, status: :passed)
+    yield FactoryBot.create(:overseer_assessment, submission_history: history, status: status)
   ensure
     FileUtils.rm_f(history.archive_file_name) if history
     FileUtils.rm_f(done_path) if done_path

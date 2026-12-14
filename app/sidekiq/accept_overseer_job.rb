@@ -104,7 +104,7 @@ class AcceptOverseerJob
       Notification.resolve_task_kinds(task, 'overseer_failed')
       unless success_status.nil?
         # TODO: have an override status setting for the step? eg. if the task is overdue, let it remain overdue, otherwise use this task status
-        task.update!(task_status: success_status)
+        task.apply_overseer_status!(success_status)
         task.add_status_comment(comment_author, success_status) if comment_author
 
         oa.update!(result_task_status: success_status.status_key.to_s)
@@ -115,7 +115,7 @@ class AcceptOverseerJob
 
       unless failure_status.nil? # || preserve_status_on_failure
         # TODO: have an override status setting for the step? eg. if the task is overdue, let it remain overdue, otherwise use this task status
-        task.update!(task_status: failure_status)
+        task.apply_overseer_status!(failure_status)
         task.add_status_comment(comment_author, failure_status) if comment_author
         oa.update!(result_task_status: failure_status.status_key.to_s)
       end

@@ -308,7 +308,7 @@ class Task < ApplicationRecord
 
   def require_verified_skill_claims(target = task_status)
     return true unless [TaskStatus.discuss, TaskStatus.complete].include?(target)
-    return true if @applying_batch_feedback || (new_record? && shared_task_id?)
+    return true if @applying_batch_feedback || @applying_overseer_status || (new_record? && shared_task_id?)
     return true unless effective_skill_evidences.current.unverified.exists?
 
     errors.add(:base, 'You must review the student-selected skills first.')
@@ -1057,6 +1057,16 @@ class Task < ApplicationRecord
       [TaskStatus.ready_for_feedback, TaskStatus.time_exceeded, TaskStatus.assess_in_portfolio].include?(task_status)
   end
 
+  # Overseer can set the configured outcome while a tutor's skill review is pending.
+  def apply_overseer_status!(status)
+    with_assessment_lock do
+      @applying_overseer_status = true
+      update!(task_status: status)
+    ensure
+      @applying_overseer_status = false
+    end
+  end
+
   # Batch feedback sets the marking outcome without signing off student claims.
   def apply_batch_feedback!(by_user:, status:, grade:, quality:, comment:)
     with_assessment_lock do
@@ -1378,7 +1388,7 @@ class Task < ApplicationRecord
         raise SkillEvidence::ReviewNotPermitted, 'You do not have permission to verify this submission.'
       end
 
-      # On a batch-completed task, a separate review can award the requested levels.
+      # A tutor can review outstanding claims after batch or Overseer completion.
       pending = if complete?
                   effective_skill_evidences.current.student_selected.where(endorsed_at: nil)
                 else
@@ -1425,7 +1435,7 @@ class Task < ApplicationRecord
 
       submission_key = SecureRandom.uuid
       # A higher claim supersedes its base level immediately. Keep the submitted
-      # level in the same snapshot for batch marking, even if the mapping changes.
+      # level for batch and automated marking, even if the mapping changes.
       mappings.slice(*claims.keys).each_value do |level|
         evidence_rows.create!(skill_level: level, submission_key: submission_key,
                               submitted_at: submitted_at, superseded_at: submitted_at)
@@ -1442,7 +1452,8 @@ class Task < ApplicationRecord
     # The initiating mark owns the award. Mirrored status updates share its rows.
     return if Thread.current[:module_task_sync_active] || task_status_id != TaskStatus.complete.id
 
-    endorsed_at = assessment_date || Time.zone.now
+    # Overseer changes the status without updating the date of the last manual mark.
+    endorsed_at = @applying_overseer_status ? Time.current : (assessment_date || Time.current)
     if @applying_batch_feedback
       endorse_base_skills!(endorsed_at)
     else
@@ -2557,7 +2568,7 @@ class Task < ApplicationRecord
 
   private
 
-  def endorse_base_skills!(endorsed_at)
+  def endorse_base_skills!(endorsed_at, skill_ids: nil)
     if @applying_batch_feedback && !effective_skill_evidences.exists?
       # Only use today's module mappings if the batch mark is the first record of work.
       return if shared_task_id? && !saved_change_to_submission_date?(from: nil)
@@ -2569,6 +2580,7 @@ class Task < ApplicationRecord
     return unless key
 
     snapshot = effective_skill_evidences.where(submission_key: key).includes(:skill_level).to_a
+    snapshot.select! { |row| skill_ids.include?(row.skill_level.skill_id) } if skill_ids
     snapshot.each do |row|
       next if row.archived_at
 
@@ -2600,6 +2612,13 @@ class Task < ApplicationRecord
 
   def endorse_reviewed_skills!(endorsed_at)
     rows = effective_skill_evidences.current.includes(:skill_level).to_a
+    # A resubmission can contain both previously signed claims and new ones.
+    # Only fall back to the submitted staff level for the claims still awaiting review.
+    pending, rows = rows.partition { |row| row.justification && (!row.verified_by_id || !row.verified_at) }
+    if pending.any?
+      endorse_base_skills!(endorsed_at, skill_ids: pending.to_set { |row| row.skill_level.skill_id })
+    end
+
     claimed_skills = rows.filter_map { |row| row.skill_level.skill_id if row.justification.present? }.to_set
     rows.each do |row|
       if row.justification.nil? && claimed_skills.include?(row.skill_level.skill_id)
