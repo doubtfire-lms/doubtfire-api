@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.2.0-0](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.1...v11.2.0-0) (2026-12-14)
+
+
+### Features
+
+* persist daily student work filesystem usage snapshots in a shared ZIP archive ([576c02e](https://github.com/b0ink/doubtfire-deploy/commit/576c02e4373d84ca179c31729adffcc7c25420c8))
+
 ### [11.1.1](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0...v11.1.1) (2026-12-14)
 
 
