@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.2.0-1](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-0...v11.2.0-1) (2026-12-14)
+
+
+### Features
+
+* add slow request watchdog with thread backtraces ([#818](https://github.com/b0ink/doubtfire-deploy/issues/818)) ([5eab608](https://github.com/b0ink/doubtfire-deploy/commit/5eab60805c496056020d52971b8f27ececf12312))
+
 ## [11.2.0-0](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.1...v11.2.0-0) (2026-12-14)
 
 
