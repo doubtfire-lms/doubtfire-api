@@ -1911,7 +1911,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     attempt = TestAttempt.create!(task: project.task_for_task_definition(placement).shared_task)
     staff = FactoryBot.create(:user, :convenor)
     project.unit.employ_staff(staff, Role.convenor).update!(observer_only: true)
-    url = "/api/test_attempts/#{attempt.id}"
+    url = "/api/test_attempts/#{attempt.id}?project_id=#{project.id}"
     add_auth_header_for(user: staff)
     patch url, { success_status: true }
     assert_equal 403, last_response.status, last_response.body
@@ -1923,6 +1923,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     other.unit.employ_staff(staff, Role.convenor)
     other.task_for_task_definition(place_module_task(other.unit, definition))
     attempt.update!(score_scaled: 1)
+    patch url, { success_status: true }
+    assert_equal 403, last_response.status, last_response.body
+    url = "/api/test_attempts/#{attempt.id}?project_id=#{other.id}"
     patch url, { success_status: true }
     assert_equal 200, last_response.status, last_response.body
     assert_predicate attempt.reload, :success_status?
@@ -2276,7 +2279,127 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal correct, imported.task_prerequisites.sole.prerequisite
   end
 
+  def test_only_the_active_teaching_project_can_start_or_finish_a_shared_scorm_attempt
+    past, current = scorm_teaching_tasks
+    past.unit.update!(active: false)
+    past_url = "/api/projects/#{past.project_id}/task_def_id/#{past.task_definition_id}/test_attempts"
+    current_url = "/api/projects/#{current.project_id}/task_def_id/#{current.task_definition_id}/test_attempts"
+    add_auth_header_for(user: past.student)
+    post_json past_url, {}
+    assert_equal 403, last_response.status, last_response.body
+    assert_empty current.related_test_attempts
+
+    post_json current_url, {}
+    assert_equal 201, last_response.status, last_response.body
+    attempt = TestAttempt.find(last_response_body.fetch('id'))
+    url = "/api/test_attempts/#{attempt.id}"
+    data = { 'cmi.completion_status' => 'completed', 'cmi.score.scaled' => '0.5' }
+    completion = { cmi_datamodel: data.to_json, terminated: true }.to_json
+    patch "#{url}?project_id=#{past.project_id}", '{}'
+    assert_equal 403, last_response.status, last_response.body
+    patch "#{url}?project_id=#{past.project_id}", completion
+    assert_equal 403, last_response.status, last_response.body
+    patch url, completion
+    assert_equal 403, last_response.status, last_response.body
+    patch "#{url}?project_id=#{create_teaching_project(past.student).id}", completion
+    assert_equal 403, last_response.status, last_response.body
+    assert_not attempt.reload.terminated
+    assert_not attempt.completion_status
+    assert_nil attempt.scorm_comment
+
+    patch "#{url}?project_id=#{current.project_id}", completion
+    assert_equal 200, last_response.status, last_response.body
+    assert_predicate attempt.reload, :terminated?
+    assert_equal current.tutor || current.student, attempt.scorm_comment.user
+    get past_url
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [attempt.id], last_response_body.pluck('id')
+    get "#{url}/review"
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 'review', JSON.parse(last_response_body.fetch('cmi_datamodel')).fetch('cmi.mode')
+  end
+
+  def test_archived_scorm_attempts_are_reviewable_but_staff_must_manage_them_from_an_active_project
+    past, current = scorm_teaching_tasks
+    staff = past.unit.main_convenor_user
+    current.unit.employ_staff(staff, Role.convenor)
+    attempt = TestAttempt.create!(task: current.shared_task)
+    attempt.update!(cmi_datamodel: { 'cmi.completion_status' => 'completed', 'cmi.score.scaled' => '0.5' }.to_json, terminated: true)
+    past.unit.update!(archived: true)
+    url = "/api/test_attempts/#{attempt.id}"
+    add_auth_header_for(user: staff)
+    get "#{url}/review"
+    assert_equal 200, last_response.status, last_response.body
+    [url, "#{url}?project_id=#{past.project_id}", "#{url}?project_id=#{current.shared_task.project_id}"].each do |endpoint|
+      patch endpoint, { success_status: true }
+      assert_equal 403, last_response.status, last_response.body
+      delete endpoint
+      assert_equal 403, last_response.status, last_response.body
+    end
+    assert_not attempt.reload.success_status
+
+    patch url, { project_id: current.project_id, success_status: true }
+    assert_equal 200, last_response.status, last_response.body
+    assert_predicate attempt.reload, :success_status?
+    delete "#{url}?project_id=#{current.project_id}"
+    assert_predicate last_response, :successful?, last_response.body
+    assert_not TestAttempt.exists?(attempt.id)
+  end
+
+  def test_scorm_extension_requests_and_assessments_require_a_live_placement
+    past, current = scorm_teaching_tasks
+    request = past.apply_for_scorm_extension(past.student, 'Please allow another attempt.')
+    past.unit.update!(active: false)
+    past_url = "/api/projects/#{past.project_id}/task_def_id/#{past.task_definition_id}"
+    current_url = "/api/projects/#{current.project_id}/task_def_id/#{current.task_definition_id}"
+    add_auth_header_for(user: past.student)
+    post_json "#{past_url}/request_scorm_extension", { comment: 'One more try.' }
+    assert_equal 403, last_response.status, last_response.body
+    add_auth_header_for(user: past.unit.main_convenor_user)
+    post_json "#{past_url}/request_scorm_extension", { comment: 'Grant a new attempt.' }
+    assert_equal 403, last_response.status, last_response.body
+    [true, false].each do |granted|
+      put_json "#{past_url}/assess_scorm_extension/#{request.id}", { granted: granted }
+      assert_equal 403, last_response.status, last_response.body
+    end
+    assert_not request.reload.assessed?
+    assert_equal 0, current.shared_task.reload.scorm_extensions
+
+    add_auth_header_for(user: current.student)
+    post_json "#{current_url}/request_scorm_extension", { comment: 'Please allow another attempt.' }
+    assert_equal 201, last_response.status, last_response.body
+    request_id = last_response_body.fetch('id')
+    add_auth_header_for(user: current.unit.main_convenor_user)
+    put_json "#{current_url}/assess_scorm_extension/#{request_id}", { granted: true }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 1, current.shared_task.reload.scorm_extensions
+  end
+
+  def test_inactive_scorm_requests_do_not_create_module_progress
+    project = create_teaching_project(target_grade: 1)
+    definition = create_module_task(scorm_enabled: true, scorm_attempt_limit: 1)
+    placement = place_module_task(project.unit, definition)
+    project.unit.update!(active: false)
+    url = "/api/projects/#{project.id}/task_def_id/#{placement.id}"
+    add_auth_header_for(user: project.student)
+    post_json "#{url}/test_attempts", {}
+    assert_equal 403, last_response.status, last_response.body
+    post_json "#{url}/request_scorm_extension", { comment: 'One more try.' }
+    assert_equal 403, last_response.status, last_response.body
+    assert_not project.tasks.exists?(task_definition: placement)
+    assert_not definition.unit.projects.exists?(user: project.student)
+  end
+
   private
+
+  def scorm_teaching_tasks
+    first = create_teaching_project(target_grade: 1)
+    second = create_teaching_project(first.student, target_grade: 1)
+    definition = create_module_task(scorm_enabled: true, scorm_attempt_limit: 1, scorm_allow_review: true)
+    [first, second].map do |project|
+      project.task_for_task_definition(place_module_task(project.unit, definition))
+    end
+  end
 
   def module_tasks_with_claim
     first = create_teaching_project(target_grade: 1)

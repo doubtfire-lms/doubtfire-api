@@ -19,14 +19,19 @@ class TestAttempt < ApplicationRecord
     related_enrolled_tasks.filter_map { |placement| placement.role_for(user) }.first
   end
 
-  def staff_can_manage?(user, action)
-    return false if task.module_source? && task.project.module_student?(user)
+  # A shared attempt ID alone cannot identify which teaching enrolment is being used.
+  def writable_task_for(user, action, project_id:)
+    return if task.module_source? && project_id.nil?
 
-    teaching_tasks = task.module_source? ? related_enrolled_tasks : [task]
-    teaching_tasks.any? do |placement|
-      self.class.permissions.fetch(placement.role_for(user), []).include?(action) &&
-        AuthorisationHelpers.authorise?(user, placement.project, :assess)
-    end
+    placement = task.module_source? ? task.module_placements.find_by(project_id: project_id) : task
+    return unless placement
+    return if project_id && placement.project_id != project_id
+    return if placement.historical_module_task?
+    return unless self.class.permissions.fetch(placement.role_for(user), []).include?(action)
+    return placement if action == :update_attempt
+    return if task.module_source? && task.project.module_student?(user)
+
+    placement if AuthorisationHelpers.authorise?(user, placement.project, :assess)
   end
 
   def related_enrolled_tasks
@@ -136,18 +141,16 @@ class TestAttempt < ApplicationRecord
     self[:cmi_datamodel] = dm.to_json
   end
 
-  def override_success_status(new_success_status)
+  def override_success_status(new_success_status, teaching_task)
     dm = JSON.parse(self.cmi_datamodel)
     dm['cmi.success_status'] = (new_success_status ? 'passed' : 'failed')
     self[:cmi_datamodel] = dm.to_json
     self.success_status = dm['cmi.success_status'] == 'passed'
     self.save!
-    self.update_scorm_comment
+    update_scorm_comment(teaching_task)
   end
 
-  def add_scorm_comment
-    teaching_task = task.module_source? ? related_enrolled_tasks.first || task : task
-
+  def add_scorm_comment(teaching_task)
     comment = ScormComment.create
     comment.task = teaching_task
     comment.user = teaching_task.tutor || task.student
@@ -159,7 +162,7 @@ class TestAttempt < ApplicationRecord
     comment
   end
 
-  def update_scorm_comment
+  def update_scorm_comment(teaching_task)
     if self.scorm_comment.present?
       self.scorm_comment.comment = success_status_description
       self.scorm_comment.save!
@@ -168,7 +171,7 @@ class TestAttempt < ApplicationRecord
     end
 
     logger.warn "WARN: Unexpected need to create scorm comment for test attempt: #{self.id}"
-    add_scorm_comment
+    add_scorm_comment(teaching_task)
   end
 
   def success_status_description
