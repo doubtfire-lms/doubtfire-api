@@ -75,6 +75,11 @@ class TaskComment < ApplicationRecord
       "AND (tasks.shared_task_id IS NULL OR (#{table}.commentable_type = 'Task' AND #{table}.commentable_id = tasks.id))"
   end
 
+  def self.for_teaching_tasks(task_scope)
+    joins("INNER JOIN tasks ON #{placement_join_condition}")
+      .where(tasks: { id: task_scope.select(:id) })
+  end
+
   def commentable_id_for_unit_request
     return unless is_a?(ExtensionComment) || is_a?(SubmissionComment) || is_a?(ScormExtensionComment)
 

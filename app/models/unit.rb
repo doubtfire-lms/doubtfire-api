@@ -2191,65 +2191,71 @@ class Unit < ApplicationRecord
   LATE_SUBMISSION_WINDOW = 5.seconds
   STAFF_CORRECTION_WINDOW = 1.minute
 
+  # Match a run once on the stored task before attributing its status comment to a teaching unit.
+  # Matching independently in each unit could classify another tutor's manual change as automated.
+  def overseer_status_comment_ids
+    work_ids = tasks.select('COALESCE(tasks.shared_task_id, tasks.id)')
+    assessments = OverseerAssessment.where(task_id: work_ids).where.not(result_task_status: nil)
+    runs_by_task = assessments.order(:created_at, :id).pluck(:task_id, :result_task_status, :created_at).group_by(&:first)
+    matches = Set.new
+    return matches if runs_by_task.empty?
+
+    staff_comments = TaskStatusComment.joins(task: :project)
+                                     .where(task_id: assessments.select(:task_id))
+                                     .where.not(task_status_id: nil)
+                                     .where('task_comments.user_id <> projects.user_id')
+                                     .order(:created_at, :id)
+                                     .pluck(:id, :task_id, :task_status_id, :created_at)
+                                     .group_by { |row| row[1] }
+
+    runs_by_task.each do |task_id, runs|
+      runs.each_with_index do |(_, result, started_at), index|
+        ends_at = [runs[index + 1]&.last, started_at + OVERSEER_MAX_QUEUE_WAIT].compact.min
+        match = staff_comments.fetch(task_id, []).find do |_, _, status_id, created_at|
+          created_at >= started_at && created_at < ends_at && TaskStatus.id_to_key(status_id).to_s == result
+        end
+        matches << match.first if match
+      end
+    end
+    matches
+  end
+  private :overseer_status_comment_ids
+
   # Heuristic: staff status comments near an automated comment, matching an overseer run's result, or set by a late submission count as automated.
   def status_comment_counts_by_source
-    task_scope = tasks.select('tasks.id')
     student_ids = projects.pluck(:user_id).to_set
+    markers = TaskComment.for_teaching_tasks(tasks)
+                         .where("task_comments.comment LIKE '**Automated comment%' OR task_comments.content_type = ?", DiscussTimeoutComment.expired)
+                         .pluck('tasks.id', :created_at)
+                         .group_by(&:first)
 
-    markers = TaskComment
-              .where(task_id: task_scope)
-              .where("task_comments.comment LIKE '**Automated comment%' OR task_comments.content_type = ?", DiscussTimeoutComment.expired)
-              .pluck(:task_id, :created_at)
-              .group_by(&:first)
-
-    student_comments, staff_comments = TaskStatusComment
-                                       .where(task_id: task_scope)
-                                       .where.not(task_status_id: nil)
-                                       .order(:created_at)
-                                       .pluck(:id, :task_id, :user_id, :task_status_id, :created_at)
-                                       .partition { |_, _, user_id| student_ids.include?(user_id) }
-    staff_comments = staff_comments.group_by { |row| row[1] }
+    comments = TaskStatusComment.for_teaching_tasks(tasks)
+                                .where.not(task_status_id: nil)
+                                .order(:created_at, :id)
+                                .pluck(:id, 'tasks.id', :user_id, :task_status_id, :created_at)
+                                .group_by { |row| row[1] }
 
     ready_id = TaskStatus.ready_for_feedback.id
     late_status_ids = [TaskStatus.time_exceeded.id, TaskStatus.assess_in_portfolio.id]
-    submission_times = (student_comments + staff_comments.values.flatten(1))
-                       .select { |_, _, _, status_id| status_id == ready_id }
-                       .group_by { |row| row[1] }
-                       .transform_values { |rows| rows.map(&:last) }
-
-    # Each overseer run claims the first matching staff status comment before the next run on that task.
-    overseer_comment_ids = Set.new
-    OverseerAssessment
-      .where(task_id: task_scope)
-      .where.not(result_task_status: nil)
-      .order(:created_at)
-      .pluck(:task_id, :result_task_status, :created_at)
-      .group_by(&:first)
-      .each do |task_id, runs|
-        runs.each_with_index do |(_, result, started_at), index|
-          ends_at = [runs[index + 1]&.last, started_at + OVERSEER_MAX_QUEUE_WAIT].compact.min
-          match = staff_comments.fetch(task_id, []).find do |id, _, _, status_id, created_at|
-            overseer_comment_ids.exclude?(id) && TaskStatus.id_to_key(status_id).to_s == result && created_at >= started_at && created_at < ends_at
-          end
-          overseer_comment_ids << match.first if match
-        end
-      end
+    overseer_comment_ids = overseer_status_comment_ids
 
     counts = Hash.new { |hash, key| hash[key] = Hash.new(0) }
 
-    (student_comments + staff_comments.values.flatten(1)).group_by { |row| row[1] }.each do |task_id, rows|
-      events = rows.sort_by { |id, _, _, _, created_at| [created_at, id] }.map do |id, _, user_id, status_id, created_at|
+    comments.each do |task_id, rows|
+      submission_times = rows.filter_map { |_, _, _, status_id, time| time if status_id == ready_id }
+      marker_times = markers.fetch(task_id, []).map(&:last)
+      events = rows.map do |id, _, user_id, status_id, created_at|
         student = student_ids.include?(user_id)
         automated = !student && (
           overseer_comment_ids.include?(id) ||
-          markers.fetch(task_id, []).any? { |_, time| (time - created_at).abs <= AUTOMATED_STATUS_WINDOW } ||
+          marker_times.any? { |time| (time - created_at).abs <= AUTOMATED_STATUS_WINDOW } ||
           (late_status_ids.include?(status_id) &&
-            submission_times.fetch(task_id, []).any? { |time| created_at.between?(time, time + LATE_SUBMISSION_WINDOW) })
+            submission_times.any? { |time| created_at.between?(time, time + LATE_SUBMISSION_WINDOW) })
         )
         { status_id: status_id, created_at: created_at, automated: automated, staff_manual: !student && !automated }
       end
 
-      count_status_events(counts[task_id], events, markers.fetch(task_id, []).map(&:last), ready_id)
+      count_status_events(counts[task_id], events, marker_times, ready_id)
     end
 
     counts
@@ -2303,12 +2309,10 @@ class Unit < ApplicationRecord
       ]
 
       tasks
-      .joins("LEFT JOIN task_engagements ON task_engagements.task_id = tasks.id")
       .joins(:task_definition)
       .joins("INNER JOIN users ON users.id = projects.user_id")
       .joins("LEFT OUTER JOIN (#{tutorial_enrolment_subquery}) as sq ON sq.project_id = projects.id AND (sq.tutorial_stream_id = task_definitions.tutorial_stream_id OR sq.tutorial_stream_id IS NULL)")
       .joins("LEFT JOIN tutorials ON tutorials.id = sq.tutorial_id")
-      .joins("LEFT JOIN task_comments ON task_comments.task_id = tasks.id AND task_comments.content_type = 'discussed_in_class'")
       .select(
         "tutorials.abbreviation AS tutorial_abbreviation",
         "tutorials.unit_role_id as unit_role_id",
@@ -2326,7 +2330,7 @@ class Unit < ApplicationRecord
         "(SELECT COUNT(*) FROM task_engagements te WHERE te.task_id = tasks.id AND te.engagement = 'Discuss') AS discuss_count",
         "(SELECT COUNT(*) FROM task_engagements te WHERE te.task_id = tasks.id AND te.engagement = 'Demonstrate') AS demonstrate_count",
         "(SELECT COUNT(*) FROM task_engagements te WHERE te.task_id = tasks.id AND te.engagement = 'Ready for Feedback') AS ready_for_feedback_count",
-        "(SELECT COUNT(*) FROM task_comments tc WHERE tc.task_id = tasks.id AND tc.content_type = 'discussed_in_class') AS discussed_in_class_count",
+        "(SELECT COUNT(*) FROM task_comments tc WHERE #{TaskComment.placement_join_condition('tc')} AND tc.content_type = 'discussed_in_class') AS discussed_in_class_count",
       )
       .group("tasks.id, task_definitions.abbreviation, tutorials.id, users.id, projects.enrolled")
       .each do |row|
@@ -3428,6 +3432,10 @@ class Unit < ApplicationRecord
 
   # Used to calculate the number of assessment each tutor has performed
   def tutor_assessment_csv
+    # Module progress mirrors times_assessed, but only the teaching task that was marked records the engagement.
+    local_assessments = TaskEngagement.staff_assessments.where('task_engagements.task_id = tasks.id').select('COUNT(*)')
+    total = "SUM(CASE WHEN tasks.shared_task_id IS NULL THEN tasks.times_assessed ELSE (#{local_assessments.to_sql}) END)"
+
     CSV.generate() do |csv|
       csv << [
         'Username',
@@ -3436,8 +3444,9 @@ class Unit < ApplicationRecord
       ]
 
       tasks
-        .joins(project: [{ tutorial_enrolments: { tutorial: { unit_role: :user } } }])
-        .select('users.username', 'users.first_name', 'users.last_name', 'SUM(times_assessed) AS total')
+        .joins(:task_definition, project: [{ tutorial_enrolments: { tutorial: { unit_role: :user } } }])
+        .where('tasks.shared_task_id IS NULL OR tutorials.tutorial_stream_id IS NULL OR tutorials.tutorial_stream_id = task_definitions.tutorial_stream_id')
+        .select('users.username', 'users.first_name', 'users.last_name', "#{total} AS total")
         .group('users.username', 'users.first_name', 'users.last_name')
         .each do |r|
           csv << [r.username, "#{r.first_name} #{r.last_name}", r.total]
@@ -4177,11 +4186,9 @@ class Unit < ApplicationRecord
     summary_stats[:revert] = {}
     summary_stats[:oldest_task_days] ||= 0
 
-    summary_stats[:unit_week_comments] =
-      comments
-      .where("task_comments.created_at > :start AND task_comments.created_at < :end", start: summary_stats[:week_start], end: summary_stats[:week_end])
-      .where(content_type: :text)
-      .count
+    summary_stats[:unit_week_comments] = TaskComment.for_teaching_tasks(tasks)
+                                                   .where(created_at: summary_stats[:week_start]...summary_stats[:week_end], content_type: :text)
+                                                   .count
 
     summary_stats[:unit_week_engagements] = task_engagements.where("task_engagements.engagement_time > :start AND task_engagements.engagement_time < :end", start: summary_stats[:week_start], end: summary_stats[:week_end]).count
 
@@ -4197,7 +4204,6 @@ class Unit < ApplicationRecord
         summary_stats[:staff][ur.user][:staff_engagements] ||= 0
         summary_stats[:staff][ur.user][:tasks_awaiting_feedback_count] ||= 0
         summary_stats[:staff][ur.user][:weekly_engagements_count] ||= 0
-        summary_stats[:staff][ur.user][:weekly_total_tasks_discussed] ||= 0
         summary_stats[:staff][ur.user][:oldest_task_days] ||= 0
         summary_stats[:revert][ur.user] = []
       end

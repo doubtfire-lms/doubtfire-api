@@ -2390,6 +2390,84 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_not definition.unit.projects.exists?(user: project.student)
   end
 
+  def test_assessment_csv_counts_shared_activity_in_the_teaching_unit_that_recorded_it
+    first, second = module_reporting_tasks
+    assert first.trigger_transition(trigger: 'ready_for_feedback', by_user: first.student)
+    first.add_discussed_comment(first.tutor)
+    assert first.trigger_transition(trigger: 'complete', by_user: first.tutor)
+    assert second.reload.complete?
+
+    standalone = first.project.task_for_task_definition(FactoryBot.create(:task_definition, unit: first.unit, outcome_count: 0))
+    standalone.add_discussed_comment(first.tutor)
+    standalone.add_status_comment(first.tutor, TaskStatus.discuss)
+    first.unit.update!(active: false)
+
+    rows = CSV.parse(first.unit.times_tasks_have_been_assessed, headers: true).index_by { |row| row['Task ID'].to_i }
+    columns = %w[ready_for_feedback complete discussed_in_class complete_manual ready_for_feedback_reached_tutor]
+    assert_equal %w[1 1 1 1 1], rows.fetch(first.id).values_at(*columns)
+    assert_equal %w[1 1], rows.fetch(standalone.id).values_at('discussed_in_class', 'discuss_manual')
+    mirrored = CSV.parse(second.unit.times_tasks_have_been_assessed, headers: true).first
+    assert_equal %w[0 0 0 0 0], mirrored.values_at(*columns)
+  end
+
+  def test_tutor_csv_counts_the_assessment_where_it_was_made_even_if_submitted_elsewhere
+    first, second = module_reporting_tasks
+    assert first.trigger_transition(trigger: 'ready_for_feedback', by_user: first.student)
+    assert second.reload.trigger_transition(trigger: 'complete', by_user: second.tutor)
+    assert_equal 1, first.reload.times_assessed
+    assert_equal 1, second.reload.times_assessed
+
+    assert_equal 0, CSV.parse(first.unit.tutor_assessment_csv, headers: true).first.fetch('Total Tasks Assessed').to_f
+    assert_equal 1, CSV.parse(second.unit.tutor_assessment_csv, headers: true).first.fetch('Total Tasks Assessed').to_f
+  end
+
+  def test_shared_overseer_run_matches_only_one_status_across_teaching_units
+    first, second = module_reporting_tasks
+    history = FactoryBot.create(:submission_history, task: first.shared_task)
+    FactoryBot.create(:overseer_assessment, submission_history: history, result_task_status: 'complete', status: :passed)
+    first.add_status_comment(first.tutor, TaskStatus.complete)
+    travel 2.minutes do
+      second.add_status_comment(second.tutor, TaskStatus.complete)
+      first.add_status_comment(first.tutor, TaskStatus.fix_and_resubmit)
+      first.add_text_comment(first.tutor, '**Automated comment**: Some tests did not pass.')
+    end
+
+    columns = %w[complete_automated complete_manual fix_and_resubmit_automated]
+    assert_equal %w[1 0 1], CSV.parse(first.unit.times_tasks_have_been_assessed, headers: true).first.values_at(*columns)
+    assert_equal %w[0 1 0], CSV.parse(second.unit.times_tasks_have_been_assessed, headers: true).first.values_at(*columns)
+  end
+
+  def test_weekly_summaries_attribute_shared_feedback_to_its_teaching_unit
+    first, second = module_reporting_tasks
+    student = first.student
+    tutor = first.tutor
+    travel_to(8.days.ago) { first.add_text_comment(tutor, 'Last week we covered branches.') }
+    first.add_text_comment(student, 'Which branch should I use?')
+    first.add_text_comment(tutor, 'Create a feature branch.')
+    first.add_discussed_comment(tutor)
+    first.task_engagements.create!(engagement: TaskStatus.ready_for_feedback.name, engagement_time: Time.current)
+    first.task_engagements.create!(engagement: TaskStatus.fix_and_resubmit.name, engagement_time: Time.current)
+
+    [first, second].each do |task|
+      unit = task.unit
+      convenor = unit.staff.find_by!(role: Role.convenor).user
+      [student, tutor, convenor].each do |recipient|
+        settings = NotificationSetting.for(recipient)
+        settings.update!(channels: settings.channels.merge('weekly_summary' => ['in_app']))
+      end
+      unit.create_weekly_summary_notifications({ week_start: 7.days.ago, week_end: 1.minute.from_now })
+      summaries = Notification.where(unit: unit, kind: 'weekly_summary').index_by(&:recipient_id)
+      student_data = summaries.fetch(student.id).weekly_summary_data
+      tutor_data = summaries.fetch(tutor.id).weekly_summary_data
+      convenor_data = summaries.fetch(convenor.id).weekly_summary_data
+      tutorial = convenor_data.fetch('tutorial_streams').sole.fetch('tutors').sole
+      assert_equal (task == first ? [2, 1, 2] : [0, 0, 0]), student_data.values_at('unit_comments', 'sent_comments', 'received_comments')
+      assert_equal (task == first ? [1, 1, 1] : [0, 0, 0]), tutor_data.values_at('sent_comments', 'received_comments', 'discussed_tasks')
+      assert_equal (task == first ? [3, 2, 1] : [0, 0, 0]), tutorial.values_at('total_comments', 'weekly_comments', 'weekly_discussions')
+      assert_equal (task == first ? [1, 1] : [0, 0]), tutorial.values_at('total_assessments', 'weekly_assessments')
+    end
+  end
+
   def test_overflow_claim_is_extended_only_by_the_claimants_feedback_in_that_teaching_unit
     student = FactoryBot.create(:user, :student)
     tutor = FactoryBot.create(:user, :tutor)
@@ -2470,6 +2548,21 @@ class LearningModulesApiTest < ActiveSupport::TestCase
   end
 
   private
+
+  def module_reporting_tasks
+    student = FactoryBot.create(:user, :student)
+    tutor = FactoryBot.create(:user, :tutor)
+    definition = create_module_task
+    Array.new(2) do
+      project = create_teaching_project(student, target_grade: 1)
+      unit = project.unit
+      stream = FactoryBot.create(:tutorial_stream, unit: unit)
+      tutorial = unit.tutorials.first
+      tutorial.update!(tutorial_stream: stream, unit_role: unit.employ_staff(tutor, Role.tutor))
+      project.enrol_in(tutorial)
+      project.task_for_task_definition(place_module_task(unit, definition, settings: placement_settings.merge(tutorial_stream: stream)))
+    end
+  end
 
   def scorm_teaching_tasks
     first = create_teaching_project(target_grade: 1)
