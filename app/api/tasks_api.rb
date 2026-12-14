@@ -345,7 +345,7 @@ class TasksApi < Grape::API
     task.add_checked_in_comment(current_user)
   end
 
-  desc 'Get the submission details of a task, indicating if it has a pdf to view'
+  desc 'Get submission details, including availability of the PDF and original files'
   params do
     requires :id, type: Integer, desc: 'The project id to locate'
     requires :task_definition_id, type: Integer, desc: 'The id of the task definition of the task to update in this project'
@@ -358,7 +358,6 @@ class TasksApi < Grape::API
     # check the user can put this task
     error!(error: 'You do not have permission to read submissions for this project.') unless authorise? current_user, project, :get_submission
 
-    # ensure there can be a pdf...
     needs_upload_docs = !task_definition.upload_requirements.empty?
 
     task = project.tasks.find_by(task_definition: task_definition)
@@ -368,12 +367,14 @@ class TasksApi < Grape::API
                # return the details as json
                {
                  has_pdf: task.has_pdf,
+                 has_submission_files: task.has_done_file?,
                  submission_date: task.submission_date,
                  processing_pdf: task.processing_pdf?
                }
              else
                {
                  has_pdf: false,
+                 has_submission_files: false,
                  processing_pdf: false
                }
              end
