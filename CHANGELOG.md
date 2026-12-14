@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.2.0-3](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-2...v11.2.0-3) (2026-12-14)
+
+
+### Features
+
+* include task prerequisites in unit task definitions ([e3c85ca](https://github.com/b0ink/doubtfire-deploy/commit/e3c85ca23cdc8106afa613ed9eb7132eced6918d))
+
+
+### Bug Fixes
+
+* track weekly target grade transitions by matching students across snapshots ([#829](https://github.com/b0ink/doubtfire-deploy/issues/829)) ([6f4436b](https://github.com/b0ink/doubtfire-deploy/commit/6f4436b08d37e519c37e345af8c76b51434e85e9))
+
 ## [11.2.0-2](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-1...v11.2.0-2) (2026-12-14)
 
 
