@@ -1,17 +1,22 @@
 class TutorialTimetable
-  def initialize(week_start:, unit: nil, viewer: nil)
+  def initialize(week_start:, unit: nil, viewer: nil, project: nil)
     @now = Time.current
     @week_start = (week_start || @now.to_date).beginning_of_week
-    @unit = unit
+    @project = project
+    @unit = project&.unit || unit
     @viewer = viewer
   end
 
   def entries
-    tutorials = Tutorial.joins(unit: :teaching_period)
-                        .where(units: { active: true })
-                        .where('teaching_periods.start_date <= :now AND teaching_periods.end_date >= :now', now: @now)
-                        .preload(:campus, unit: :teaching_period, unit_role: :user)
-    tutorials = tutorials.where(unit_id: @unit.id) if @unit
+    tutorials = if @project
+                  project_tutorials
+                else
+                  Tutorial.joins(unit: :teaching_period)
+                          .where(units: { active: true })
+                          .where('teaching_periods.start_date <= :now AND teaching_periods.end_date >= :now', now: @now)
+                end
+    tutorials = tutorials.where(unit_id: @unit.id) if @unit && !@project
+    tutorials = tutorials.preload(:campus, unit: :teaching_period, unit_role: :user)
 
     if @viewer
       tutorials = tutorials.preload(:tutorial_stream, room: { building_floor: :building })
@@ -25,6 +30,14 @@ class TutorialTimetable
 
   private
 
+  def project_tutorials
+    tutorials = @unit.tutorials
+    return tutorials unless @project.campus_id
+
+    tutorials.where(campus_id: [nil, @project.campus_id])
+             .or(tutorials.where(id: @project.tutorial_enrolments.select(:tutorial_id)))
+  end
+
   def entry(tutorial, student_counts)
     campus_timezone = tutorial.campus&.timezone.presence
     timezone = (ActiveSupport::TimeZone[campus_timezone] if campus_timezone) || Time.zone
@@ -36,7 +49,7 @@ class TutorialTimetable
       unitId: tutorial.unit_id,
       unitCode: tutorial.unit.code,
       unitName: tutorial.unit.name,
-      teachingPeriod: "#{teaching_period.period} #{teaching_period.year}",
+      teachingPeriod: teaching_period && "#{teaching_period.period} #{teaching_period.year}",
       abbreviation: tutorial.abbreviation,
       meetingDay: tutorial.meeting_day,
       meetingTime: tutorial.meeting_time,
@@ -66,7 +79,8 @@ class TutorialTimetable
     weekday = Date::DAYNAMES.index { |name| name[0, 3].casecmp?(day) }
     return unless weekday && tutorial.meeting_time.present?
 
-    timezone.parse("#{@week_start + ((weekday - 1) % 7)} #{tutorial.meeting_time}")
+    meeting_date = @week_start + ((weekday - 1) % 7)
+    timezone.parse("#{meeting_date} #{tutorial.meeting_time}")
   rescue ArgumentError
     nil
   end

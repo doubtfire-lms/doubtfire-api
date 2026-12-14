@@ -45,6 +45,21 @@ class ProjectsApi < Grape::API
     end
   end
 
+  desc 'Get the weekly tutorial timetable for a student project'
+  params do
+    requires :id, type: Integer, desc: 'The project ID'
+    optional :week_start, type: Date, desc: 'Any date in the week to place the tutorials in'
+  end
+  get '/projects/:id/tutorials/timetable' do
+    project = Project.find(params[:id])
+    unless authorise? current_user, project, :get
+      error!({ error: 'Not authorised to view the tutorial timetable for this project' }, 403)
+    end
+
+    timetable = TutorialTimetable.new(week_start: params[:week_start], project: project, viewer: current_user)
+    present timetable.entries, with: Grape::Presenters::Presenter
+  end
+
   desc 'Adjust special consideration days'
   params do
     requires :id, type: Integer, desc: 'The id of the project to adjust'
