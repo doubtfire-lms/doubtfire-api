@@ -77,7 +77,8 @@ class TaskDefinition < ApplicationRecord
   belongs_to :tutorial_stream, optional: true
   belongs_to :overseer_image, optional: true
 
-  has_many :tasks, dependent:  :destroy # Destroying a task definition will also nuke any instances
+  has_many :tasks, dependent: :destroy # Destroying a task definition will also nuke any instances
+  has_many :task_definition_skill_mappings, dependent: :destroy
   has_many :group_submissions, dependent: :destroy # Destroying a task definition will also nuke any group submissions
   has_many :learning_outcomes, as: :context, dependent: :destroy
   has_many :overseer_steps, -> { order(:sort_order) }, inverse_of: :task_definition, dependent: :destroy
@@ -105,6 +106,8 @@ class TaskDefinition < ApplicationRecord
   validates :max_quality_pts, numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 100, message: 'must be between 0 and 100' }
 
   validate :upload_requirements, :check_upload_requirements_format
+  validates :upload_requirements, presence: { message: 'must include a file to allow students to select skills' },
+                                  if: :allow_student_skill_selection?
   validate :submission_history_required_for_overseer
 
   validates :description, length: { maximum: 4095, allow_blank: true }
@@ -124,6 +127,10 @@ class TaskDefinition < ApplicationRecord
 
   include TaskDefinitionTiiModule
   include TaskDefinitionSimilarityModule
+
+  def student_skill_selection_enabled?
+    allow_student_skill_selection? && upload_requirements.present? && group_set_id.nil? && !staff_managed_task?
+  end
 
   def grade_due_date_overrides
     grade_due_dates.map do |override|
@@ -279,6 +286,12 @@ class TaskDefinition < ApplicationRecord
     end
 
     new_td.save!
+    active_mappings = task_definition_skill_mappings.joins(skill: :skill_framework)
+                                                    .where(skills: { archived: false }, skill_frameworks: { archived: false })
+    active_mappings.find_each do |mapping|
+      new_td.task_definition_skill_mappings.create!(skill: mapping.skill, skill_level: mapping.skill_level)
+    end
+
     overseer_steps.find_each do |step|
       new_td.overseer_steps.create!(
         step.attributes.except('id', 'task_definition_id', 'created_at', 'updated_at')
