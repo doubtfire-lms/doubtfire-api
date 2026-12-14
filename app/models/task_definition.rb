@@ -166,6 +166,7 @@ class TaskDefinition < ApplicationRecord
     self.target_grade = nil
     self.weighting = nil
     self.is_graded = false
+    self.allow_student_skill_selection = false
   end
 
   def update_module_placements
@@ -185,6 +186,10 @@ class TaskDefinition < ApplicationRecord
 
   def effective_discussion_prompts
     (module_task_definition || self).discussion_prompts
+  end
+
+  def effective_skill_mappings
+    (module_task_definition || self).task_definition_skill_mappings
   end
 
   def inherit_module_task_definition
@@ -375,13 +380,13 @@ class TaskDefinition < ApplicationRecord
     end
 
     new_td.save!
-    active_mappings = task_definition_skill_mappings.joins(skill: :skill_framework)
-                                                    .where(skills: { archived: false }, skill_frameworks: { archived: false })
-    active_mappings.find_each do |mapping|
-      new_td.task_definition_skill_mappings.create!(skill: mapping.skill, skill_level: mapping.skill_level)
-    end
-
     unless module_task_definition
+      active_mappings = task_definition_skill_mappings.joins(skill: :skill_framework)
+                                                      .where(skills: { archived: false }, skill_frameworks: { archived: false })
+      active_mappings.find_each do |mapping|
+        new_td.task_definition_skill_mappings.create!(skill: mapping.skill, skill_level: mapping.skill_level)
+      end
+
       overseer_steps.find_each do |step|
         new_td.overseer_steps.create!(
           step.attributes.except('id', 'task_definition_id', 'created_at', 'updated_at')

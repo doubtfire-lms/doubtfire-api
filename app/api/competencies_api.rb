@@ -122,7 +122,8 @@ class CompetenciesApi < Grape::API
     end
 
     def student_skill_suggestions(unit, user_id)
-      mapped = TaskDefinitionSkillMapping.where(task_definition: unit.task_definitions).distinct.pluck(:skill_id)
+      source_ids = unit.task_definitions.select('COALESCE(task_definitions.module_task_definition_id, task_definitions.id)')
+      mapped = TaskDefinitionSkillMapping.where(task_definition_id: source_ids).distinct.pluck(:skill_id)
       definition = unit.unit_definition
       return { unit_skill_ids: mapped, course_skill_ids: [] } unless definition
 
@@ -637,7 +638,7 @@ class CompetenciesApi < Grape::API
       error!({ error: 'Student skill claims are unavailable for this task.' }, 403)
     end
 
-    mappings = definition.task_definition_skill_mappings.includes(skill_level: :skill).to_a
+    mappings = definition.effective_skill_mappings.includes(skill_level: :skill).to_a
     task = project.tasks.find_by(task_definition: definition) || Task.new(project: project, task_definition: definition)
     previous_claims = task.skill_evidences.current.student_selected.map do |claim|
       {
@@ -660,7 +661,7 @@ class CompetenciesApi < Grape::API
     error!({ error: 'Not authorised to view task skills' }, 403) unless authorise?(current_user, unit, :get_unit)
 
     definition = unit.task_definitions.find(params[:task_definition_id])
-    definition.task_definition_skill_mappings.includes(skill_level: :skill).map { |row| requirement_data(row) }
+    required_skills_data(definition.effective_skill_mappings)
   end
 
   desc 'Replace staff-defined skill mappings for a task definition'
@@ -672,10 +673,12 @@ class CompetenciesApi < Grape::API
     error!({ error: 'Not authorised to edit task skills' }, 403) unless authorise?(current_user, unit, :add_task_def)
 
     definition = unit.task_definitions.find(params[:task_definition_id])
+    error!({ error: 'Task skills are managed in the learning module' }, 403) if definition.module_task_definition_id?
+
     TaskDefinition.transaction do
       replace_requirements!(definition, :task_definition_skill_mappings, params[:skill_level_ids])
     end
-    definition.task_definition_skill_mappings.includes(skill_level: :skill).map { |row| requirement_data(row) }
+    required_skills_data(definition.task_definition_skill_mappings)
   end
 
   desc 'Show submitted and endorsed skills across enrolled units for one user'
@@ -702,7 +705,8 @@ class CompetenciesApi < Grape::API
     project = Project.find(params[:project_id])
     error!({ error: 'Not authorised to view project skills' }, 403) unless authorise?(current_user, project, :get)
 
-    definitions = project.unit.task_definitions.includes(task_definition_skill_mappings: { skill_level: :skill })
+    mappings = { task_definition_skill_mappings: { skill_level: :skill } }
+    definitions = project.unit.task_definitions.preload(mappings, module_task_definition: mappings)
     tasks_by_definition = project.tasks.includes(skill_evidences: { skill_level: :skill }).index_by(&:task_definition_id)
     {
       unit_definition: project.unit.unit_definition && unit_definition_data(project.unit.unit_definition),

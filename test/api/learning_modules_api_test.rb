@@ -74,6 +74,102 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 1, dependent.target_grade
   end
 
+  def test_module_skill_mappings_are_editable_only_on_the_source_and_shared_by_all_placements
+    definition = create_module_task
+    convenor = FactoryBot.create(:user, :convenor)
+    definition.unit.employ_staff(convenor, Role.convenor)
+    first, second = Array.new(2) { place_module_task(create_empty_unit, definition) }
+    base, higher = module_skill_levels
+    source_url = "/api/units/#{definition.unit_id}/task_definitions/#{definition.id}/skill_mappings"
+    placement_url = "/api/units/#{first.unit_id}/task_definitions/#{first.id}/skill_mappings"
+
+    add_auth_header_for(user: convenor)
+    put_json source_url, { skill_level_ids: [base.id] }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [base.id], last_response_body.pluck('id')
+
+    add_auth_header_for(user: first.unit.main_convenor_user)
+    get placement_url
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal base.skill.name, last_response_body.sole.fetch('skill_name')
+    assert_equal base.id, last_response_body.sole.fetch('id')
+
+    [[higher.id], []].each do |ids|
+      put_json placement_url, { skill_level_ids: ids }
+      assert_equal 403, last_response.status, last_response.body
+    end
+    assert_equal base, definition.task_definition_skill_mappings.reload.sole.skill_level
+    assert_not first.task_definition_skill_mappings.build(skill: higher.skill, skill_level: higher).valid?
+
+    add_auth_header_for(user: convenor)
+    put_json source_url, { skill_level_ids: [higher.id] }
+    assert_equal 200, last_response.status, last_response.body
+    [first, second].each do |placement|
+      assert_empty placement.reload.task_definition_skill_mappings
+      assert_equal higher, placement.effective_skill_mappings.sole.skill_level
+    end
+
+    put_json source_url, { skill_level_ids: [] }
+    assert_equal 200, last_response.status, last_response.body
+    assert_empty first.reload.effective_skill_mappings
+  end
+
+  def test_module_skills_in_claim_options_and_progress_preserve_the_submitted_level_until_resubmission
+    definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    base, higher = module_skill_levels
+    mapping = definition.task_definition_skill_mappings.create!(skill: base.skill, skill_level: base)
+    project = create_teaching_project
+    placement = place_module_task(project.unit, definition)
+    placement.update!(allow_student_skill_selection: true)
+    path = "/api/projects/#{project.id}/task_def_id/#{placement.id}"
+    add_auth_header_for(user: project.student)
+
+    get "#{path}/skill_claim_options"
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [base.id], last_response_body.fetch('mappings').pluck('id')
+    assert_includes last_response_body.fetch('unit_skill_ids'), base.skill_id
+    assert_not_includes last_response_body.fetch('allowed_level_ids'), base.id
+    assert_includes last_response_body.fetch('allowed_level_ids'), higher.id
+
+    task = project.task_for_task_definition(placement)
+    task.create_submission_and_trigger_state_change(project.student)
+    original = task.skill_evidences.current.sole
+    assert_equal base, original.skill_level
+    assert_empty task.shared_task.skill_evidences
+    mapping.update!(skill_level: higher)
+
+    get "#{path}/submission_details"
+    assert_equal 200, last_response.status, last_response.body
+    details = last_response_body.fetch('skill_progress')
+    get "/api/projects/#{project.id}/skill_progress"
+    assert_equal 200, last_response.status, last_response.body
+    [details, last_response_body.fetch('tasks').sole].each do |progress|
+      assert_equal placement.id, progress.fetch('task_definition_id')
+      assert_equal [higher.id], progress.fetch('skills').pluck('id')
+      assert_equal [base.id], progress.fetch('evidence').pluck('id')
+    end
+
+    task.create_submission_and_trigger_state_change(project.student)
+    assert original.reload.superseded_at
+    assert_equal higher, task.skill_evidences.current.sole.skill_level
+  end
+
+  def test_batch_completion_does_not_apply_new_module_skills_to_an_earlier_unmapped_submission
+    project = create_teaching_project
+    definition = create_module_task
+    placement = place_module_task(project.unit, definition)
+    task = project.task_for_task_definition(placement)
+    assert task.trigger_transition(trigger: 'ready_for_feedback', by_user: project.student)
+    assert_empty task.skill_evidences
+
+    level = module_skill_levels.first
+    definition.task_definition_skill_mappings.create!(skill: level.skill, skill_level: level)
+    task.apply_batch_feedback!(by_user: project.unit.main_convenor_user, status: TaskStatus.complete, grade: nil, quality: 0, comment: '')
+
+    assert task.reload.complete?
+    assert_empty task.skill_evidences
+  end
+
   def test_student_skill_selection_is_set_per_module_placement
     definition = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
     unit = create_empty_unit
@@ -1419,6 +1515,12 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
   def submission_pdf
     Rack::Test::UploadedFile.new(Rails.root.join('test_files/submissions/1.2P.pdf'), 'application/pdf')
+  end
+
+  def module_skill_levels
+    framework = SkillFramework.create!(code: 'BRANCH', name: 'Version control', version: '1')
+    skill = framework.skills.create!(code: 'MERGE', name: 'Merge changes')
+    [skill.skill_levels.create!(rank: 1, name: 'Assist'), skill.skill_levels.create!(rank: 2, name: 'Apply')]
   end
 
   def create_module_task(**attributes)

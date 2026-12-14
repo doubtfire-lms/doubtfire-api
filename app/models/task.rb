@@ -1388,7 +1388,7 @@ class Task < ApplicationRecord
       raise SkillEvidence::InvalidClaim, 'Choose Ready for Feedback to change your skill claims.'
     end
 
-    mappings = task_definition.task_definition_skill_mappings.includes(:skill_level).to_h { |row| [row.skill_id, row.skill_level] }
+    mappings = task_definition.effective_skill_mappings.includes(:skill_level).to_h { |row| [row.skill_id, row.skill_level] }
     claims = @student_claims ? SkillEvidence.student_claims(@student_claims, mappings, project) : {}
     @student_claims = nil
     snapshot = mappings.transform_values { |level| { skill_level: level } }.merge(claims)
@@ -2541,8 +2541,13 @@ class Task < ApplicationRecord
   private
 
   def endorse_base_skills!(endorsed_at)
-    # A batch mark can be the first record of work for a task.
-    record_skill_evidence!(submission_date) if @applying_batch_feedback && !skill_evidences.exists?
+    if @applying_batch_feedback && !skill_evidences.exists?
+      # Only use today's module mappings if the batch mark is the first record of work.
+      return if shared_task_id? && !saved_change_to_submission_date?(from: nil)
+
+      record_skill_evidence!(submission_date)
+    end
+
     key = skill_evidences.current.pick(:submission_key)
     return unless key
 
@@ -2567,7 +2572,7 @@ class Task < ApplicationRecord
     base.each { |row| missing.delete(row.skill_level.skill_id) }
     return if missing.empty?
 
-    task_definition.task_definition_skill_mappings.where(skill_id: missing.keys).includes(:skill_level).find_each do |mapping|
+    task_definition.effective_skill_mappings.where(skill_id: missing.keys).includes(:skill_level).find_each do |mapping|
       claim = missing.fetch(mapping.skill_id)
       next if mapping.updated_at > claim.submitted_at || mapping.skill_level.rank >= claim.skill_level.rank
 
