@@ -386,6 +386,13 @@ class Task < ApplicationRecord
     end
   end
 
+  # Shared feedback is visible across units, but only counts as activity where it was posted.
+  def local_comments
+    return comments unless shared_task_id?
+
+    TaskComment.where(task_id: shared_task_id, commentable: self)
+  end
+
   def mark_comments_as_read(user, comments)
     latest_comment_by_task = {}
 
@@ -611,15 +618,9 @@ class Task < ApplicationRecord
   end
 
   # Submission access is granted once a tutor has approved a request.
-  def local_request_comments
-    return comments unless shared_task
-
-    shared_task.comments.where(commentable: self)
-  end
-
   def submission_access_granted?
-    local_request_comments.where(type: 'SubmissionComment', submission_granted: true)
-                          .where.not(submission_assessed_at: nil).exists?
+    local_comments.where(type: 'SubmissionComment', submission_granted: true)
+                  .where.not(submission_assessed_at: nil).exists?
   end
 
   # Submissions open on the configured date, or earlier with tutor approval.
@@ -646,7 +647,7 @@ class Task < ApplicationRecord
     prerequisite_error = unmet_prerequisite_error
     return prerequisite_error if prerequisite_error
     return 'Submissions are already open for this task.' if submission_open?
-    if local_request_comments.where(type: 'SubmissionComment', submission_assessed_at: nil).exists?
+    if local_comments.where(type: 'SubmissionComment', submission_assessed_at: nil).exists?
       return 'A submission access request is already awaiting assessment.'
     end
 
@@ -873,22 +874,10 @@ class Task < ApplicationRecord
     return nil unless claim
 
     threshold = 30.minutes.ago
-    unit = project.unit
+    return claim if claim.created_at >= threshold
 
-    # Find latest comment made by the claiming unit role (on this task)
-    latest_by_claimer =
-      comments
-      .where('task_comments.created_at > ?', claim.created_at)
-      .includes(:user)
-      .select { |c| unit.unit_role_for(c.user)&.id == claim.claimed_by_unit_role_id }
-      .max_by(&:created_at)
-
-    # If they've commented, use that as the activity timer; otherwise fall back to claim time
-    last_activity_at = latest_by_claimer&.created_at || claim.created_at
-
-    return nil if last_activity_at < threshold
-
-    claim
+    claimant_id = claim.claimed_by_unit_role&.user_id
+    claim if claimant_id && local_comments.exists?(user_id: claimant_id, created_at: threshold..)
   end
 
   def transition_assignment_allowed?(by_user, role, system_transition, status:)

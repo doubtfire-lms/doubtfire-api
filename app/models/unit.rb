@@ -3213,7 +3213,7 @@ class Unit < ApplicationRecord
     unit_role_id  = unit_role_for(user)&.id
 
     tasks = student_tasks
-              .includes(:comments, :overflow_task_claim)
+              .includes(overflow_task_claim: :claimed_by_unit_role)
               .where(projects: { unit_id: id })
               .joins(:task_definition)
               .where(tasks: { task_status_id: TaskStatus.ready_for_feedback.id })

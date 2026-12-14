@@ -2390,6 +2390,37 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_not definition.unit.projects.exists?(user: project.student)
   end
 
+  def test_overflow_claim_is_extended_only_by_the_claimants_feedback_in_that_teaching_unit
+    student = FactoryBot.create(:user, :student)
+    tutor = FactoryBot.create(:user, :tutor)
+    definition = create_module_task
+    first, second = Array.new(2) do
+      project = create_teaching_project(student, target_grade: 1)
+      role = project.unit.employ_staff(tutor, Role.tutor)
+      task = project.task_for_task_definition(place_module_task(project.unit, definition))
+      OverflowTaskClaim.create!(task: task, claimed_by_unit_role: role, created_at: 31.minutes.ago)
+      task
+    end
+    assert_equal first.shared_task_id, second.shared_task_id
+
+    feedback = travel_to(6.minutes.ago) { first.add_text_comment(tutor, 'Please explain the merge conflict.') }
+    assert_equal first.shared_task_id, feedback.task_id
+    second.add_text_comment(second.unit.main_convenor_user, 'Please include the commit history.')
+    assert_nil second.reload.active_overflow_task_claim
+
+    other_tutor = FactoryBot.create(:user, :tutor)
+    first.unit.employ_staff(other_tutor, Role.tutor).update!(can_mark_overflow_tasks: true)
+    endpoint = "/api/projects/#{first.project_id}/task_def_id/#{first.task_definition_id}/claim_overflow_task"
+    add_auth_header_for(user: other_tutor)
+    post endpoint
+    assert_equal 409, last_response.status, last_response.body
+
+    travel 25.minutes do
+      post endpoint
+      assert_equal 201, last_response.status, last_response.body
+    end
+  end
+
   def test_moderation_uses_only_feedback_from_the_originating_teaching_task
     student = FactoryBot.create(:user, :student)
     tutor = FactoryBot.create(:user, :tutor)
