@@ -544,11 +544,149 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_includes other.errors[:assess_in_portfolio_only], 'cannot be enabled for learning module tasks'
 
     placement = place_module_task(create_empty_unit, definition)
-    row = { target_grade: placement.target_grade, weighting: placement.weighting, assess_in_portfolio_only: 'Yes' }
-    result, _, error = placement.update_module_placement_from_csv(row, nil, {})
-    assert_nil result
-    assert_includes error, 'cannot be enabled for learning module tasks'
+    rows = CSV.parse(placement.unit.task_definitions_csv, headers: true)
+    rows[0]['assess_in_portfolio_only'] = 'Yes'
+    result = import_task_csv(placement.unit, rows.to_csv)
+    assert_includes result[:errors].sole[:message], 'cannot be enabled for learning module tasks'
     assert_not placement.reload.assess_in_portfolio_only?
+  end
+
+  def test_teaching_unit_csv_keeps_module_links_local_settings_and_shared_progress
+    original = create_teaching_project(target_grade: 1)
+    destination = create_teaching_project(original.student, target_grade: 1)
+    source = create_module_task(description: 'Create a commit.', upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    prompt = source.discussion_prompts.create!(content: 'Explain your commit.', priority: 2)
+    placement = place_module_task(original.unit, source)
+    placement.update!(weighting: 7, allow_student_skill_selection: true, submission_opens_on: original.unit.start_date.to_date + 1.week)
+    placement.grade_due_dates.create!(target_grade: 2, target_due_date: original.unit.start_date + 4.weeks)
+    task = original.task_for_task_definition(placement)
+    task.update!(task_status: TaskStatus.complete)
+    local = FactoryBot.create(:task_definition, unit: original.unit, abbreviation: 'LOCAL', outcome_count: 0)
+
+    rows = CSV.parse(original.unit.task_definitions_csv, headers: true)
+    row = rows.find { |entry| entry['abbreviation'] == placement.abbreviation }
+    assert_equal source.unit_id.to_s, row['module_unit_id']
+    assert_equal source.id.to_s, row['module_task_definition_id']
+    row['description'] = 'Outdated content'
+    row['discussion_prompts'] = '[]'
+    row['upload_requirements'] = '[]'
+    result = import_task_csv(destination.unit, rows.to_csv)
+    assert_empty result[:errors], result
+    assert_nil destination.unit.task_definitions.find_by!(abbreviation: local.abbreviation).module_task_definition_id
+    imported = destination.unit.task_definitions.find_by!(module_task_definition: source)
+    assert_equal placement.weighting, imported.weighting
+    assert_equal placement.target_grade, imported.target_grade
+    assert_equal destination.unit.start_date.to_date + 1.week, imported.submission_opens_on
+    assert_equal destination.unit.start_date.to_date + 4.weeks, imported.grade_due_dates.sole.target_due_date.to_date
+    assert_predicate imported, :allow_student_skill_selection?
+    assert_equal source.upload_requirements, imported.upload_requirements
+    assert_equal source.description, imported.description
+    assert_empty imported.discussion_prompts
+    assert_equal prompt, imported.effective_discussion_prompts.sole
+    BackfillModuleTasksJob.drain
+    linked = destination.tasks.find_by!(task_definition: imported)
+    assert_equal task.shared_task_id, linked.shared_task_id
+    assert_equal TaskStatus.complete, linked.task_status
+
+    row['weighting'] = '9'
+    assert_empty import_task_csv(destination.unit, rows.to_csv)[:errors]
+    assert_equal 9, imported.reload.weighting
+    assert_equal 2, destination.unit.task_definitions.count
+    assert_equal 7, placement.reload.weighting
+  end
+
+  def test_csv_import_resolves_module_prerequisites_even_when_the_dependent_row_comes_first
+    prerequisite = create_module_task
+    dependent = create_dependent_module_task(prerequisite, TaskStatus.discuss)
+    original = create_empty_unit
+    activity = FactoryBot.create(:activity_type)
+    original.add_tutorial_stream('Workshop', 'WS', activity)
+    placement = place_module_task(original, dependent)
+    required = placement.task_prerequisites.sole.prerequisite
+    required.update!(weighting: 8)
+    rows = CSV.parse(TaskDefinition.to_csv(original, [placement, required]), headers: true)
+    rows[0]['task_prerequisites'] = '[]'
+
+    destination = create_empty_unit
+    destination.add_tutorial_stream('Lab', 'LAB', activity)
+    workshop = destination.add_tutorial_stream('Workshop', 'WS', activity)
+    result = import_task_csv(destination, rows.to_csv)
+    assert_empty result[:errors], result
+    assert_equal 2, destination.task_definitions.count
+    imported = destination.task_definitions.find_by!(module_task_definition: dependent)
+    assert_equal workshop, imported.tutorial_stream
+    requirement = imported.task_prerequisites.sole
+    assert_equal TaskStatus.discuss.id, requirement.task_status_id
+    assert_equal prerequisite, requirement.prerequisite.module_task_definition
+    assert_equal 8, requirement.prerequisite.weighting
+  end
+
+  def test_module_csv_uses_the_destination_defaults_and_cannot_be_uploaded_into_a_module
+    source = create_module_task
+    dependent = create_dependent_module_task(source, TaskStatus.complete)
+    destination = create_empty_unit
+    convenor = destination.main_convenor_user
+    source.unit.employ_staff(convenor, Role.convenor)
+    add_auth_header_for(user: convenor)
+    get '/api/csv/task_definitions', { unit_id: source.unit_id }
+    assert_equal 200, last_response.status, last_response.body
+    csv = last_response.body
+    Tempfile.create(['module-tasks', '.csv']) do |file|
+      file.write(csv)
+      file.flush
+      post '/api/csv/task_definitions', { unit_id: destination.id, file: Rack::Test::UploadedFile.new(file.path, 'text/csv') }
+      assert_equal 201, last_response.status, last_response.body
+      assert_empty last_response_body.fetch('errors')
+      imported = destination.task_definitions.find_by!(module_task_definition: dependent)
+      assert_equal destination.start_date.to_date, imported.start_date.to_date
+      assert_equal destination.end_date.to_date, imported.target_date.to_date
+      assert_equal destination.grade_values.first, imported.target_grade
+      assert_equal source, imported.task_prerequisites.sole.prerequisite.module_task_definition
+
+      post '/api/csv/task_definitions', { unit_id: source.unit_id, file: Rack::Test::UploadedFile.new(file.path, 'text/csv') }
+      assert_equal 422, last_response.status, last_response.body
+      assert_equal source, dependent.task_prerequisites.reload.sole.prerequisite
+    end
+  end
+
+  def test_csv_import_never_converts_a_conflicting_task_or_falls_back_to_a_standalone_copy
+    source = create_module_task
+    placement = place_module_task(create_empty_unit, source)
+    rows = CSV.parse(placement.unit.task_definitions_csv, headers: true)
+    destination = create_empty_unit
+    local = FactoryBot.create(:task_definition, unit: destination, abbreviation: source.abbreviation, target_grade: 1, outcome_count: 0)
+    required = FactoryBot.create(:task_definition, unit: destination, target_grade: 0, outcome_count: 0)
+    requirement = local.task_prerequisites.create!(prerequisite: required, task_status_id: TaskStatus.complete.id)
+    result = import_task_csv(destination, rows.to_csv)
+    assert_equal 1, result[:errors].size
+    assert_nil local.reload.module_task_definition_id
+    assert_equal requirement, local.task_prerequisites.sole
+
+    empty = create_empty_unit
+    ["#{source.id}invalid", local.id, placement.id, -1].each do |invalid_id|
+      rows[0]['module_task_definition_id'] = invalid_id
+      assert_equal 1, import_task_csv(empty, rows.to_csv)[:errors].size
+    end
+    rows[0]['module_task_definition_id'] = source.id
+    rows[0]['module_unit_id'] = destination.id
+    assert_equal 1, import_task_csv(empty, rows.to_csv)[:errors].size
+    assert_empty empty.task_definitions
+  end
+
+  def test_legacy_task_csv_can_still_update_an_existing_module_placement
+    source = create_module_task
+    placement = place_module_task(create_empty_unit, source)
+    placement.update!(submission_opens_on: Date.current)
+    rows = CSV.parse(placement.unit.task_definitions_csv, headers: true)
+    %w[module_unit_id module_task_definition_id submission_opens_week submission_opens_day allow_student_skill_selection].each do |column|
+      rows.delete(column)
+    end
+    rows[0]['weighting'] = '6'
+    result = import_task_csv(placement.unit, rows.to_csv)
+    assert_empty result[:errors], result
+    assert_equal source, placement.reload.module_task_definition
+    assert_equal 6, placement.weighting
+    assert_equal Date.current, placement.submission_opens_on
   end
 
   def test_student_skill_selection_is_set_per_module_placement
@@ -2049,6 +2187,14 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
   def create_empty_unit
     FactoryBot.create(:unit, with_students: false, task_count: 0, outcome_count: 0)
+  end
+
+  def import_task_csv(unit, csv)
+    Tempfile.create(['task-definitions', '.csv']) do |file|
+      file.write(csv)
+      file.flush
+      unit.import_tasks_from_csv(file.path)
+    end
   end
 
   def create_teaching_project(student = FactoryBot.create(:user, :student), target_grade: nil)

@@ -96,15 +96,7 @@ class LearningModulesApi < Grape::API
   post '/units/:unit_id/module_task_definitions' do
     unit = teaching_unit_for_placement
     definitions = module_task_definitions.find(params[:task_definition_ids].uniq)
-    target_date = unit.end_date&.to_date || 2.weeks.from_now.to_date
-    settings = {
-      target_grade: unit.grade_values.first,
-      weighting: 4,
-      start_date: unit.start_date&.to_date || Date.current,
-      target_date: target_date,
-      due_date: target_date
-    }
-    placements = ModuleTaskPlacement.add_all!(unit: unit, definitions: definitions, settings: settings)
+    placements = ModuleTaskPlacement.add_all!(unit: unit, definitions: definitions, settings: ModuleTaskPlacement.default_settings(unit))
     present placements, with: Entities::TaskDefinitionEntity, my_role: unit.role_for(current_user)
   end
 end

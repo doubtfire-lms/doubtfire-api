@@ -299,6 +299,7 @@ class TaskDefinitionsApi < Grape::API
     unless authorise? current_user, unit, :upload_csv
       error!({ error: 'Not authorised to upload CSV of tasks' }, 403)
     end
+    error!({ error: 'A learning module cannot import tasks' }, 422) if unit.learning_module?
 
     if params[:file].blank?
       error!({ error: 'No file uploaded' }, 403)

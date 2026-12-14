@@ -2000,11 +2000,7 @@ class Unit < ApplicationRecord
           next
         end
 
-        existing_task_definition = task_definitions.find_by(abbreviation: row[:abbreviation]&.strip)
-        existing_task_definition ||= task_definitions.find_by(name: row[:name]&.strip)
-        existing_task_definition&.task_prerequisites&.destroy_all unless existing_task_definition&.module_task_definition_id
-
-        task_definition, new_task, message = TaskDefinition.task_def_for_csv_row(self, row)
+        task_definition, _, message = TaskDefinition.task_def_for_csv_row(self, row)
 
         if task_definition.nil?
           errors << { row: row, message: message }

@@ -1,4 +1,15 @@
 class ModuleTaskPlacement
+  def self.default_settings(unit)
+    target_date = unit.end_date&.to_date || 2.weeks.from_now.to_date
+    {
+      target_grade: unit.grade_values.first,
+      weighting: 4,
+      start_date: unit.start_date&.to_date || Date.current,
+      target_date: target_date,
+      due_date: target_date
+    }
+  end
+
   def self.add!(unit:, definition:, settings:, retry_existing: true)
     add_all!(unit: unit, definitions: [definition], settings: settings, retry_existing: retry_existing).first
   end

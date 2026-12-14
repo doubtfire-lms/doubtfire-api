@@ -594,18 +594,14 @@ class TaskDefinition < ApplicationRecord
 
   def self.to_csv(unit, task_definitions)
     grade_columns = grade_override_csv_columns(unit)
-    columns = required_csv_columns.dup
+    columns = csv_columns
     columns.insert(columns.index(:due_day) + 1, *grade_columns)
-    # overseer_steps goes last as its JSON is too large to read inline
-    columns << :overseer_steps
 
-    CSV.generate() do |csv|
+    CSV.generate do |csv|
       csv << columns
       task_definitions.each do |task_definition|
-        values = required_csv_columns.zip(task_definition.to_csv_row).to_h
-                                     .merge(grade_columns.zip(task_definition.grade_override_csv_values).to_h)
-                                     .merge(overseer_steps: task_definition.overseer_steps_csv_value)
-        csv << columns.map { |col| values[col] }
+        values = task_definition.csv_values.merge(grade_columns.zip(task_definition.grade_override_csv_values).to_h)
+        csv << values.values_at(*columns)
       end
     end
   end
@@ -758,37 +754,25 @@ class TaskDefinition < ApplicationRecord
     end
   end
 
-  def to_csv_row
-    TaskDefinition.csv_columns
-                  .reject { |col| [:start_week, :start_day, :target_week, :target_day, :due_week, :due_day, :upload_requirements, :group_set, :tutorial_stream, :assess_in_portfolio_only, :task_prerequisites, :discussion_prompts, :overseer_steps].include? col}
-                  .map { |column| attributes[column.to_s] } +
-      [
-        group_set.nil? ? "" : group_set.name,
-        upload_requirements.to_json,
-        start_week,
-        start_day,
-        target_week,
-        target_day,
-        due_week,
-        due_day,
-        tutorial_stream.presence&.abbreviation,
-        assess_in_portfolio_only,
-        task_prerequisites.map do |tp|
-          prereq = TaskDefinition.find(tp.prerequisite_id)
-          {
-            abbreviation: prereq.abbreviation,
-            task_status_id: tp.task_status_id
-          }
-        end.to_json,
-        effective_discussion_prompts.map do |prompt|
-        {
-          content: prompt.content,
-          priority: prompt.priority
-        }
-        end.to_json
-      ]
-    # [target_date.strftime('%d-%m-%Y')] +
-    # [ self['due_date'].nil? ? '' : due_date.strftime('%d-%m-%Y')]
+  def csv_values
+    source = module_source? ? self : module_task_definition
+    attributes.symbolize_keys.merge(
+      module_unit_id: source&.unit_id,
+      module_task_definition_id: module_task_definition_id || source&.id,
+      group_set: group_set&.name.to_s,
+      upload_requirements: upload_requirements.to_json,
+      start_week: start_week, start_day: start_day,
+      target_week: target_week, target_day: target_day,
+      due_week: due_week, due_day: due_day,
+      submission_opens_week: unit.week_number(submission_opens_on&.in_time_zone),
+      submission_opens_day: submission_opens_on&.strftime('%a'),
+      tutorial_stream: tutorial_stream&.abbreviation,
+      task_prerequisites: task_prerequisites.map do |requirement|
+        { abbreviation: requirement.prerequisite.abbreviation, task_status_id: requirement.task_status_id }
+      end.to_json,
+      discussion_prompts: effective_discussion_prompts.map { |prompt| prompt.slice(:content, :priority) }.to_json,
+      overseer_steps: overseer_steps_csv_value
+    )
   end
 
   def overseer_steps_csv_value
@@ -819,81 +803,112 @@ class TaskDefinition < ApplicationRecord
   end
 
   def self.csv_columns
-    [:name, :abbreviation, :description, :weighting, :target_grade, :restrict_status_updates,
+    [:name, :abbreviation, :module_unit_id, :module_task_definition_id, :description, :weighting, :target_grade, :restrict_status_updates,
      :staff_managed_task, :requires_discussion, :lock_assessments_to_tutorial_stream, :max_quality_pts,
      :is_graded, :plagiarism_warn_pct, :scorm_enabled, :scorm_allow_review, :scorm_bypass_test, :scorm_time_delay_enabled,
      :scorm_attempt_limit, :group_set, :upload_requirements, :start_week, :start_day, :target_week, :target_day,
-     :due_week, :due_day, :tutorial_stream, :assess_in_portfolio_only, :task_prerequisites, :discussion_prompts, :overseer_steps]
+     :due_week, :due_day, :submission_opens_week, :submission_opens_day, :tutorial_stream, :allow_student_skill_selection,
+     :assess_in_portfolio_only, :task_prerequisites, :discussion_prompts, :overseer_steps]
   end
 
   def self.required_csv_columns
-    csv_columns - [:overseer_steps]
+    csv_columns - %i[module_unit_id module_task_definition_id submission_opens_week submission_opens_day allow_student_skill_selection overseer_steps]
   end
 
   def self.csv_boolean(value)
     %w(Yes y Y yes true TRUE 1).include? value.to_s.strip
   end
 
-  def self.task_def_for_csv_row(unit, row)
-    return [nil, false, 'Abbreviation and name cannot be empty.'] if row[:abbreviation].nil? || row[:name].nil? || row[:abbreviation].empty? || row[:name].empty?
+  def self.teaching_settings_for_csv_row(unit, row)
+    settings = {
+      target_grade: row[:target_grade].to_i,
+      weighting: row[:weighting].to_i,
+      assess_in_portfolio_only: csv_boolean(row[:assess_in_portfolio_only]),
+      due_date: unit.date_for_week_and_day(row[:due_week].to_i, row[:due_day].to_s.strip)
+    }
+    %i[start target].each do |key|
+      date = unit.date_for_week_and_day(row[:"#{key}_week"].to_i, row[:"#{key}_day"].to_s.strip)
+      return [nil, "Unable to determine #{key} date -- need week number and day, e.g. 'Wed'"] unless date
 
-    new_task = false
+      settings[:"#{key}_date"] = date
+    end
+
+    if row.header?(:submission_opens_week) || row.header?(:submission_opens_day)
+      week = row[:submission_opens_week].to_s.strip
+      day = row[:submission_opens_day].to_s.strip
+      unless week.empty? && day.empty?
+        opens_on = unit.date_for_week_and_day(week.to_i, day) if week.match?(/\A-?\d+\z/)
+        return [nil, 'Unable to determine submission opening date'] unless opens_on
+      end
+      settings[:submission_opens_on] = opens_on
+    end
+    settings[:allow_student_skill_selection] = csv_boolean(row[:allow_student_skill_selection]) if row.header?(:allow_student_skill_selection)
+
+    if row[:tutorial_stream].present?
+      stream = unit.tutorial_streams.find_by('abbreviation = :name OR name = :name', name: row[:tutorial_stream].strip)
+      return [nil, "Unknown tutorial stream '#{row[:tutorial_stream]}'"] if stream.nil? && unit.tutorial_streams.exists?
+
+      settings[:tutorial_stream] = stream
+    end
+    [settings, nil]
+  end
+
+  def self.task_def_for_csv_row(unit, row)
+    return [nil, false, 'A learning module cannot import tasks.'] if unit.learning_module?
+    return [nil, false, 'Abbreviation and name cannot be empty.'] if row[:abbreviation].blank? || row[:name].blank?
+
     abbreviation = row[:abbreviation].strip
     name = row[:name].strip
-    tutorial_stream = unit.tutorial_streams.find_by('abbreviation = :name OR name = :name', name: "#{row[:tutorial_stream]}".strip)
-    target_date = unit.date_for_week_and_day row[:target_week].to_i, "#{row[:target_day]}".strip
-    return [nil, false, "Unable to determine target date for #{abbreviation} -- need week number, and day short text eg. 'Wed'"] if target_date.nil?
+    if row[:module_task_definition_id].present? || row[:module_unit_id].present?
+      source_id = row[:module_task_definition_id].to_s.strip
+      source = find_by(id: source_id) if source_id.match?(/\A[1-9]\d*\z/)
+      unless source&.module_source? && (row[:module_unit_id].blank? || source.unit_id.to_s == row[:module_unit_id].strip)
+        return [nil, false, "Invalid learning module or source task definition for #{abbreviation}."]
+      end
 
-    start_date = unit.date_for_week_and_day row[:start_week].to_i, "#{row[:start_day]}".strip
-    return [nil, false, "Unable to determine start date for #{abbreviation} -- need week number, and day short text eg. 'Wed'"] if start_date.nil?
+      # A CSV exported directly from a module has no teaching dates or grading settings.
+      if %i[start_week start_day target_week target_day target_grade weighting].all? { |column| row[column].blank? }
+        placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: ModuleTaskPlacement.default_settings(unit))
+        return [placement, placement.previously_new_record?, "Linked module task #{placement.abbreviation}."]
+      end
+    else
+      # Older CSVs can update a placement already in this unit. Only an explicit source ID can create one.
+      result = unit.task_definitions.find_by(abbreviation: abbreviation) || unit.task_definitions.find_by(name: name)
+      source = result&.module_task_definition
+      return [nil, false, "Missing module source for #{abbreviation}."] if result&.module_task_definition_id && !source
+    end
 
-    due_date = unit.date_for_week_and_day row[:due_week].to_i, "#{row[:due_day]}".strip
-
+    settings, settings_error = teaching_settings_for_csv_row(unit, row)
+    return [nil, false, "#{settings_error} for #{abbreviation}"] if settings_error
     grade_overrides, override_error = grade_overrides_for_csv_row(unit, row)
     return [nil, false, "#{override_error} for #{abbreviation}"] if override_error
+    return import_module_placement_from_csv(unit, source, settings, grade_overrides) if source
 
-    result = unit.task_definitions.find_by(abbreviation: abbreviation) || unit.task_definitions.find_by(name: name)
+    new_task = result.nil?
+    result&.task_prerequisites&.destroy_all
 
-    if result&.module_task_definition_id
-      return result.update_module_placement_from_csv(
-        row,
-        tutorial_stream,
-        grade_overrides,
-        start_date: start_date,
-        target_date: target_date,
-        due_date: due_date
-      )
-    end
-
-    if result.nil?
+    if new_task
       # Remember creation triggers project task updates... so need correct weight
-      result = TaskDefinition.find_or_create_by(unit_id: unit.id, tutorial_stream: tutorial_stream, name: name, abbreviation: abbreviation) do |td|
-        td.target_date = target_date
-        td.start_date = start_date
-        td.weighting = row[:weighting].to_i
+      result = TaskDefinition.find_or_create_by(unit_id: unit.id, tutorial_stream: settings[:tutorial_stream], name: name, abbreviation: abbreviation) do |td|
+        td.assign_attributes(settings.slice(:target_date, :start_date, :weighting))
       end
-      new_task = true
     end
 
+    result.assign_attributes(settings)
     result.name                        = name
     result.unit_id                     = unit.id
     result.abbreviation                = abbreviation
     result.description                 = "#{row[:description]}".strip
-    result.weighting                   = row[:weighting].to_i
-    result.target_grade                = row[:target_grade].to_i
     result.restrict_status_updates     = csv_boolean(row[:restrict_status_updates])
     result.staff_managed_task          = csv_boolean(row[:staff_managed_task])
     result.requires_discussion         = csv_boolean(row[:requires_discussion])
     result.lock_assessments_to_tutorial_stream = csv_boolean(row[:lock_assessments_to_tutorial_stream])
     result.max_quality_pts             = row[:max_quality_pts].to_i
     result.is_graded                   = csv_boolean(row[:is_graded])
-    result.start_date                  = start_date
-    result.target_date                 = target_date
     unless row[:upload_requirements].nil?
       upload_requirements = JSON.parse(row[:upload_requirements])
       result.upload_requirements = normalize_upload_requirement_keys(upload_requirements)
     end
-    result.due_date                    = due_date
 
     result.scorm_enabled               = csv_boolean(row[:scorm_enabled])
     result.scorm_allow_review          = csv_boolean(row[:scorm_allow_review])
@@ -907,14 +922,8 @@ class TaskDefinition < ApplicationRecord
       result.group_set = unit.group_sets.where(name: row[:group_set]).first
     end
 
-    if row[:tutorial_stream].present?
-      result.tutorial_stream = unit.tutorial_streams.where(abbreviation: row[:tutorial_stream]).first
-    end
-
     import_discussion_prompts_from_csv_row(result, row)
     import_overseer_steps_from_csv_row(result, row)
-
-    result.assess_in_portfolio_only = csv_boolean(row[:assess_in_portfolio_only])
 
     if result.valid? && (row[:group_set].blank? || result.group_set.present?)
       begin
@@ -938,14 +947,15 @@ class TaskDefinition < ApplicationRecord
     [result, new_task, new_task ? "Added new task definition #{result.abbreviation}." : "Updated existing task #{result.abbreviation}"]
   end
 
-  def update_module_placement_from_csv(row, stream, grade_overrides, **dates)
-    settings = dates.merge(target_grade: row[:target_grade].to_i, weighting: row[:weighting].to_i)
-    settings[:assess_in_portfolio_only] = self.class.csv_boolean(row[:assess_in_portfolio_only])
-    settings[:tutorial_stream] = stream if row[:tutorial_stream].present?
-    return [nil, false, errors.full_messages.to_sentence] unless update(settings)
-
-    apply_grade_overrides(grade_overrides)
-    [self, false, "Updated unit settings for module task #{abbreviation}."]
+  def self.import_module_placement_from_csv(unit, source, settings, grade_overrides)
+    transaction(requires_new: true) do
+      placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: settings)
+      added = placement.previously_new_record?
+      # A dependent row may have already created this prerequisite with its own dates.
+      placement.update!(settings) unless added
+      placement.apply_grade_overrides(grade_overrides)
+      [placement, added, "#{added ? 'Added' : 'Updated'} module task #{placement.abbreviation}."]
+    end
   end
 
   def apply_grade_overrides(grade_overrides)
