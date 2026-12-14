@@ -826,6 +826,60 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
   end
 
+  def test_explicit_portfolio_uploads_are_rejected_before_creating_module_work
+    project = create_teaching_project(target_grade: 1)
+    source = create_module_task(upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    placement = place_module_task(project.unit, source)
+    url = "/api/projects/#{project.id}/task_def_id/#{placement.id}/submission"
+
+    [[project.student, 'assess_in_portfolio'], [project.unit.main_convenor_user, '"assess_in_portfolio"']].each do |user, trigger|
+      add_auth_header_for(user: user)
+      assert_no_difference ['Task.count', 'TaskComment.count', 'TaskSubmission.count', 'AcceptSubmissionJob.jobs.size'] do
+        post url, { file0: submission_pdf, trigger: trigger, comment: 'Check my work' }
+        assert_equal 403, last_response.status, last_response.body
+        assert_match(/Learning module tasks/, last_response_body.fetch('error'))
+      end
+    end
+  end
+
+  def test_manual_portfolio_status_cannot_requeue_module_work_in_another_unit
+    student = FactoryBot.create(:user, :student)
+    source = create_module_task
+    task, other = Array.new(2) do
+      project = create_teaching_project(student, target_grade: 1)
+      project.task_for_task_definition(place_module_task(project.unit, source))
+    end
+    tutor = task.unit.main_convenor_user
+    assert task.trigger_transition(trigger: 'ready_for_feedback', by_user: student)
+    assert task.trigger_transition(trigger: 'fix', by_user: tutor)
+    url = "/api/projects/#{task.project_id}/task_def_id/#{task.task_definition_id}"
+
+    [[student, 'aip'], [tutor, 'assess_in_portfolio'], [tutor, 'Assess in Portfolio']].each do |user, trigger|
+      add_auth_header_for(user: user)
+      assert_no_difference ['TaskComment.count', 'TaskSubmission.count'] do
+        put_json url, { trigger: trigger }
+        assert_equal 403, last_response.status, last_response.body
+      end
+    end
+    [task, task.shared_task, other].each do |record|
+      assert_equal TaskStatus.fix_and_resubmit, record.reload.task_status
+    end
+  end
+
+  def test_local_portfolio_only_tasks_still_accept_explicit_portfolio_uploads
+    project = create_teaching_project
+    definition = FactoryBot.create(:task_definition, unit: project.unit, outcome_count: 0, assess_in_portfolio_only: true,
+                                                     upload_requirements: [{ 'key' => 'file0', 'name' => 'Answer', 'type' => 'document' }])
+    task = project.task_for_task_definition(definition)
+    add_auth_header_for(user: project.student)
+
+    post "/api/projects/#{project.id}/task_def_id/#{definition.id}/submission", { file0: submission_pdf, trigger: 'assess_in_portfolio' }
+    assert_equal 201, last_response.status, last_response.body
+    assert_equal TaskStatus.assess_in_portfolio, task.reload.task_status
+  ensure
+    FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
+  end
+
   def test_a_module_with_only_above_target_tasks_is_hidden
     project = create_teaching_project
     unit = project.unit

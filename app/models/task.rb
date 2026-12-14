@@ -932,6 +932,12 @@ class Task < ApplicationRecord
     return nil if role.nil?
 
     status = TaskStatus.status_for_name(trigger)
+    # Late submissions can still receive this status automatically in ModuleTaskSync.
+    if status == TaskStatus.assess_in_portfolio && task_definition.module_task?
+      errors.add(:base, 'Assess in Portfolio cannot be selected manually for learning module tasks.')
+      return nil
+    end
+
     student_transition = role.in?([:student, :group_member])
     return nil if student_transition && !student_transition_allowed?(status, test_submission: test_submission)
     return nil unless transition_assignment_allowed?(by_user, role, system_transition, status: status)

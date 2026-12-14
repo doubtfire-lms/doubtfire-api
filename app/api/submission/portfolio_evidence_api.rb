@@ -56,6 +56,11 @@ module Submission
         error!({ error: 'Only teaching staff can upload a submission for this task.' }, 403)
       end
 
+      trigger = params[:trigger]&.tr('"\'', '')
+      if trigger == 'assess_in_portfolio' && task_definition.module_task?
+        error!({ error: 'Learning module tasks cannot be submitted directly for portfolio assessment.' }, 403)
+      end
+
       task = project.task_for_task_definition(task_definition)
 
       # Check if user is allowed to submit
@@ -71,7 +76,6 @@ module Submission
         error!({ error: prerequisite_error }, 409)
       end
 
-      trigger = params[:trigger]&.tr('"\'', '')
       if params[:skill_claims].present? && trigger != 'ready_for_feedback'
         error!({ error: 'Choose Ready for Feedback to change your skill claims.' }, 422)
       end

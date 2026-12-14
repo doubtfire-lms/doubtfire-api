@@ -142,7 +142,7 @@ class TaskDefinition < ApplicationRecord
   validates :weighting, :start_date, :target_date, presence: true, unless: :module_source?
   validate :valid_module_task_source, if: :module_task_definition_id
   validates :assess_in_portfolio_only, inclusion: { in: [false], message: 'cannot be enabled for learning module tasks' },
-                                       if: -> { module_source? || module_task_definition_id? }
+                                       if: :module_task?
 
   validate :check_existing_prerequisites, unless: :module_source?
 
@@ -154,6 +154,10 @@ class TaskDefinition < ApplicationRecord
 
   def module_source?
     unit&.learning_module?
+  end
+
+  def module_task?
+    module_task_definition_id? || module_source?
   end
 
   def valid_module_task_source
