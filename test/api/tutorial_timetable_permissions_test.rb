@@ -13,6 +13,41 @@ class TutorialTimetablePermissionsTest < ActiveSupport::TestCase
     @tutorial = FactoryBot.create(:tutorial, unit: @unit, unit_role: @tutor_role, campus: nil)
   end
 
+  def test_student_can_read_their_project_timetable_with_campus_and_unit_scope
+    project = FactoryBot.create(:project, unit: @unit)
+    campus_tutorial = FactoryBot.create(:tutorial, unit: @unit, campus: project.campus)
+    other_campus = FactoryBot.create(:campus, abbreviation: 'OTHER')
+    FactoryBot.create(:tutorial, unit: @unit, campus: other_campus)
+    FactoryBot.create(:tutorial, unit: create_unit, campus: project.campus)
+    add_auth_header_for(user: project.user)
+
+    get project_timetable_path(project)
+
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [@tutorial.id, campus_tutorial.id].sort, last_response_body.pluck('id').sort
+  end
+
+  def test_student_cannot_read_another_students_project_timetable_in_the_same_unit
+    project = FactoryBot.create(:project, unit: @unit)
+    other_project = FactoryBot.create(:project, unit: @unit, campus: project.campus)
+    add_auth_header_for(user: project.user)
+
+    get project_timetable_path(other_project)
+
+    assert_equal 403, last_response.status, last_response.body
+  end
+
+  def test_student_cannot_read_the_staff_or_institution_timetable
+    project = FactoryBot.create(:project, unit: @unit)
+    add_auth_header_for(user: project.user)
+
+    get timetable_path(@unit)
+    assert_equal 403, last_response.status, last_response.body
+
+    get '/api/admin/timetable'
+    assert_equal 403, last_response.status, last_response.body
+  end
+
   def test_tutor_can_read_all_tutorials_in_their_unit_with_their_allocation_marked
     other_tutorial = FactoryBot.create(:tutorial, unit: @unit, unit_role: @unit.main_convenor, campus: nil)
     add_auth_header_for(user: @tutor)
@@ -103,6 +138,10 @@ class TutorialTimetablePermissionsTest < ActiveSupport::TestCase
 
   def timetable_path(unit)
     "/api/units/#{unit.id}/tutorials/timetable"
+  end
+
+  def project_timetable_path(project)
+    "/api/projects/#{project.id}/tutorials/timetable"
   end
 
   def new_tutorial_attributes
