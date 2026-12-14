@@ -4419,7 +4419,7 @@ class Unit < ApplicationRecord
   end
 
   # Bump when the shape of a stats entry changes, so existing files are rebuilt.
-  TASK_COMPLETION_SNAPSHOT_STATS_VERSION = 2
+  TASK_COMPLETION_SNAPSHOT_STATS_VERSION = 3
 
   # Path to the aggregated stats file, or nil when it is missing or outdated and needs a rebuild.
   # Checked against the small meta file so the stats themselves are never inflated per request.
@@ -4432,6 +4432,7 @@ class Unit < ApplicationRecord
     return nil unless meta.is_a?(Hash) &&
                       meta['version'] == TASK_COMPLETION_SNAPSHOT_STATS_VERSION &&
                       meta['grade_values'] == grade_values &&
+                      meta['teaching_weeks'] == snapshot_teaching_weeks &&
                       meta['snapshot_timestamps'] == TaskCompletionSnapshot.where(unit_id: id).pluck(:snapshot_timestamp).sort
 
     path
@@ -4445,7 +4446,8 @@ class Unit < ApplicationRecord
     return false unless File.exist?(meta_path)
 
     meta = JSON.parse(File.read(meta_path))
-    meta.is_a?(Hash) && meta['version'] == TASK_COMPLETION_SNAPSHOT_STATS_VERSION && meta['grade_values'] == grade_values
+    meta.is_a?(Hash) && meta['version'] == TASK_COMPLETION_SNAPSHOT_STATS_VERSION &&
+      meta['grade_values'] == grade_values && meta['teaching_weeks'] == snapshot_teaching_weeks
   rescue JSON::ParserError
     false
   end
@@ -4468,6 +4470,7 @@ class Unit < ApplicationRecord
       end
 
     entries = entries.sort_by { |entry| -entry['snapshot_timestamp'].to_i }
+    add_target_grade_transitions!(entries, changed_snapshot)
 
     tmp_path = "#{path}.tmp"
     Zlib::GzipWriter.open(tmp_path) { |gz| gz.write(JSON.generate(entries)) }
@@ -4477,6 +4480,7 @@ class Unit < ApplicationRecord
     File.write("#{meta_path}.tmp", JSON.generate({
       'version' => TASK_COMPLETION_SNAPSHOT_STATS_VERSION,
       'grade_values' => grade_values,
+      'teaching_weeks' => snapshot_teaching_weeks,
       'snapshot_timestamps' => entries.map { |entry| entry['snapshot_timestamp'] }.sort
     }))
     FileUtils.mv("#{meta_path}.tmp", meta_path)
@@ -4489,6 +4493,41 @@ class Unit < ApplicationRecord
   end
 
   private
+
+  def snapshot_teaching_weeks
+    pauses = teaching_period&.week_pausing_breaks || []
+    [start_date.to_i, pauses.map { |pause| [pause.start_date.to_i, pause.number_of_days] }.sort]
+  end
+
+  # Entries are newest first. Compare only the last populated capture of each teaching week.
+  def add_target_grade_transitions!(entries, changed_snapshot)
+    weekly = {}
+    entries.each do |entry|
+      week = [week_number(Time.zone.at(entry['snapshot_timestamp'].to_i)), 0].max
+      if entry['student_count'].positive? && !weekly.key?(week)
+        weekly[week] = entry
+      else
+        entry.delete('target_grade_transitions')
+      end
+    end
+
+    weekly.values.last&.delete('target_grade_transitions')
+    snapshots = task_completion_snapshots.reload.index_by(&:snapshot_timestamp)
+    previous_targets = nil
+    weekly.to_a.reverse.each_cons(2) do |(from_week, source), (to_week, target)|
+      from = source['snapshot_timestamp']
+      if target.dig('target_grade_transitions', 'from_timestamp') == from && changed_snapshot&.snapshot_timestamp != from
+        previous_targets = nil
+        next
+      end
+
+      previous_targets ||= snapshots.fetch(from).load_target_grade_students
+      current_targets = snapshots.fetch(target['snapshot_timestamp']).load_target_grade_students
+      counts = TaskCompletionSnapshot.target_grade_transitions(previous_targets, current_targets)
+      target['target_grade_transitions'] = counts.merge('from_timestamp' => from, 'from_week' => from_week, 'to_week' => to_week)
+      previous_targets = current_targets
+    end
+  end
 
   # Read an uploaded CSV with normalised headers (lowercase, spaces as underscores) for the tutorial imports
   def parse_import_csv(file)
