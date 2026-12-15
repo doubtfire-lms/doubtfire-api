@@ -12,6 +12,7 @@ class TutorialStreamsApi < Grape::API
   desc 'Add a tutorial stream to the unit'
   params do
     requires :activity_type_abbr, type: String, desc: 'Abbreviation of the activity type'
+    optional :category, type: String, values: TutorialStream.categories.keys
   end
   post '/units/:unit_id/tutorial_streams' do
     unit = Unit.find(params[:unit_id])
@@ -24,7 +25,7 @@ class TutorialStreamsApi < Grape::API
 
     name, abbreviation = institution_settings.details_for_next_tutorial_stream(unit, activity_type)
 
-    unit.add_tutorial_stream(name, abbreviation, activity_type)
+    unit.add_tutorial_stream(name, abbreviation, activity_type, category: params[:category])
   end
 
   desc 'Update a tutorial stream in the unit'
@@ -32,6 +33,7 @@ class TutorialStreamsApi < Grape::API
     optional :name,               type: String,   desc: 'The name of the tutorial stream'
     optional :abbreviation,       type: String,   desc: 'The abbreviation for the tutorial stream'
     optional :activity_type, type: String, desc: 'Abbreviation of the activity type'
+    optional :category, type: String, values: TutorialStream.categories.keys
   end
   put '/units/:unit_id/tutorial_streams/:tutorial_stream_abbr' do
     unit = Unit.find(params[:unit_id])
@@ -41,7 +43,8 @@ class TutorialStreamsApi < Grape::API
 
     tutorial_stream = unit.tutorial_streams.find_by!(abbreviation: params[:tutorial_stream_abbr])
     activity_type = ActivityType.find_by!(abbreviation: params[:activity_type]) if params[:activity_type].present?
-    present unit.update_tutorial_stream(tutorial_stream, params[:name], params[:abbreviation], activity_type), with: Entities::TutorialStreamEntity
+    unit.update_tutorial_stream(tutorial_stream, params[:name], params[:abbreviation], activity_type, category: params[:category])
+    present tutorial_stream, with: Entities::TutorialStreamEntity
   end
 
   desc 'Download CSV of all tutorial streams for the given unit'
