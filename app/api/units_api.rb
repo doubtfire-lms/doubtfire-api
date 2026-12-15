@@ -673,7 +673,7 @@ class UnitsApi < Grape::API
   desc 'Get the number of overflow tasks available to claim'
   get '/units/:id/stats/overflow_queue' do
     unit = Unit.find(params[:id])
-    unless unit.unit_role_for(current_user)&.can_view_overflow_metrics?
+    unless authorise?(current_user, unit, :view_convenor_dashboard) || unit.unit_role_for(current_user)&.can_mark_overflow_tasks?
       error!({ error: 'Not authorised to view overflow queue statistics' }, 403)
     end
 

@@ -4,6 +4,7 @@ require 'grape'
 
 class NotificationsApi < Grape::API
   helpers AuthenticationHelpers
+  helpers AuthorisationHelpers
   helpers PaginationHelpers
 
   before do
@@ -138,8 +139,8 @@ class NotificationsApi < Grape::API
   end
   get '/units/:unit_id/staff/:unit_role_id/weekly_summary' do
     unit = Unit.find(params[:unit_id])
-    unless unit.convenors.exists?(user_id: current_user.id)
-      error!({ error: 'Only unit convenors can view staff weekly summaries' }, 403)
+    unless authorise?(current_user, unit, :view_convenor_dashboard)
+      error!({ error: 'Not authorised to view staff weekly summaries for this unit' }, 403)
     end
 
     recipient = unit.staff.find(params[:unit_role_id]).user

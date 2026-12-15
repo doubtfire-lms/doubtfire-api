@@ -171,7 +171,6 @@ class NotificationsApiTest < ActiveSupport::TestCase
     assert_nil last_response_body.dig('groups', 0, 'message_body')
   end
 
-  
   def test_staff_weekly_summary_returns_only_the_selected_staff_summary
     role = FactoryBot.create(:unit_role, unit: @unit, role: Role.tutor)
     summary = { 'audience' => 'staff', 'assessed_tasks' => 3 }
@@ -186,13 +185,18 @@ class NotificationsApiTest < ActiveSupport::TestCase
       :notification, recipient: @unit.convenors.first.user, unit: @unit, kind: 'weekly_summary',
                      message_body: { audience: 'staff', assessed_tasks: 10 }.to_json
     )
-    add_auth_header_for(user: @unit.convenors.first.user)
+    observer = FactoryBot.create(:user, :convenor, observe_all_units: true)
+    [@unit.convenors.first.user, observer].each do |viewer|
+      add_auth_header_for(user: viewer)
+      get "/api/units/#{@unit.id}/staff/#{role.id}/weekly_summary"
+      assert_equal 200, last_response.status
+      assert_equal({ 'weekly_summary' => summary }, last_response_body)
+      assert_nil notification.reload.read_at
+    end
 
+    @unit.employ_staff(observer, Role.tutor)
     get "/api/units/#{@unit.id}/staff/#{role.id}/weekly_summary"
-
-    assert_equal 200, last_response.status
-    assert_equal({ 'weekly_summary' => summary }, last_response_body)
-    assert_nil notification.reload.read_at
+    assert_equal 403, last_response.status
   end
 
   def test_staff_weekly_summary_denies_tutor_access_to_another_staff_member_in_the_same_unit
@@ -206,7 +210,7 @@ class NotificationsApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status
   end
 
-  def test_staff_weekly_summary_requires_a_convenor_in_the_requested_unit
+  def test_staff_weekly_summary_requires_dashboard_access_in_the_requested_unit
     role = @unit.staff.first
     get "/api/units/#{@unit.id}/staff/#{role.id}/weekly_summary"
     assert_equal 403, last_response.status

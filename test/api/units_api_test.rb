@@ -1130,7 +1130,7 @@ class UnitsApiTest < ActiveSupport::TestCase
     end
   end
 
-  def test_overflow_queue_stats_require_a_convenor_or_marker_in_the_requested_unit
+  def test_overflow_queue_stats_require_convenor_dashboard_or_overflow_marking_access
     unit = create(:unit, with_students: false, task_count: 0)
     other_unit = create(:unit, with_students: false, task_count: 0)
     convenor = unit.unit_roles.convenors.first
@@ -1149,11 +1149,28 @@ class UnitsApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status
 
     marker.update!(can_mark_overflow_tasks: false)
-    [marker.user, create(:user, :admin), create(:user, :convenor, observe_all_units: true)].each do |user|
+    [marker.user, create(:user, :admin)].each do |user|
       add_auth_header_for(user: user)
       get "/api/units/#{unit.id}/stats/overflow_queue"
       assert_equal 403, last_response.status
     end
+  end
+
+  def test_global_observer_can_read_overflow_stats_without_access_to_the_marking_queue
+    unit = create(:unit, with_students: false, task_count: 0)
+    observer = create(:user, :convenor, observe_all_units: true)
+    add_auth_header_for(user: observer)
+
+    get "/api/units/#{unit.id}/stats/overflow_queue"
+    assert_equal 200, last_response.status
+    assert_equal({ 'available_to_claim_count' => 0 }, last_response_body)
+
+    get "/api/units/#{unit.id}/tasks/overflow"
+    assert_equal 403, last_response.status
+
+    unit.employ_staff(observer, Role.tutor)
+    get "/api/units/#{unit.id}/stats/overflow_queue"
+    assert_equal 403, last_response.status
   end
 
   def test_overflow_queue_stats_exclude_active_claims_and_include_expired_claims

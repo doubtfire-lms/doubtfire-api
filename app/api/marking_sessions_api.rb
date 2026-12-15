@@ -55,7 +55,8 @@ class MarkingSessionsApi < Grape::API
       sessions = sessions.where(user_id: current_user.id)
     end
 
-    present sessions, with: Entities::MarkingSessionEntity, include_assessed_projects: unit_role&.role == Role.convenor
+    present sessions, with: Entities::MarkingSessionEntity,
+                      include_assessed_projects: authorise?(current_user, unit, :view_convenor_dashboard)
   end
 
   desc 'Retrieve whole-unit feedback wait and estimated marking time by task definition'
@@ -64,7 +65,7 @@ class MarkingSessionsApi < Grape::API
   end
   get '/units/:unit_id/task_turnaround' do
     unit = Unit.find(params[:unit_id])
-    unless authorise?(current_user, unit, :get_task_turnaround)
+    unless authorise?(current_user, unit, :view_convenor_dashboard)
       error!({ error: 'Not authorised to view task turnaround for this unit' }, 403)
     end
 
