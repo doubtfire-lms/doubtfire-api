@@ -97,24 +97,29 @@ class TaskTurnaroundReport
     opens = SessionActivity.where(task_id: by_task.keys, action: 'get-submission-details', created_at: review_window)
     sessions = MarkingSession.where(unit_id: @unit.id, id: opens.select(:marking_session_id),
                                     start_time: ..review_window.end, end_time: review_window.begin..)
-    sessions.preload(:session_activities).find_each(batch_size: 100) do |session|
-      each_review_interval(session) do |task_id, opened_at, logged_at|
-        by_task.fetch(task_id, []).each { |attempt| attempt.record_review(session.user_id, opened_at, logged_at) }
+    # Run the opens subquery once, then read only the fields needed to pair reviews.
+    sessions.pluck(:id, :user_id).each_slice(100) do |batch|
+      users = batch.to_h
+      each_review_interval(users.keys) do |session_id, task_id, opened_at, logged_at|
+        by_task.fetch(task_id, []).each { |attempt| attempt.record_review(users.fetch(session_id), opened_at, logged_at) }
       end
     end
   end
 
-  def each_review_interval(session)
-    current_task = nil
-    opened_at = nil
-    session.session_activities.sort_by { |activity| [activity.created_at, activity.id] }.each do |activity|
-      opened_at = nil if activity.task_id != current_task
-      current_task = activity.task_id
-      case activity.action
+  def each_review_interval(session_ids)
+    # Keep intervening activities because switching tasks ends an open review.
+    activities = SessionActivity.where(marking_session_id: session_ids).order(:marking_session_id, :created_at, :id)
+                                .pluck(:marking_session_id, :task_id, :action, :created_at)
+    current_session = current_task = opened_at = nil
+    activities.each do |session_id, task_id, action, time|
+      opened_at = nil if session_id != current_session || task_id != current_task
+      current_session = session_id
+      current_task = task_id
+      case action
       when 'get-submission-details'
-        opened_at ||= activity.created_at
+        opened_at ||= time
       when 'assessing'
-        yield current_task, opened_at, activity.created_at if opened_at
+        yield session_id, task_id, opened_at, time if opened_at
         opened_at = nil
       end
     end

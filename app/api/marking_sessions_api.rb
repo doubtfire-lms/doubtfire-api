@@ -69,6 +69,13 @@ class MarkingSessionsApi < Grape::API
       error!({ error: 'Not authorised to view task turnaround for this unit' }, 403)
     end
 
-    { unit_id: unit.id, task_definitions: TaskTurnaroundReport.new(unit).rows }
+    rows = RefreshTaskTurnaroundJob.cached_rows(unit.id)
+    if rows.nil?
+      RefreshTaskTurnaroundJob.perform_async(unit.id)
+      status 202
+      header 'Retry-After', '2'
+    end
+
+    { unit_id: unit.id, task_definitions: rows }
   end
 end

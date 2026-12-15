@@ -23,6 +23,38 @@ class TaskTurnaroundApiTest < ActiveSupport::TestCase
     @task.task_submissions.create!(submission_time: submitted, assessment_time: assessed, assessor: @convenor)
   end
 
+  def test_missing_report_queues_a_refresh_and_cached_requests_never_recalculate
+    assessment(@start, @start + 10.minutes)
+    queued = []
+    RefreshTaskTurnaroundJob.stub(:perform_async, ->(id) { queued << id }) do
+      get @path
+      assert_equal 202, last_response.status
+      assert_equal '2', last_response.headers['Retry-After']
+      assert_equal({ 'unit_id' => @unit.id, 'task_definitions' => nil }, JSON.parse(last_response.body))
+      assert_equal [@unit.id], queued
+
+      RefreshTaskTurnaroundJob.new.perform(@unit.id)
+      assessment(@start + 1.day, @start + 2.days)
+      get @path
+      assert_equal 200, last_response.status
+      rows = JSON.parse(last_response.body).fetch('task_definitions')
+      row = rows.find { |item| item['task_definition_id'] == @task.task_definition_id }
+      assert_equal 1, row.dig('feedback_wait', 'assessed_attempt_count')
+      assert_equal [@unit.id], queued
+    end
+    assert_equal 2, report_by_definition.fetch(@task.task_definition_id).dig('feedback_wait', 'assessed_attempt_count')
+  end
+
+  def test_empty_report_is_a_cache_hit
+    unit = FactoryBot.create(:unit, task_count: 0, with_students: false)
+    add_auth_header_for(user: unit.main_convenor_user)
+    RefreshTaskTurnaroundJob.new.perform(unit.id)
+
+    get "/api/units/#{unit.id}/task_turnaround"
+    assert_equal 200, last_response.status
+    assert_equal [], JSON.parse(last_response.body).fetch('task_definitions')
+  end
+
   def test_corrections_resubmissions_and_observed_marking_coverage
     submitted = @start + 9.hours
     assessment(submitted, submitted + 2.hours)
@@ -30,16 +62,13 @@ class TaskTurnaroundApiTest < ActiveSupport::TestCase
     assessment(submitted + 3.weeks, submitted + 3.weeks + 45.minutes)
 
     session = FactoryBot.create(:marking_session, unit: @unit, user: @convenor,
-                                start_time: submitted + 110.minutes, end_time: submitted + 125.minutes)
+                                                  start_time: submitted + 110.minutes, end_time: submitted + 125.minutes)
     [[110, 'get-submission-details'], [112, 'get-submission-details'], [120, 'assessing'],
      [122, 'get-submission-details'], [125, 'assessing']].each do |minutes, action|
       session.session_activities.create!(task: @task, action: action, created_at: submitted + minutes.minutes)
     end
 
-    get @path
-    assert_equal 200, last_response.status
-    report = JSON.parse(last_response.body)
-    row = report.fetch('task_definitions').find { |definition| definition['task_definition_id'] == @task.task_definition_id }
+    row = report_by_definition.fetch(@task.task_definition_id)
     assert_equal({ 'average_seconds' => 5100, 'assessed_attempt_count' => 2 }, row['feedback_wait'])
     assert_equal({ 'average_seconds' => 780, 'measured_attempt_count' => 1 }, row['estimated_marking_time'])
   end
@@ -49,9 +78,7 @@ class TaskTurnaroundApiTest < ActiveSupport::TestCase
     assessment(@start, @start + 7.days)
     assessment(@start + 2.days, @start + 2.days)
     assessment(@start + 2.days, @start + 3.days)
-    get @path
-    assert_equal 200, last_response.status
-    row = JSON.parse(last_response.body).fetch('task_definitions').find { |definition| definition['task_definition_id'] == @task.task_definition_id }
+    row = report_by_definition.fetch(@task.task_definition_id)
     assert_equal({ 'average_seconds' => 7.days.to_i, 'assessed_attempt_count' => 1 }, row['feedback_wait'])
     assert_equal({ 'average_seconds' => nil, 'measured_attempt_count' => 0 }, row['estimated_marking_time'])
   end
@@ -85,14 +112,12 @@ class TaskTurnaroundApiTest < ActiveSupport::TestCase
     assert_equal 10, TaskSubmission.where(task: copies, assessor: @convenor).count
 
     session = FactoryBot.create(:marking_session, unit: @unit, user: @convenor,
-                                start_time: submitted_at + 50.minutes, end_time: submitted_at + 65.minutes)
+                                                  start_time: submitted_at + 50.minutes, end_time: submitted_at + 65.minutes)
     [[50, 'get-submission-details'], [60, 'assessing'], [65, 'assessing']].each do |minutes, action|
       session.session_activities.create!(task: viewed_task, action: action, created_at: submitted_at + minutes.minutes)
     end
 
-    get @path
-    assert_equal 200, last_response.status
-    row = JSON.parse(last_response.body).fetch('task_definitions').find { |item| item['task_definition_id'] == definition.id }
+    row = report_by_definition.fetch(definition.id)
     assert_equal({ 'average_seconds' => 3900, 'assessed_attempt_count' => 1 }, row['feedback_wait'])
     assert_equal({ 'average_seconds' => 600, 'measured_attempt_count' => 1 }, row['estimated_marking_time'])
 
@@ -114,8 +139,13 @@ class TaskTurnaroundApiTest < ActiveSupport::TestCase
     tutor = FactoryBot.create(:user, :tutor)
     @unit.employ_staff(tutor, Role.tutor)
     add_auth_header_for(user: tutor)
-    get @path
-    assert_equal 403, last_response.status
+    RefreshTaskTurnaroundJob.stub(:perform_async, ->(_id) { flunk 'An unauthorised request queued a refresh' }) do
+      get @path
+      assert_equal 403, last_response.status
+      RefreshTaskTurnaroundJob.new.perform(@unit.id)
+      get @path
+      assert_equal 403, last_response.status
+    end
   end
 
   def test_same_definition_averages_across_students_and_keeps_other_definitions_separate
@@ -201,14 +231,15 @@ class TaskTurnaroundApiTest < ActiveSupport::TestCase
 
   def log_session(events, user: @convenor, start_at: @start)
     session = FactoryBot.create(:marking_session, unit: @unit, user: user,
-                                start_time: start_at + events.first.first.minutes,
-                                end_time: start_at + events.last.first.minutes)
+                                                  start_time: start_at + events.first.first.minutes,
+                                                  end_time: start_at + events.last.first.minutes)
     events.each do |minutes, task, action|
       session.session_activities.create!(task: task, action: action, created_at: start_at + minutes.minutes)
     end
   end
 
   def report_by_definition
+    RefreshTaskTurnaroundJob.new.perform(@unit.id)
     get @path
     assert_equal 200, last_response.status
     JSON.parse(last_response.body).fetch('task_definitions').index_by { |row| row.fetch('task_definition_id') }

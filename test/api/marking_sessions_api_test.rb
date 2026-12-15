@@ -317,6 +317,7 @@ class MarkingSessionsApiTest < ActiveSupport::TestCase
 
   def test_admin_can_view_workload_and_turnaround_with_or_without_a_tutor_role
     admin = FactoryBot.create(:user, :admin)
+    RefreshTaskTurnaroundJob.new.perform(@unit.id)
     @marking_session.session_activities.create!(action: 'assessing', project: @project)
     add_auth_header_for(user: admin)
 
@@ -335,6 +336,7 @@ class MarkingSessionsApiTest < ActiveSupport::TestCase
 
   def test_global_observer_sees_assessed_projects_and_turnaround_unless_assigned_as_a_tutor
     observer = FactoryBot.create(:user, :tutor, observe_all_units: true)
+    RefreshTaskTurnaroundJob.new.perform(@unit.id)
     @marking_session.session_activities.create!(action: 'assessing', project: @project)
     add_auth_header_for(user: observer)
 
