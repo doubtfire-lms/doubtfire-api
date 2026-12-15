@@ -44,7 +44,10 @@ class ExtensionCommentsApi < Grape::API
       error!({ error: 'Not authorised to assess an extension for this task' }, 403)
     end
 
-    task_comment = task.all_comments.find(params[:task_comment_id]).becomes(ExtensionComment)
+    task_comment = task.all_comments.where(type: 'ExtensionComment').find(params[:task_comment_id])
+    unless task_comment.for_teaching_task?(task)
+      error!({ error: 'This request belongs to another unit task' }, 403)
+    end
 
     unless task_comment.assess_extension(current_user, params[:granted])
       if task_comment.errors.count >= 1
