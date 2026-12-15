@@ -114,7 +114,7 @@ class TaskDefinitionsApi < Grape::API
 
     task_def.save!
 
-    present task_def, with: Entities::TaskDefinitionEntity, my_role: unit.role_for(current_user)
+    present task_def, with: Entities::TaskDefinitionEntity, include_task_config: true
   end
 
   desc 'Edits the given task definition'
@@ -275,7 +275,7 @@ class TaskDefinitionsApi < Grape::API
       end
     end
 
-    present task_def, with: Entities::TaskDefinitionEntity, my_role: unit.role_for(current_user)
+    present task_def, with: Entities::TaskDefinitionEntity, include_task_config: true
   end
 
   desc 'Upload CSV of task definitions to the provided unit'
