@@ -59,11 +59,11 @@ class UnitsApi < Grape::API
       error!({ error: "Couldn't find Unit with id=#{params[:id]}" }, 403)
     end
 
-    #
-    # Unit uses user from thread to limit exposure
-    #
     my_role = unit.role_for(current_user)
-    present unit, with: Entities::UnitEntity, user: current_user, my_role: my_role, in_unit: true
+    # An administrator can also have a student project. Keep that role for the student dashboard.
+    include_task_config = current_user.has_admin_capability? || Role.teaching_staff_ids.include?(my_role&.id)
+    present unit, with: Entities::UnitEntity, user: current_user, my_role: my_role, in_unit: true,
+                  include_task_config: include_task_config
   end
 
   desc 'Update unit'
@@ -286,7 +286,7 @@ class UnitsApi < Grape::API
 
     # Employ the main convenor
     unit.employ_staff(main_convenor_user, Role.convenor)
-    present unit, with: Entities::UnitEntity, my_role: Role.convenor, in_unit: true
+    present unit, with: Entities::UnitEntity, my_role: Role.convenor, in_unit: true, include_task_config: true
   end
 
   desc 'Rollover unit'
@@ -323,7 +323,7 @@ class UnitsApi < Grape::API
 
     my_role = result.role_for(current_user)
 
-    present result, with: Entities::UnitEntity, my_role: my_role, user: current_user, in_unit: true
+    present result, with: Entities::UnitEntity, my_role: my_role, user: current_user, in_unit: true, include_task_config: true
   end
 
   desc 'Download the tasks that are awaiting feedback for a unit'
