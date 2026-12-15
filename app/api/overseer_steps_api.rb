@@ -42,6 +42,7 @@ class OverseerStepsApi < Grape::API
     end
 
     task_definition = TaskDefinition.find(params[:task_def_id])
+    error!({ error: 'Module Overseer steps are managed on the learning module' }, 403) if task_definition.module_task_definition
 
     unless authorise? current_user, task_definition, :manage_overseer_steps
       error!({ error: 'Not authorised to manage overseer for this task definition' }, 403)
@@ -125,6 +126,7 @@ class OverseerStepsApi < Grape::API
 
     unit = Unit.find(params[:unit_id])
     task_definition = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Module Overseer steps are managed on the learning module' }, 403) if task_definition.module_task_definition
     overseer_step = task_definition.overseer_steps.find(params[:id])
 
     unless authorise? current_user, overseer_step.task_definition, :manage_overseer_steps
@@ -185,6 +187,7 @@ class OverseerStepsApi < Grape::API
   desc 'Delete an overseer step'
   delete '/overseer_steps/:id' do
     overseer_step = OverseerStep.find(params[:id])
+    error!({ error: 'Module Overseer steps are managed on the learning module' }, 403) if overseer_step.task_definition&.module_task_definition
 
     unless authorise? current_user, overseer_step.task_definition, :manage_overseer_steps
       error!({ error: 'Not authorised to manage overseer for this task definition' }, 403)

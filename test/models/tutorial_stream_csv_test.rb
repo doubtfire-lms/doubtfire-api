@@ -5,14 +5,14 @@ class TutorialStreamCsvTest < ActiveSupport::TestCase
     unit = FactoryBot.create(:unit, with_students: false, task_count: 0)
     workshop_type = FactoryBot.create(:activity_type)
     class_type = FactoryBot.create(:activity_type)
-    unit.add_tutorial_stream('Workshop', 'wrk-1', workshop_type)
+    unit.add_tutorial_stream('Workshop', 'wrk-1', workshop_type, category: :timetable)
     unit.add_tutorial_stream('Class', 'cls-1', class_type)
 
     rows = CSV.parse(unit.tutorial_streams_csv)
 
-    assert_equal %w[abbreviation name activity_type], rows[0]
-    assert_equal ['cls-1', 'Class', class_type.abbreviation], rows[1]
-    assert_equal ['wrk-1', 'Workshop', workshop_type.abbreviation], rows[2]
+    assert_equal %w[abbreviation name activity_type category], rows[0]
+    assert_equal ['cls-1', 'Class', class_type.abbreviation, 'unclassified'], rows[1]
+    assert_equal ['wrk-1', 'Workshop', workshop_type.abbreviation, 'timetable'], rows[2]
   end
 
   def test_tutorial_streams_csv_escapes_formula_values
@@ -22,7 +22,7 @@ class TutorialStreamCsvTest < ActiveSupport::TestCase
 
     rows = CSV.parse(unit.tutorial_streams_csv)
 
-    assert_equal ['f-1', "'=Formula", activity_type.abbreviation], rows[1]
+    assert_equal ['f-1', "'=Formula", activity_type.abbreviation, 'unclassified'], rows[1]
   end
 
   def test_tutorial_streams_csv_import_creates_stream
@@ -44,9 +44,37 @@ class TutorialStreamCsvTest < ActiveSupport::TestCase
     stream = unit.tutorial_streams.find_by(abbreviation: 'lab-1')
     assert_equal 'Lab-1', stream.name
     assert_equal activity_type, stream.activity_type
+    assert_predicate stream, :unclassified?
   ensure
     csv_file&.close
     csv_file&.unlink
+  end
+
+  def test_tutorial_streams_csv_import_handles_categories
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0)
+    activity_type = FactoryBot.create(:activity_type)
+    existing = unit.add_tutorial_stream('Studio', 's-1', activity_type)
+    unchanged = unit.add_tutorial_stream('Lab', 'l-1', activity_type, category: :timetable)
+
+    Tempfile.create(['tutorial-streams-categories', '.csv']) do |file|
+      file.write(CSV.generate do |csv|
+        csv << TutorialStream.csv_columns
+        csv << ['s-1', nil, nil, 'Timetable']
+        csv << ['l-1', nil, nil, nil]
+        csv << ['f-1', 'Marking', activity_type.abbreviation, 'feedback']
+        csv << ['bad', 'Bad', activity_type.abbreviation, 'unknown']
+      end)
+      file.rewind
+
+      result = unit.import_tutorial_streams_from_csv(file.path)
+
+      assert_predicate existing.reload, :timetable?
+      assert_predicate unchanged.reload, :timetable?
+      assert_predicate unit.tutorial_streams.find_by!(abbreviation: 'f-1'), :feedback?
+      assert_equal 1, result[:errors].size
+      assert_includes result[:errors].first[:message], "Unknown category 'unknown'"
+      assert_not unit.tutorial_streams.exists?(abbreviation: 'bad')
+    end
   end
 
   def test_tutorial_streams_csv_import_matches_activity_type_by_name
@@ -165,7 +193,7 @@ class TutorialStreamCsvTest < ActiveSupport::TestCase
       "Unknown activity type 'not-a-type' -- use one of: #{ActivityType.pluck(:abbreviation).sort.join(', ')}",
       'Name Taken already exists in this unit',
       'Stream ok-1 appears more than once in the file.'
-    ], result[:errors].map { |error| error[:message] }
+    ], result[:errors].pluck(:message)
     assert_nil unit.tutorial_streams.find_by(abbreviation: 'new-1')
   ensure
     csv_file&.close
@@ -207,7 +235,7 @@ class TutorialStreamCsvTest < ActiveSupport::TestCase
     assert_equal [
       "Created stream lab-1. All #{task_count} tasks were assigned to it as it is the first stream in the unit.",
       'Created stream lab-2.'
-    ], result[:success].map { |success| success[:message] }
+    ], result[:success].pluck(:message)
     assert_equal task_count, unit.tutorial_streams.find_by(abbreviation: 'lab-1').task_definitions.count
   ensure
     csv_file&.close

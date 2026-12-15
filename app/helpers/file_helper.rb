@@ -387,6 +387,8 @@ module FileHelper
   # type = [:new, :in_process, :done, :pdf, :plagarism]
   #
   def student_work_dir(type = nil, task = nil, create = true)
+    # The submission queue stays with the teaching task that accepted the upload.
+    task = task.shared_work_task if task && [:done, :in_process, :pdf, :plagarism, :comment, :discussion].include?(type)
     if task && task.group_task? && type != :comment
       dst = student_group_work_dir type, task.group_submission, task
     else
@@ -961,10 +963,11 @@ module FileHelper
 
     input_files = Dir.entries(task_dir).select { |f| (f =~ /^\d{3}\.(cover|document|code|image)/).zero? }
 
+    identifier = task.shared_work_task.id.to_s
     Zip::File.open(zip_file, create: true) do |zip|
-      zip.mkdir task.id.to_s
+      zip.mkdir identifier
       input_files.each do |in_file|
-        zip.add "#{task.id}/#{in_file}", "#{task_dir}#{in_file}"
+        zip.add "#{identifier}/#{in_file}", "#{task_dir}#{in_file}"
       end
     end
 
@@ -1004,7 +1007,12 @@ module FileHelper
   #
   def move_compressed_task_to_new(task)
     # student_work_dir(:new, task) # create task dir
-    task.extract_file_from_done student_work_dir(:new), '*', ->(_task, to_path, name) { "#{to_path}#{name}" }
+    task.extract_file_from_done student_work_dir(:new), '*', lambda { |_task, to_path, name|
+      if task.shared_task
+        name = name.sub(/\A#{task.shared_task_id}(?=\/|\z)/, task.id.to_s)
+      end
+      "#{to_path}#{name}"
+    }
   end
 
   REPLACEMENTS_PERL_COMMAND = [
@@ -1132,6 +1140,7 @@ module FileHelper
   end
 
   def task_submission_identifier_path(type, task)
+    task = task.shared_work_task
     "#{project_submission_history_dir(task.project)}/#{sanitized_path(type.to_s, task.id.to_s)}"
   end
 

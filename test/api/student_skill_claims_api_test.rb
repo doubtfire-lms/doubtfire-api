@@ -582,6 +582,41 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     end
   end
 
+  def test_overseer_awards_existing_sign_offs_and_leaves_only_new_claims_for_follow_up
+    upload_files('ready_for_feedback', [@claims.first])
+    sign_off_claims
+    submit_claims
+    pending = @task.skill_evidences.current.unverified.sole
+    assert_equal @extra, pending.skill_level
+
+    @task.apply_overseer_status!(TaskStatus.complete)
+    assert @task.complete?
+    assert_equal @higher, @task.skill_evidences.current.endorsed.sole.skill_level
+    assert_nil pending.reload.verified_at
+    assert_nil pending.endorsed_at
+
+    sign_off_claims([pending.id])
+    assert_equal [@higher.id, @extra.id].sort, @task.skill_evidences.current.endorsed.pluck(:skill_level_id).sort
+    assert @task.reload.complete?
+  end
+
+  def test_overseer_only_bypasses_skill_review_for_its_own_status_change
+    submit_claims
+    @task.apply_overseer_status!(TaskStatus.discuss)
+    assert_equal TaskStatus.discuss, @task.task_status
+    assert_not @task.update(task_status: TaskStatus.complete)
+    assert_includes @task.errors[:base], 'You must review the student-selected skills first.'
+
+    @definition.update!(requires_discussion: true)
+    @task.reload
+    assert_raises(ActiveRecord::RecordInvalid) { @task.apply_overseer_status!(TaskStatus.complete) }
+    assert_includes @task.errors[:task_status], "cannot be 'complete' until task has been discussed in class"
+    assert_equal TaskStatus.discuss, @task.reload.task_status
+    assert_not @task.update(task_status: TaskStatus.complete)
+    assert_includes @task.errors[:base], 'You must review the student-selected skills first.'
+    assert_empty @task.skill_evidences.current.endorsed
+  end
+
   def test_batch_feedback_preserves_pending_claims_and_awards_only_the_submitted_base
     submit_claims
     pending = @task.skill_evidences.current.unverified.ids.sort

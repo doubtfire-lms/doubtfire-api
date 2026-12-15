@@ -6,6 +6,23 @@ class TutorialStreamModelTest < ActiveSupport::TestCase
     last_tutorial_stream = TutorialStream.last
     assert tutorial_stream.valid?
     assert_equal tutorial_stream, last_tutorial_stream
+    assert_predicate last_tutorial_stream, :unclassified?
+  end
+
+  def test_only_timetable_streams_have_timetabled_tutorials
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0)
+    activity_type = FactoryBot.create(:activity_type)
+    timetable = unit.add_tutorial_stream('Class', 'cls', activity_type, category: :timetable)
+    feedback = unit.add_tutorial_stream('Marking', 'mrk', activity_type, category: :feedback)
+    other = unit.add_tutorial_stream('Other', 'oth', activity_type)
+
+    scheduled = FactoryBot.create(:tutorial, unit: unit, tutorial_stream: timetable)
+    FactoryBot.create(:tutorial, unit: unit, tutorial_stream: feedback)
+    FactoryBot.create(:tutorial, unit: unit, tutorial_stream: other)
+    FactoryBot.create(:tutorial, unit: unit, tutorial_stream: nil)
+
+    assert_equal [scheduled], unit.tutorials.timetabled.to_a
+    assert_equal [feedback], unit.tutorial_streams.feedback.to_a
   end
 
   def test_specific_create

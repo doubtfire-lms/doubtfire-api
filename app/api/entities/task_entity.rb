@@ -1,12 +1,13 @@
 module Entities
   class TaskEntity < Grape::Entity
     format_with(:date_only) do |date|
-      date.strftime('%Y-%m-%d')
+      date&.strftime('%Y-%m-%d')
     end
 
     expose :id
     expose :project_id, unless: :in_project, expose_nil: false
     expose :task_definition_id
+    expose :shared_task_id, as: :module_task_id, expose_nil: false
 
     expose :status
 
@@ -23,7 +24,9 @@ module Entities
     expose :discuss_timeout_expiry_at, expose_nil: false
 
     expose :extensions
-    expose :scorm_extensions
+    expose :scorm_extensions do |task|
+      task.respond_to?(:effective_scorm_extensions) ? task.effective_scorm_extensions : task[:scorm_extensions]
+    end
 
     expose :submission_access_granted?, as: :submission_access_granted
     expose :submission_access_request_error

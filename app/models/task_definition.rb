@@ -62,7 +62,8 @@ class TaskDefinition < ApplicationRecord
 
   before_validation :normalize_upload_requirement_keys
   before_destroy :ensure_not_used_as_prerequisite, prepend: true
-  before_destroy :delete_associated_files
+  before_destroy :preserve_shared_tasks, prepend: true
+  after_destroy_commit :delete_associated_files, unless: :module_task_definition_id?
 
   after_update :move_files_on_abbreviation_change, if: :saved_change_to_abbreviation?
   after_update :remove_old_group_submissions, if: :has_removed_group?
@@ -71,11 +72,31 @@ class TaskDefinition < ApplicationRecord
   after_update :update_overdue_tasks_aip, if: :saved_change_to_assess_in_portfolio_only?
   after_update :reset_overdue_tasks, if: :saved_change_to_due_date?
 
+  SHARED_TASK_ATTRIBUTES = %w[
+    name description abbreviation upload_requirements restrict_status_updates staff_managed_task
+    requires_discussion max_quality_pts assessment_enabled overseer_image_id
+    plagiarism_warn_pct similarity_language use_resources_for_jplag_base_code
+    lock_assessments_to_tutorial_stream scorm_enabled scorm_allow_review scorm_bypass_test
+    scorm_time_delay_enabled scorm_attempt_limit
+  ].freeze
+
   # Model associations
   belongs_to :unit, optional: false # Foreign key
   belongs_to :group_set, optional: true
   belongs_to :tutorial_stream, optional: true
   belongs_to :overseer_image, optional: true
+  belongs_to :module_task_definition, class_name: 'TaskDefinition', optional: true, inverse_of: :module_placements
+
+  has_many :module_placements,
+           class_name: 'TaskDefinition',
+           foreign_key: :module_task_definition_id,
+           inverse_of: :module_task_definition,
+           dependent: :restrict_with_error
+
+  before_validation :inherit_module_task_definition, if: :module_task_definition
+  before_validation :clear_module_teaching_settings, if: :module_source?
+  after_update :update_module_placements, if: :module_source?
+  after_update :refresh_placement_grade_stats, if: -> { module_task_definition_id? && saved_change_to_target_grade? }
 
   has_many :tasks, dependent: :destroy # Destroying a task definition will also nuke any instances
   has_many :task_definition_skill_mappings, dependent: :destroy
@@ -101,7 +122,7 @@ class TaskDefinition < ApplicationRecord
   validates :name, allowed_characters: { type: :title }, uniqueness: { scope: :unit_id } # task definition names within a unit must be unique
   validates :abbreviation, uniqueness: { scope: :unit_id } # task definition names within a unit must be unique
 
-  validates :target_grade, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
+  validates :target_grade, numericality: { only_integer: true, greater_than_or_equal_to: 0 }, unless: :module_source?
   validate :target_grade_enabled_for_unit
   validates :max_quality_pts, numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 100, message: 'must be between 0 and 100' }
 
@@ -118,9 +139,12 @@ class TaskDefinition < ApplicationRecord
   validate :unit_must_be_same
   validate :tutorial_stream_present?
 
-  validates :weighting, presence: true
+  validates :weighting, :start_date, :target_date, presence: true, unless: :module_source?
+  validate :valid_module_task_source, if: :module_task_definition_id
+  validates :assess_in_portfolio_only, inclusion: { in: [false], message: 'cannot be enabled for learning module tasks' },
+                                       if: :module_task?
 
-  validate :check_existing_prerequisites
+  validate :check_existing_prerequisites, unless: :module_source?
 
   validate :cant_disable_aip_only_if_aip_tasks_exist
   validate :cant_enable_aip_only_if_required_complete
@@ -128,8 +152,60 @@ class TaskDefinition < ApplicationRecord
   include TaskDefinitionTiiModule
   include TaskDefinitionSimilarityModule
 
+  def module_source?
+    unit&.learning_module?
+  end
+
+  def module_task?
+    module_task_definition_id? || module_source?
+  end
+
+  def valid_module_task_source
+    return if !module_source? && module_task_definition&.module_source? && module_task_definition.module_task_definition_id.nil?
+
+    errors.add(:module_task_definition, 'must be a task from a learning module')
+  end
+
+  def clear_module_teaching_settings
+    self.start_date = self.target_date = self.due_date = self.submission_opens_on = nil
+    self.group_set = self.tutorial_stream = nil
+    self.target_grade = nil
+    self.weighting = nil
+    self.is_graded = false
+    self.allow_student_skill_selection = false
+  end
+
+  def update_module_placements
+    return unless saved_changes.keys.intersect?(SHARED_TASK_ATTRIBUTES)
+
+    module_placements.find_each(&:save!)
+  end
+
+  def refresh_placement_grade_stats
+    low, high = saved_change_to_target_grade.minmax
+    ActiveRecord.after_all_transactions_commit { RefreshUnitProjectTaskStatsJob.perform_async(unit_id, (low...high).to_a) }
+  end
+
+  def effective_overseer_steps
+    (module_task_definition || self).overseer_steps
+  end
+
+  def effective_discussion_prompts
+    (module_task_definition || self).discussion_prompts
+  end
+
+  def effective_skill_mappings
+    (module_task_definition || self).task_definition_skill_mappings
+  end
+
+  def inherit_module_task_definition
+    self.attributes = module_task_definition.attributes.slice(*SHARED_TASK_ATTRIBUTES)
+    self.group_set = nil
+    self.allow_student_skill_selection = false if will_save_change_to_upload_requirements? && upload_requirements.blank?
+  end
+
   def student_skill_selection_enabled?
-    allow_student_skill_selection? && upload_requirements.present? && group_set_id.nil? && !staff_managed_task?
+    allow_student_skill_selection? && !module_source? && upload_requirements.present? && group_set_id.nil? && !staff_managed_task?
   end
 
   def grade_due_date_overrides
@@ -143,6 +219,8 @@ class TaskDefinition < ApplicationRecord
   end
 
   def content_link
+    return module_task_definition.content_link if module_task_definition
+
     return @content_link if defined?(@content_link)
 
     @content_link = unit.unit_content_links.find do |link|
@@ -155,6 +233,8 @@ class TaskDefinition < ApplicationRecord
   end
 
   def task_resource_link
+    return module_task_definition.task_resource_link if module_task_definition
+
     return @task_resource_link if defined?(@task_resource_link)
 
     @task_resource_link = unit.unit_content_links.find do |link|
@@ -189,6 +269,8 @@ class TaskDefinition < ApplicationRecord
   end
 
   def tutorial_stream_present?
+    return if module_source?
+
     if tutorial_stream.nil? and unit.tutorial_streams.exists?
       errors.add(:tutorial_stream, "must be one of the tutorial streams in the unit")
     end
@@ -215,7 +297,7 @@ class TaskDefinition < ApplicationRecord
   def check_existing_prerequisites
     prereqs = TaskPrerequisite.where(task_definition_id: id)
     prereqs.each do |dp|
-      next if dp.prerequisite.nil?
+      next if dp.prerequisite.nil? || dp.module_placement_prerequisite?
 
       if target_grade < dp.prerequisite.target_grade
         errors.add(:target_grade, "cannot be lower than prerequisite #{dp.prerequisite.abbreviation}'s target grade")
@@ -224,12 +306,19 @@ class TaskDefinition < ApplicationRecord
 
     dependents = TaskPrerequisite.where(prerequisite_id: id)
     dependents.each do |pr|
-      next if pr.task_definition.nil?
+      next if pr.task_definition.nil? || pr.module_placement_prerequisite?
 
       if target_grade > pr.task_definition.target_grade
         errors.add(:target_grade, "cannot exceed the target grade #{pr.task_definition.abbreviation} because this is a prerequisite")
       end
     end
+  end
+
+  def preserve_shared_tasks
+    return unless module_source? && tasks.exists?
+
+    errors.add(:base, 'Cannot delete a learning module task with shared progress')
+    throw :abort
   end
 
   def ensure_not_used_as_prerequisite
@@ -240,15 +329,30 @@ class TaskDefinition < ApplicationRecord
     throw :abort
   end
 
-  # In the rollover process, copy this definition into another unit
-  # Copy this task into the other unit
-  def copy_to(other_unit)
-    new_td = self.dup
+  def module_work_pending?
+    placements = tasks.where.not(shared_task_id: nil)
+    processing = placements.includes(:shared_task).find_each.any? do |task|
+      task.processing_pdf? || SubmissionHistory.pending?(task)
+    end
 
-    # change the unit...
-    new_td.unit_id = other_unit.id          # for database
-    new_td.unit = other_unit                # for other operations
-    other_unit.task_definitions << new_td   # so we can see it in unit elsewhere
+    processing || OverseerAssessment.pre_queued.where(task_id: placements.select(:shared_task_id)).exists?
+  end
+
+  # Rollover copies the teaching settings while the module continues to own the content.
+  def copy_to(other_unit)
+    if module_task_definition_id?
+      new_td = other_unit.task_definitions.build(
+        module_task_definition_id: module_task_definition_id,
+        target_grade: target_grade,
+        weighting: weighting,
+        allow_student_skill_selection: allow_student_skill_selection,
+        submission_opens_on: date_in_unit(submission_opens_on&.in_time_zone, other_unit)
+      )
+    else
+      new_td = dup
+      new_td.unit = other_unit
+      other_unit.task_definitions << new_td
+    end
 
     # Change tutorial stream
     new_td.tutorial_stream = other_unit.tutorial_streams.find_by(abbreviation: tutorial_stream.abbreviation) unless tutorial_stream.nil?
@@ -267,35 +371,39 @@ class TaskDefinition < ApplicationRecord
       new_td.due_week_and_day = due_week, due_day
     end
 
-    # Ensure we have the dir for the destination task sheet
-    FileHelper.task_file_dir_for_unit(other_unit, create = true)
+    unless module_task_definition_id?
+      # Unit-owned files are copied; module-owned files are already shared.
+      FileHelper.task_file_dir_for_unit(other_unit, create: true)
 
-    if has_task_sheet?
-      destination = new_td.task_sheet()
-      FileUtils.cp(task_sheet, destination)
-      FileUtils.chmod(0o644, destination)
-    end
+      if has_task_sheet?
+        destination = new_td.task_sheet()
+        FileUtils.cp(task_sheet, destination)
+        FileUtils.chmod(0o644, destination)
+      end
 
-    if has_uploaded_task_resources?
-      # Copy the task resources, and trigger tii integration if needed
-      new_td.add_task_resources(task_resources, copy: true)
-    end
+      if has_uploaded_task_resources?
+        # Copy the task resources, and trigger tii integration if needed
+        new_td.add_task_resources(task_resources, copy: true)
+      end
 
-    if has_scorm_data?
-      new_td.add_scorm_data(task_scorm_data, copy: true)
+      if has_scorm_data?
+        new_td.add_scorm_data(task_scorm_data, copy: true)
+      end
     end
 
     new_td.save!
-    active_mappings = task_definition_skill_mappings.joins(skill: :skill_framework)
-                                                    .where(skills: { archived: false }, skill_frameworks: { archived: false })
-    active_mappings.find_each do |mapping|
-      new_td.task_definition_skill_mappings.create!(skill: mapping.skill, skill_level: mapping.skill_level)
-    end
+    unless module_task_definition_id?
+      active_mappings = task_definition_skill_mappings.joins(skill: :skill_framework)
+                                                      .where(skills: { archived: false }, skill_frameworks: { archived: false })
+      active_mappings.find_each do |mapping|
+        new_td.task_definition_skill_mappings.create!(skill: mapping.skill, skill_level: mapping.skill_level)
+      end
 
-    overseer_steps.find_each do |step|
-      new_td.overseer_steps.create!(
-        step.attributes.except('id', 'task_definition_id', 'created_at', 'updated_at')
-      )
+      overseer_steps.find_each do |step|
+        new_td.overseer_steps.create!(
+          step.attributes.except('id', 'task_definition_id', 'created_at', 'updated_at')
+        )
+      end
     end
 
     grade_due_dates.each do |override|
@@ -363,29 +471,17 @@ class TaskDefinition < ApplicationRecord
   end
 
   def move_files_on_abbreviation_change
-    old_abbr = saved_change_to_abbreviation[0] # 0 is original abbreviation
+    old_abbr, new_abbr = saved_change_to_abbreviation
     unit.unit_content_links
         .where(context_type: %w[task_definition task_definition_resource], context_key: old_abbr)
-        .find_each { |link| link.update!(context_key: abbreviation) }
+        .find_each { |link| link.update!(context_key: new_abbr) }
+    return if module_task_definition_id?
 
-    if File.exist? task_sheet_with_abbreviation(old_abbr, false)
-      FileUtils.mv(task_sheet_with_abbreviation(old_abbr), task_sheet())
-    end
-
-    if File.exist? task_resources_with_abbreviation(old_abbr, false)
-      FileUtils.mv(task_resources_with_abbreviation(old_abbr), task_resources())
-    end
-
-    if File.exist? task_assessment_resources_with_abbreviation(old_abbr, false)
-      FileUtils.mv(task_assessment_resources_with_abbreviation(old_abbr), task_assessment_resources())
-    end
-
-    if File.exist? task_scorm_data_with_abbreviation(old_abbr, false)
-      FileUtils.mv(task_scorm_data_with_abbreviation(old_abbr), task_scorm_data())
-    end
-
-    tasks.find_each do |task|
-      task.move_files_on_abbreviation_change(old_abbr)
+    ActiveRecord.after_all_transactions_commit do
+      definition_file_paths(old_abbr).zip(definition_file_paths(new_abbr)).each do |from, to|
+        FileUtils.mv(from, to) if from != to && File.file?(from)
+      end
+      tasks.find_each { |task| task.move_files_on_abbreviation_change(old_abbr, new_abbr) }
     end
   end
 
@@ -504,18 +600,14 @@ class TaskDefinition < ApplicationRecord
 
   def self.to_csv(unit, task_definitions)
     grade_columns = grade_override_csv_columns(unit)
-    columns = required_csv_columns.dup
+    columns = csv_columns
     columns.insert(columns.index(:due_day) + 1, *grade_columns)
-    # overseer_steps goes last as its JSON is too large to read inline
-    columns << :overseer_steps
 
-    CSV.generate() do |csv|
+    CSV.generate do |csv|
       csv << columns
       task_definitions.each do |task_definition|
-        values = required_csv_columns.zip(task_definition.to_csv_row).to_h
-                                     .merge(grade_columns.zip(task_definition.grade_override_csv_values).to_h)
-                                     .merge(overseer_steps: task_definition.overseer_steps_csv_value)
-        csv << columns.map { |col| values[col] }
+        values = task_definition.csv_values.merge(grade_columns.zip(task_definition.grade_override_csv_values).to_h)
+        csv << values.values_at(*columns)
       end
     end
   end
@@ -604,7 +696,7 @@ class TaskDefinition < ApplicationRecord
   end
 
   def start_day
-    Date::ABBR_DAYNAMES[start_date.wday]
+    Date::ABBR_DAYNAMES[start_date.wday] if start_date
   end
 
   def start_week_and_day= value
@@ -617,7 +709,7 @@ class TaskDefinition < ApplicationRecord
   end
 
   def target_day
-    Date::ABBR_DAYNAMES[target_date.wday]
+    Date::ABBR_DAYNAMES[target_date.wday] if target_date
   end
 
   def target_week_and_day= value
@@ -658,6 +750,8 @@ class TaskDefinition < ApplicationRecord
     self.start_date += date_diff
     self.target_date += date_diff
     self.due_date += date_diff unless self.due_date.nil?
+    # The shift is in seconds, while submission_opens_on stores a calendar date.
+    self.submission_opens_on = (submission_opens_on.in_time_zone + date_diff).to_date if submission_opens_on
     self.save!
 
     grade_due_dates.each do |override|
@@ -668,41 +762,31 @@ class TaskDefinition < ApplicationRecord
     end
   end
 
-  def to_csv_row
-    TaskDefinition.csv_columns
-                  .reject { |col| [:start_week, :start_day, :target_week, :target_day, :due_week, :due_day, :upload_requirements, :group_set, :tutorial_stream, :assess_in_portfolio_only, :task_prerequisites, :discussion_prompts, :overseer_steps].include? col}
-                  .map { |column| attributes[column.to_s] } +
-      [
-        group_set.nil? ? "" : group_set.name,
-        upload_requirements.to_json,
-        start_week,
-        start_day,
-        target_week,
-        target_day,
-        due_week,
-        due_day,
-        tutorial_stream.presence&.abbreviation,
-        assess_in_portfolio_only,
-        task_prerequisites.map do |tp|
-          prereq = TaskDefinition.find(tp.prerequisite_id)
-          {
-            abbreviation: prereq.abbreviation,
-            task_status_id: tp.task_status_id
-          }
-        end.to_json,
-        discussion_prompts.map do |prompt|
-        {
-          content: prompt.content,
-          priority: prompt.priority
-        }
-        end.to_json
-      ]
-    # [target_date.strftime('%d-%m-%Y')] +
-    # [ self['due_date'].nil? ? '' : due_date.strftime('%d-%m-%Y')]
+  def csv_values
+    source = module_source? ? self : module_task_definition
+    attributes.symbolize_keys.merge(
+      module_unit_id: source&.unit_id,
+      module_task_definition_id: module_task_definition_id || source&.id,
+      group_set: group_set&.name.to_s,
+      upload_requirements: upload_requirements.to_json,
+      start_week: start_week, start_day: start_day,
+      target_week: target_week, target_day: target_day,
+      due_week: due_week, due_day: due_day,
+      submission_opens_week: unit.week_number(submission_opens_on&.in_time_zone),
+      submission_opens_day: submission_opens_on&.strftime('%a'),
+      tutorial_stream: tutorial_stream&.abbreviation,
+      task_prerequisites: task_prerequisites.map do |requirement|
+        prerequisite = requirement.prerequisite
+        source_id = prerequisite.module_source? ? prerequisite.id : prerequisite.module_task_definition_id
+        { abbreviation: prerequisite.abbreviation, task_status_id: requirement.task_status_id, module_task_definition_id: source_id }.compact
+      end.to_json,
+      discussion_prompts: effective_discussion_prompts.map { |prompt| prompt.slice(:content, :priority) }.to_json,
+      overseer_steps: overseer_steps_csv_value
+    )
   end
 
   def overseer_steps_csv_value
-    overseer_steps.map do |step|
+    effective_overseer_steps.map do |step|
       {
         name: step.name,
         description: step.description,
@@ -729,72 +813,112 @@ class TaskDefinition < ApplicationRecord
   end
 
   def self.csv_columns
-    [:name, :abbreviation, :description, :weighting, :target_grade, :restrict_status_updates,
+    [:name, :abbreviation, :module_unit_id, :module_task_definition_id, :description, :weighting, :target_grade, :restrict_status_updates,
      :staff_managed_task, :requires_discussion, :lock_assessments_to_tutorial_stream, :max_quality_pts,
      :is_graded, :plagiarism_warn_pct, :scorm_enabled, :scorm_allow_review, :scorm_bypass_test, :scorm_time_delay_enabled,
      :scorm_attempt_limit, :group_set, :upload_requirements, :start_week, :start_day, :target_week, :target_day,
-     :due_week, :due_day, :tutorial_stream, :assess_in_portfolio_only, :task_prerequisites, :discussion_prompts, :overseer_steps]
+     :due_week, :due_day, :submission_opens_week, :submission_opens_day, :tutorial_stream, :allow_student_skill_selection,
+     :assess_in_portfolio_only, :task_prerequisites, :discussion_prompts, :overseer_steps]
   end
 
   def self.required_csv_columns
-    csv_columns - [:overseer_steps]
+    csv_columns - %i[module_unit_id module_task_definition_id submission_opens_week submission_opens_day allow_student_skill_selection overseer_steps]
   end
 
   def self.csv_boolean(value)
     %w(Yes y Y yes true TRUE 1).include? value.to_s.strip
   end
 
-  def self.task_def_for_csv_row(unit, row)
-    return [nil, false, 'Abbreviation and name cannot be empty.'] if row[:abbreviation].nil? || row[:name].nil? || row[:abbreviation].empty? || row[:name].empty?
+  def self.teaching_settings_for_csv_row(unit, row)
+    settings = {
+      target_grade: row[:target_grade].to_i,
+      weighting: row[:weighting].to_i,
+      assess_in_portfolio_only: csv_boolean(row[:assess_in_portfolio_only]),
+      due_date: unit.date_for_week_and_day(row[:due_week].to_i, row[:due_day].to_s.strip)
+    }
+    %i[start target].each do |key|
+      date = unit.date_for_week_and_day(row[:"#{key}_week"].to_i, row[:"#{key}_day"].to_s.strip)
+      return [nil, "Unable to determine #{key} date -- need week number and day, e.g. 'Wed'"] unless date
 
-    new_task = false
-    abbreviation = row[:abbreviation].strip
-    name = row[:name].strip
-    tutorial_stream = unit.tutorial_streams.find_by('abbreviation = :name OR name = :name', name: "#{row[:tutorial_stream]}".strip)
-    target_date = unit.date_for_week_and_day row[:target_week].to_i, "#{row[:target_day]}".strip
-    return [nil, false, "Unable to determine target date for #{abbreviation} -- need week number, and day short text eg. 'Wed'"] if target_date.nil?
-
-    start_date = unit.date_for_week_and_day row[:start_week].to_i, "#{row[:start_day]}".strip
-    return [nil, false, "Unable to determine start date for #{abbreviation} -- need week number, and day short text eg. 'Wed'"] if start_date.nil?
-
-    due_date = unit.date_for_week_and_day row[:due_week].to_i, "#{row[:due_day]}".strip
-
-    grade_overrides, override_error = grade_overrides_for_csv_row(unit, row)
-    return [nil, false, "#{override_error} for #{abbreviation}"] if override_error
-
-    result = TaskDefinition.find_by(unit_id: unit.id, abbreviation: abbreviation)
-
-    result = TaskDefinition.find_by(unit_id: unit.id, name: name) if result.nil?
-
-    if result.nil?
-      # Remember creation triggers project task updates... so need correct weight
-      result = TaskDefinition.find_or_create_by(unit_id: unit.id, tutorial_stream: tutorial_stream, name: name, abbreviation: abbreviation) do |td|
-        td.target_date = target_date
-        td.start_date = start_date
-        td.weighting = row[:weighting].to_i
-      end
-      new_task = true
+      settings[:"#{key}_date"] = date
     end
 
+    if row.header?(:submission_opens_week) || row.header?(:submission_opens_day)
+      week = row[:submission_opens_week].to_s.strip
+      day = row[:submission_opens_day].to_s.strip
+      unless week.empty? && day.empty?
+        opens_on = unit.date_for_week_and_day(week.to_i, day) if week.match?(/\A-?\d+\z/)
+        return [nil, 'Unable to determine submission opening date'] unless opens_on
+      end
+      settings[:submission_opens_on] = opens_on
+    end
+    settings[:allow_student_skill_selection] = csv_boolean(row[:allow_student_skill_selection]) if row.header?(:allow_student_skill_selection)
+
+    if row[:tutorial_stream].present?
+      stream = unit.tutorial_streams.find_by('abbreviation = :name OR name = :name', name: row[:tutorial_stream].strip)
+      return [nil, "Unknown tutorial stream '#{row[:tutorial_stream]}'"] if stream.nil? && unit.tutorial_streams.exists?
+
+      settings[:tutorial_stream] = stream
+    end
+    [settings, nil]
+  end
+
+  def self.task_def_for_csv_row(unit, row)
+    return [nil, false, 'A learning module cannot import tasks.'] if unit.learning_module?
+    return [nil, false, 'Abbreviation and name cannot be empty.'] if row[:abbreviation].blank? || row[:name].blank?
+
+    abbreviation = row[:abbreviation].strip
+    name = row[:name].strip
+    if row[:module_task_definition_id].present? || row[:module_unit_id].present?
+      source_id = row[:module_task_definition_id].to_s.strip
+      source = find_by(id: source_id) if source_id.match?(/\A[1-9]\d*\z/)
+      unless source&.module_source? && (row[:module_unit_id].blank? || source.unit_id.to_s == row[:module_unit_id].strip)
+        return [nil, false, "Invalid learning module or source task definition for #{abbreviation}."]
+      end
+
+      # A CSV exported directly from a module has no teaching dates or grading settings.
+      if %i[start_week start_day target_week target_day target_grade weighting].all? { |column| row[column].blank? }
+        placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: ModuleTaskPlacement.default_settings(unit))
+        return [placement, placement.previously_new_record?, "Linked module task #{placement.abbreviation}."]
+      end
+    else
+      # Older CSVs can update a placement already in this unit. Only an explicit source ID can create one.
+      result = unit.task_definitions.find_by(abbreviation: abbreviation) || unit.task_definitions.find_by(name: name)
+      source = result&.module_task_definition
+      return [nil, false, "Missing module source for #{abbreviation}."] if result&.module_task_definition_id && !source
+    end
+
+    settings, settings_error = teaching_settings_for_csv_row(unit, row)
+    return [nil, false, "#{settings_error} for #{abbreviation}"] if settings_error
+    grade_overrides, override_error = grade_overrides_for_csv_row(unit, row)
+    return [nil, false, "#{override_error} for #{abbreviation}"] if override_error
+    return import_module_placement_from_csv(unit, source, settings, grade_overrides) if source
+
+    new_task = result.nil?
+    result&.task_prerequisites&.destroy_all
+
+    if new_task
+      # Remember creation triggers project task updates... so need correct weight
+      result = TaskDefinition.find_or_create_by(unit_id: unit.id, tutorial_stream: settings[:tutorial_stream], name: name, abbreviation: abbreviation) do |td|
+        td.assign_attributes(settings.slice(:target_date, :start_date, :weighting))
+      end
+    end
+
+    result.assign_attributes(settings)
     result.name                        = name
     result.unit_id                     = unit.id
     result.abbreviation                = abbreviation
     result.description                 = "#{row[:description]}".strip
-    result.weighting                   = row[:weighting].to_i
-    result.target_grade                = row[:target_grade].to_i
     result.restrict_status_updates     = csv_boolean(row[:restrict_status_updates])
     result.staff_managed_task          = csv_boolean(row[:staff_managed_task])
     result.requires_discussion         = csv_boolean(row[:requires_discussion])
     result.lock_assessments_to_tutorial_stream = csv_boolean(row[:lock_assessments_to_tutorial_stream])
     result.max_quality_pts             = row[:max_quality_pts].to_i
     result.is_graded                   = csv_boolean(row[:is_graded])
-    result.start_date                  = start_date
-    result.target_date                 = target_date
     unless row[:upload_requirements].nil?
       upload_requirements = JSON.parse(row[:upload_requirements])
       result.upload_requirements = normalize_upload_requirement_keys(upload_requirements)
     end
-    result.due_date                    = due_date
 
     result.scorm_enabled               = csv_boolean(row[:scorm_enabled])
     result.scorm_allow_review          = csv_boolean(row[:scorm_allow_review])
@@ -808,14 +932,8 @@ class TaskDefinition < ApplicationRecord
       result.group_set = unit.group_sets.where(name: row[:group_set]).first
     end
 
-    if row[:tutorial_stream].present?
-      result.tutorial_stream = unit.tutorial_streams.where(abbreviation: row[:tutorial_stream]).first
-    end
-
     import_discussion_prompts_from_csv_row(result, row)
     import_overseer_steps_from_csv_row(result, row)
-
-    result.assess_in_portfolio_only = csv_boolean(row[:assess_in_portfolio_only])
 
     if result.valid? && (row[:group_set].blank? || result.group_set.present?)
       begin
@@ -837,6 +955,17 @@ class TaskDefinition < ApplicationRecord
     result.apply_grade_overrides(grade_overrides)
 
     [result, new_task, new_task ? "Added new task definition #{result.abbreviation}." : "Updated existing task #{result.abbreviation}"]
+  end
+
+  def self.import_module_placement_from_csv(unit, source, settings, grade_overrides)
+    transaction(requires_new: true) do
+      placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: settings)
+      added = placement.previously_new_record?
+      # A dependent row may have already created this prerequisite with its own dates.
+      placement.update!(settings) unless added
+      placement.apply_grade_overrides(grade_overrides)
+      [placement, added, "#{added ? 'Added' : 'Updated'} module task #{placement.abbreviation}."]
+    end
   end
 
   def apply_grade_overrides(grade_overrides)
@@ -1173,17 +1302,26 @@ class TaskDefinition < ApplicationRecord
     errors.add(:target_grade, 'is not enabled for this unit')
   end
 
-  def delete_associated_files()
-    remove_task_sheet()
-    remove_task_resources()
-    remove_task_assessment_resources()
-    remove_scorm_data()
+  def definition_file_paths(abbr)
+    [
+      task_sheet_with_abbreviation(abbr, false),
+      task_resources_with_abbreviation(abbr, false),
+      task_assessment_resources_with_abbreviation(abbr, false),
+      task_assessment_script_with_abbreviation(abbr, false),
+      task_scorm_data_with_abbreviation(abbr, false)
+    ]
+  end
+
+  def delete_associated_files
+    definition_file_paths(abbreviation).each { |path| File.delete(path) if File.file?(path) }
   end
 
   # Calculate the path to the task sheet using the provided abbreviation
   # This allows the path to be calculated on abbreviation change to allow files to
   # be moved
   def task_sheet_with_abbreviation(abbr, create = true)
+    return module_task_definition.task_sheet(create) if module_task_definition
+
     task_path = FileHelper.task_file_dir_for_unit unit, create
 
     result_with_sanitised_path = "#{task_path}#{FileHelper.sanitized_path(abbr)}.pdf"
@@ -1200,6 +1338,8 @@ class TaskDefinition < ApplicationRecord
   # This allows the path to be calculated on abbreviation change to allow files to
   # be moved
   def task_resources_with_abbreviation(abbr, create = true)
+    return module_task_definition.task_resources(create) if module_task_definition
+
     task_path = FileHelper.task_file_dir_for_unit unit, create
 
     result_with_sanitised_path = "#{task_path}#{FileHelper.sanitized_path(abbr)}.zip"
@@ -1213,6 +1353,8 @@ class TaskDefinition < ApplicationRecord
   end
 
   def task_assessment_resources_with_abbreviation(abbr, create = true)
+    return module_task_definition.task_assessment_resources(create) if module_task_definition
+
     task_path = FileHelper.task_file_dir_for_unit unit, create
 
     result_with_sanitised_path = "#{task_path}#{FileHelper.sanitized_path(abbr)}-assessment.zip"
@@ -1226,6 +1368,8 @@ class TaskDefinition < ApplicationRecord
   end
 
   def task_assessment_script_with_abbreviation(abbr, create = true)
+    return module_task_definition.task_assessment_script(create) if module_task_definition
+
     task_path = FileHelper.task_file_dir_for_unit unit, create
 
     result_with_sanitised_path = "#{task_path}#{FileHelper.sanitized_path(abbr)}-assessment-script.txt"
@@ -1248,6 +1392,8 @@ class TaskDefinition < ApplicationRecord
   # This allows the path to be calculated on abbreviation change to allow files to
   # be moved
   def task_scorm_data_with_abbreviation(abbr, create = true)
+    return module_task_definition.task_scorm_data(create) if module_task_definition
+
     task_path = FileHelper.task_file_dir_for_unit unit, create
 
     result_with_sanitised_path = "#{task_path}#{FileHelper.sanitized_path(abbr)}.scorm.zip"

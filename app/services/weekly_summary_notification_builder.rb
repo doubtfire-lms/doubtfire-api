@@ -6,6 +6,7 @@ class WeeklySummaryNotificationBuilder
   def self.for_student(project, summary_stats, did_revert_to_pass: false)
     week_start = summary_stats.fetch(:week_start)
     week_end = summary_stats.fetch(:week_end)
+    comments = TaskComment.for_teaching_tasks(project.tasks).where(created_at: week_start...week_end)
     engagements = project.task_engagements.where(engagement_time: week_start...week_end)
     student_statuses = [
       TaskStatus.not_started.name,
@@ -20,8 +21,8 @@ class WeeklySummaryNotificationBuilder
       week_end: week_end.iso8601,
       unit_comments: summary_stats.fetch(:unit_week_comments),
       unit_task_activity: summary_stats.fetch(:unit_week_engagements),
-      sent_comments: project.comments.where(user_id: project.user_id, created_at: week_start...week_end).count,
-      received_comments: project.comments.where(recipient_id: project.user_id, created_at: week_start...week_end).count,
+      sent_comments: comments.where(user_id: project.user_id).count,
+      received_comments: comments.where(recipient_id: project.user_id).count,
       task_activity: engagements.count,
       student_task_activity: engagements.where(engagement: student_statuses).count,
       tutor_allocated: project.tutorial_enrolments.exists?,
@@ -37,6 +38,7 @@ class WeeklySummaryNotificationBuilder
     week_start = summary_stats.fetch(:week_start)
     week_end = summary_stats.fetch(:week_end)
     staff_stats = summary_stats.fetch(:staff).fetch(staff)
+    comments = TaskComment.for_teaching_tasks(unit.tasks).where(created_at: week_start...week_end)
 
     data = {
       audience: 'staff',
@@ -46,19 +48,11 @@ class WeeklySummaryNotificationBuilder
       is_convenor: unit_role.is_convenor?,
       unit_comments: summary_stats.fetch(:unit_week_comments),
       unit_task_activity: summary_stats.fetch(:unit_week_engagements),
-      received_comments: unit.comments.where(
-        recipient_id: staff.id,
-        created_at: week_start...week_end,
-        content_type: COMMENT_TYPES
-      ).count,
-      sent_comments: unit.comments.where(
-        user_id: staff.id,
-        created_at: week_start...week_end,
-        content_type: COMMENT_TYPES
-      ).count,
+      received_comments: comments.where(recipient_id: staff.id, content_type: COMMENT_TYPES).count,
+      sent_comments: comments.where(user_id: staff.id, content_type: COMMENT_TYPES).count,
       student_task_activity: staff_stats.fetch(:weekly_engagements_count),
-      assessed_tasks: staff_stats.fetch(:staff_engagements),
-      discussed_tasks: staff_stats.fetch(:weekly_total_tasks_discussed),
+      assessed_tasks: summary_stats.fetch(:assessments).weekly_count(staff.id) + staff_stats.fetch(:weekly_module_assessments),
+      discussed_tasks: comments.where(user_id: staff.id, content_type: :discussed_in_class).count,
       awaiting_feedback: staff_stats.fetch(:tasks_awaiting_feedback_count),
       oldest_task_days: staff_stats.fetch(:oldest_task_days),
       reverted_students: Array(summary_stats.dig(:revert, staff)).map { |project| project.student.name }
@@ -90,6 +84,7 @@ class WeeklySummaryNotificationBuilder
   private_class_method :student_top_tasks
 
   def self.convenor_tutorial_streams(summary_stats)
+    assessments = summary_stats.fetch(:assessments)
     summary_stats.fetch(:tutorial_streams).filter_map do |stream, stream_data|
       next unless stream_data[:stream_linked_to_task_definition]
 
@@ -99,8 +94,8 @@ class WeeklySummaryNotificationBuilder
         {
           tutor_name: unit_role.user.name,
           students: data[:number_of_students],
-          total_assessments: data[:total_staff_engagements],
-          weekly_assessments: data[:staff_engagements],
+          total_assessments: assessments.total_count(unit_role.user_id, stream_id: stream.id) + data[:total_module_assessments],
+          weekly_assessments: assessments.weekly_count(unit_role.user_id, stream_id: stream.id) + data[:weekly_module_assessments],
           total_comments: data[:total_comments].uniq.count,
           weekly_comments: data[:sent_comments].uniq.count,
           awaiting_feedback: data[:tasks_awaiting_feedback_count],

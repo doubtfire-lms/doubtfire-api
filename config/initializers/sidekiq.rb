@@ -1,3 +1,9 @@
+require_relative '../../lib/sidekiq_locks/module_placement_job_lock'
+
+SidekiqUniqueJobs.configure do |config|
+  config.add_lock(:until_module_placement_succeeds, ModulePlacementJobLock)
+end
+
 Sidekiq.configure_server do |config|
   config.redis = { url: ENV.fetch('DF_REDIS_SIDEKIQ_URL', 'redis://localhost:6379/1') }
   config.logger = Rails.logger

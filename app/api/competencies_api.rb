@@ -76,17 +76,29 @@ class CompetenciesApi < Grape::API
       requirements.map { |row| requirement_data(row) }
     end
 
-    # Count each task once per level, independently of its current task definition mappings.
-    def user_evidence_counts(user)
-      evidence = SkillEvidence.current.joins(task: :project).where(projects: { user_id: user.id, enrolled: true })
+    # Scope access by the enrolled project. Module storage projects are not enrolments.
+    def user_evidence(user)
+      evidence = SkillEvidence.current
+                              .joins('INNER JOIN tasks ON skill_evidences.task_id = CASE WHEN tasks.module_progress_frozen_at IS NULL ' \
+                                     'THEN COALESCE(tasks.shared_task_id, tasks.id) ELSE tasks.id END')
+                              .joins('INNER JOIN projects ON projects.id = tasks.project_id')
+                              .where(projects: { user_id: user.id, enrolled: true })
       if current_user != user && current_user.has_auditor_capability?
         evidence = evidence.where(projects: { unit_id: Unit.for_user_admin(current_user).select(:id) })
       end
+      evidence
+    end
 
-      evidence.group('tasks.project_id', :skill_level_id)
-              .pluck('tasks.project_id', :skill_level_id,
-                     Arel.sql('COUNT(DISTINCT skill_evidences.task_id)'),
-                     Arel.sql('COUNT(DISTINCT CASE WHEN endorsed_at IS NOT NULL THEN skill_evidences.task_id END)'))
+    # A shared task contributes to each teaching unit, but only once to the overall total.
+    def evidence_counts(evidence, *dimensions)
+      evidence.group(*dimensions, :skill_level_id)
+              .pluck(*dimensions, :skill_level_id,
+                     Arel.sql('COUNT(DISTINCT COALESCE(tasks.shared_task_id, tasks.id))'),
+                     Arel.sql('COUNT(DISTINCT CASE WHEN skill_evidences.endorsed_at IS NOT NULL THEN COALESCE(tasks.shared_task_id, tasks.id) END)'))
+    end
+
+    def evidence_count_data(level_id, submitted, endorsed)
+      { skill_level_id: level_id, submitted: submitted, endorsed: endorsed }
     end
 
     def user_skill_units(user, counts)
@@ -108,7 +120,7 @@ class CompetenciesApi < Grape::API
           teaching_period: unit.teaching_period&.then { |period| "#{period.period} #{period.year}" } || unit.start_date.strftime('%b %Y'),
           course_codes: courses.fetch(unit.unit_definition_id, []).map(&:last).uniq,
           evidence: by_project.fetch(project.id).map do |_, level_id, submitted, endorsed|
-            { skill_level_id: level_id, submitted: submitted, endorsed: endorsed }
+            evidence_count_data(level_id, submitted, endorsed)
           end
         }
       end
@@ -122,7 +134,8 @@ class CompetenciesApi < Grape::API
     end
 
     def student_skill_suggestions(unit, user_id)
-      mapped = TaskDefinitionSkillMapping.where(task_definition: unit.task_definitions).distinct.pluck(:skill_id)
+      source_ids = unit.task_definitions.select('COALESCE(task_definitions.module_task_definition_id, task_definitions.id)')
+      mapped = TaskDefinitionSkillMapping.where(task_definition_id: source_ids).distinct.pluck(:skill_id)
       definition = unit.unit_definition
       return { unit_skill_ids: mapped, course_skill_ids: [] } unless definition
 
@@ -637,9 +650,9 @@ class CompetenciesApi < Grape::API
       error!({ error: 'Student skill claims are unavailable for this task.' }, 403)
     end
 
-    mappings = definition.task_definition_skill_mappings.includes(skill_level: :skill).to_a
+    mappings = definition.effective_skill_mappings.includes(skill_level: :skill).to_a
     task = project.tasks.find_by(task_definition: definition) || Task.new(project: project, task_definition: definition)
-    previous_claims = task.skill_evidences.current.student_selected.map do |claim|
+    previous_claims = task.effective_skill_evidences.current.student_selected.map do |claim|
       {
         skill_level_id: claim.skill_level_id, justification: claim.justification,
         verified_at: claim.verified_by_id && claim.verified_at
@@ -660,7 +673,7 @@ class CompetenciesApi < Grape::API
     error!({ error: 'Not authorised to view task skills' }, 403) unless authorise?(current_user, unit, :get_unit)
 
     definition = unit.task_definitions.find(params[:task_definition_id])
-    definition.task_definition_skill_mappings.includes(skill_level: :skill).map { |row| requirement_data(row) }
+    required_skills_data(definition.effective_skill_mappings)
   end
 
   desc 'Replace staff-defined skill mappings for a task definition'
@@ -672,10 +685,12 @@ class CompetenciesApi < Grape::API
     error!({ error: 'Not authorised to edit task skills' }, 403) unless authorise?(current_user, unit, :add_task_def)
 
     definition = unit.task_definitions.find(params[:task_definition_id])
+    error!({ error: 'Task skills are managed in the learning module' }, 403) if definition.module_task_definition_id?
+
     TaskDefinition.transaction do
       replace_requirements!(definition, :task_definition_skill_mappings, params[:skill_level_ids])
     end
-    definition.task_definition_skill_mappings.includes(skill_level: :skill).map { |row| requirement_data(row) }
+    required_skills_data(definition.task_definition_skill_mappings)
   end
 
   desc 'Show submitted and endorsed skills across enrolled units for one user'
@@ -688,11 +703,13 @@ class CompetenciesApi < Grape::API
     end
 
     user = User.find(params[:id])
-    counts = user_evidence_counts(user)
+    evidence = user_evidence(user)
+    counts = evidence_counts(evidence, 'tasks.project_id')
     levels = SkillLevel.includes(:skill).where(id: counts.map(&:second).uniq)
     {
       user_name: "#{user.first_name} #{user.last_name}",
       levels: levels.map { |level| level_details(level) },
+      totals: evidence_counts(evidence).map { |row| evidence_count_data(*row) },
       units: user_skill_units(user, counts)
     }
   end
@@ -702,13 +719,16 @@ class CompetenciesApi < Grape::API
     project = Project.find(params[:project_id])
     error!({ error: 'Not authorised to view project skills' }, 403) unless authorise?(current_user, project, :get)
 
-    definitions = project.unit.task_definitions.includes(task_definition_skill_mappings: { skill_level: :skill })
-    tasks_by_definition = project.tasks.includes(skill_evidences: { skill_level: :skill }).index_by(&:task_definition_id)
+    mappings = { task_definition_skill_mappings: { skill_level: :skill } }
+    definitions = project.unit.task_definitions.preload(mappings, module_task_definition: mappings)
+    tasks_by_definition = project.tasks.index_by(&:task_definition_id)
+    owner_ids = tasks_by_definition.values.map(&:skill_evidence_owner_id)
+    evidence_by_task = SkillEvidence.current.where(task_id: owner_ids).preload(skill_level: :skill).group_by(&:task_id)
     {
       unit_definition: project.unit.unit_definition && unit_definition_data(project.unit.unit_definition),
       tasks: definitions.map do |definition|
         task = tasks_by_definition[definition.id]
-        evidence = task ? task.skill_evidences.select { |row| row.superseded_at.nil? && row.archived_at.nil? } : []
+        evidence = task ? evidence_by_task.fetch(task.skill_evidence_owner_id, []) : []
         task_skill_progress(definition, task, evidence)
       end
     }

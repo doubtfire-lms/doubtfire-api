@@ -16,6 +16,30 @@ class TeachingPeriodTest < ActiveSupport::TestCase
     assert_equal teaching_period.end_date, unit.end_date
   end
 
+  def test_submission_opening_dates_move_with_due_dates_when_the_period_start_changes
+    start = Time.zone.local(2031, 2, 3)
+    period = FactoryBot.create(:teaching_period, start_date: start)
+    unit = FactoryBot.create(:unit, teaching_period: period, with_students: false, task_count: 0, outcome_count: 0)
+    source_unit = Unit.create!(name: 'Map skills', code: 'MAP', description: 'Map skills', learning_module: true, active: false)
+    source = source_unit.task_definitions.create!(name: 'Read a map', abbreviation: 'MAP1', upload_requirements: [])
+    opens_on = start.to_date + 1.week
+    due = start + 4.weeks
+    dates = ModuleTaskPlacement.default_settings(unit).merge(target_date: due, due_date: due)
+    placement = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: dates.merge(submission_opens_on: opens_on))
+    local = unit.task_definitions.create!(dates.merge(name: 'Plan a route', abbreviation: 'R1', upload_requirements: [], submission_opens_on: opens_on))
+    unrestricted = unit.task_definitions.create!(dates.merge(name: 'Draw a route', abbreviation: 'R2', upload_requirements: []))
+
+    [2.weeks, -1.week].each do |offset|
+      period.update!(start_date: start + offset)
+      [placement, local].each do |definition|
+        assert_equal due + offset, definition.reload.due_date
+        assert_equal opens_on + offset, definition.submission_opens_on
+      end
+      assert_nil unrestricted.reload.submission_opens_on
+      assert_nil source.reload.submission_opens_on
+    end
+  end
+
   def test_last_teaching_date_must_be_within_the_teaching_period
     teaching_period = FactoryBot.build(:teaching_period)
     teaching_period.last_teaching_date = teaching_period.end_date.to_date + 1.day
@@ -205,7 +229,7 @@ class TeachingPeriodTest < ActiveSupport::TestCase
   end
 
   test 'check end date' do
-    TeachingPeriod.all.each do |tp|
+    TeachingPeriod.find_each do |tp|
       assert_equal tp.breaks.first.start_date + tp.breaks.first.number_of_days.days, tp.breaks.first.end_date
     end
   end

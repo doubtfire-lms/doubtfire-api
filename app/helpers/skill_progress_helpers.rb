@@ -24,7 +24,7 @@ module SkillProgressHelpers
   end
 
   def task_skill_progress(definition, task, evidence)
-    mappings = definition.task_definition_skill_mappings
+    mappings = definition.effective_skill_mappings
     mappings = mappings.preload(skill_level: :skill) unless mappings.loaded?
     {
       task_definition_id: definition.id,

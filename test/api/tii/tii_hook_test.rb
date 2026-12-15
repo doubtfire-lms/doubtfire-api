@@ -2,7 +2,7 @@
 
 require 'test_helper'
 
-class TeachingPeriodTest < ActiveSupport::TestCase
+class TiiHookTest < ActiveSupport::TestCase
   include Rack::Test::Methods
   include TestHelpers::TiiTestHelper
   include TestHelpers::TestFileHelper
@@ -80,7 +80,7 @@ class TeachingPeriodTest < ActiveSupport::TestCase
   end
 
   # Test the similarity webhook
-  def test_similarity_webhook
+  def test_similarity_webhook_sets_low_similarity_status
     task = FactoryBot.create(:task)
     user = task.project.user
 
