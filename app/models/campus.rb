@@ -39,7 +39,7 @@ class Campus < ApplicationRecord
       end
     }.join('/')
 
-    Rails.cache.fetch("campuses/#{key}", expires_in: 12.hours) do
+    Rails.cache.fetch("campuses/#{key}", expires_in: 12.hours, skip_nil: true) do
       super
     end
   end
@@ -54,6 +54,10 @@ class Campus < ApplicationRecord
     Rails.cache.delete("campuses/#{id}")
     Rails.cache.delete("campuses/name=#{name}")
     Rails.cache.delete("campuses/abbreviation=#{abbreviation}")
+    # CSV imports use a combined lookup for either value.
+    [name, abbreviation].each do |value|
+      Rails.cache.delete("campuses/abbreviation = :name OR name = :name/name=#{value}")
+    end
   end
 
   def can_destroy?

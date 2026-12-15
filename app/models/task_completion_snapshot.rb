@@ -158,6 +158,38 @@ class TaskCompletionSnapshot < ApplicationRecord
     }
   end
 
+  # Keep identifiers local to the comparison. Only the transition counts go into the cache.
+  def load_target_grade_students
+    grades = unit.grade_values.to_h { |grade| [unit.grade_label(grade), grade.to_s] }
+    campuses = Campus.pluck(:abbreviation, :name).to_h
+    CSV.parse(snapshot_contents.to_s, headers: true).each_with_object({}) do |row, students|
+      student = row['Username'].presence || row['Student ID'].presence
+      grade = grades[row['Target Grade'].to_s.strip]
+      next unless student && grade
+
+      campus = row['Campus'].to_s.strip.presence
+      students[student] ||= [grade, campuses.fetch(campus, campus)]
+    end
+  rescue CSV::MalformedCSVError
+    {}
+  end
+
+  def self.target_grade_transitions(previous, current)
+    all = {}
+    campuses = {}
+    current.each do |student, (grade, campus)|
+      from, previous_campus = previous[student]
+      next unless from
+
+      (all[from] ||= Hash.new(0))[grade] += 1
+      next unless campus && campus == previous_campus
+
+      counts = campuses[campus] ||= {}
+      (counts[from] ||= Hash.new(0))[grade] += 1
+    end
+    { 'all' => all, 'campuses' => campuses }
+  end
+
   # Students per student target grade ('unknown' when unmatched), campus and tutorial ('__all__' for any tutorial), keyed by
   # submitted task counts per task grade in task_grade_values order (e.g. "3,1,0,0").
   def load_submitted_task_count_student_counts

@@ -460,12 +460,13 @@ class Unit < ApplicationRecord
     overseer_image.tag
   end
 
-  def add_tutorial_stream(name, abbreviation, activity_type)
+  def add_tutorial_stream(name, abbreviation, activity_type, category: nil)
     tutorial_stream = TutorialStream.new
     tutorial_stream.name = name
     tutorial_stream.abbreviation = abbreviation
     tutorial_stream.unit = self
     tutorial_stream.activity_type = activity_type
+    tutorial_stream.category = category if category.present?
     tutorial_stream.save!
 
     # add after save to ensure valid tutorial stream
@@ -474,10 +475,11 @@ class Unit < ApplicationRecord
     tutorial_stream
   end
 
-  def update_tutorial_stream(existing_tutorial_stream, name, abbreviation, activity_type)
+  def update_tutorial_stream(existing_tutorial_stream, name, abbreviation, activity_type, category: nil)
     existing_tutorial_stream.name = name if name.present?
     existing_tutorial_stream.abbreviation = abbreviation if abbreviation.present?
     existing_tutorial_stream.activity_type = activity_type if activity_type.present?
+    existing_tutorial_stream.category = category if category.present?
     existing_tutorial_stream.save!
     existing_tutorial_stream
   end
@@ -2056,7 +2058,8 @@ class Unit < ApplicationRecord
 
     csv = parse_import_csv(file)
 
-    missing = TutorialStream.csv_columns - csv.headers
+    # Older exports do not include a category.
+    missing = TutorialStream.csv_columns - csv.headers - ['category']
     if missing.any?
       results[:errors] << { row: csv.headers, message: "Missing headers: #{missing.join(', ')}" }
       return results
@@ -2065,7 +2068,7 @@ class Unit < ApplicationRecord
     seen_abbreviations = []
 
     csv.each do |row|
-      abbreviation, name, activity_type_text = TutorialStream.csv_columns.map { |col| unescape_spreadsheet_formula(row[col]&.strip).presence }
+      abbreviation, name, activity_type_text, category = TutorialStream.csv_columns.map { |col| unescape_spreadsheet_formula(row[col]&.strip).presence }
 
       if abbreviation.nil?
         results[:errors] << { row: row, message: 'Abbreviation cannot be empty.' }
@@ -2084,9 +2087,19 @@ class Unit < ApplicationRecord
         next
       end
 
+      category = category&.downcase
+      if category && !TutorialStream.categories.key?(category)
+        results[:errors] << { row: row, message: "Unknown category '#{category}' -- use one of: #{TutorialStream.categories.keys.join(', ')}" }
+        next
+      end
+
       begin
         tutorial_stream = tutorial_streams.find_by(abbreviation: abbreviation)
-        outcome, message = tutorial_stream.nil? ? create_tutorial_stream_from_csv(abbreviation, name, activity_type) : update_tutorial_stream_from_csv(tutorial_stream, name, activity_type)
+        outcome, message = if tutorial_stream
+                             update_tutorial_stream_from_csv(tutorial_stream, name, activity_type, category)
+                           else
+                             create_tutorial_stream_from_csv(abbreviation, name, activity_type, category)
+                           end
         results[outcome] << { row: row, message: message }
       rescue ActiveRecord::RecordInvalid => e
         results[:errors] << { row: row, message: e.record.errors.full_messages.to_sentence }
@@ -4422,7 +4435,7 @@ class Unit < ApplicationRecord
   end
 
   # Bump when the shape of a stats entry changes, so existing files are rebuilt.
-  TASK_COMPLETION_SNAPSHOT_STATS_VERSION = 2
+  TASK_COMPLETION_SNAPSHOT_STATS_VERSION = 3
 
   # Path to the aggregated stats file, or nil when it is missing or outdated and needs a rebuild.
   # Checked against the small meta file so the stats themselves are never inflated per request.
@@ -4435,6 +4448,7 @@ class Unit < ApplicationRecord
     return nil unless meta.is_a?(Hash) &&
                       meta['version'] == TASK_COMPLETION_SNAPSHOT_STATS_VERSION &&
                       meta['grade_values'] == grade_values &&
+                      meta['teaching_weeks'] == snapshot_teaching_weeks &&
                       meta['snapshot_timestamps'] == TaskCompletionSnapshot.where(unit_id: id).pluck(:snapshot_timestamp).sort
 
     path
@@ -4448,7 +4462,8 @@ class Unit < ApplicationRecord
     return false unless File.exist?(meta_path)
 
     meta = JSON.parse(File.read(meta_path))
-    meta.is_a?(Hash) && meta['version'] == TASK_COMPLETION_SNAPSHOT_STATS_VERSION && meta['grade_values'] == grade_values
+    meta.is_a?(Hash) && meta['version'] == TASK_COMPLETION_SNAPSHOT_STATS_VERSION &&
+      meta['grade_values'] == grade_values && meta['teaching_weeks'] == snapshot_teaching_weeks
   rescue JSON::ParserError
     false
   end
@@ -4471,6 +4486,7 @@ class Unit < ApplicationRecord
       end
 
     entries = entries.sort_by { |entry| -entry['snapshot_timestamp'].to_i }
+    add_target_grade_transitions!(entries, changed_snapshot)
 
     tmp_path = "#{path}.tmp"
     Zlib::GzipWriter.open(tmp_path) { |gz| gz.write(JSON.generate(entries)) }
@@ -4480,6 +4496,7 @@ class Unit < ApplicationRecord
     File.write("#{meta_path}.tmp", JSON.generate({
       'version' => TASK_COMPLETION_SNAPSHOT_STATS_VERSION,
       'grade_values' => grade_values,
+      'teaching_weeks' => snapshot_teaching_weeks,
       'snapshot_timestamps' => entries.map { |entry| entry['snapshot_timestamp'] }.sort
     }))
     FileUtils.mv("#{meta_path}.tmp", meta_path)
@@ -4492,6 +4509,41 @@ class Unit < ApplicationRecord
   end
 
   private
+
+  def snapshot_teaching_weeks
+    pauses = teaching_period&.week_pausing_breaks || []
+    [start_date.to_i, pauses.map { |pause| [pause.start_date.to_i, pause.number_of_days] }.sort]
+  end
+
+  # Entries are newest first. Compare only the last populated capture of each teaching week.
+  def add_target_grade_transitions!(entries, changed_snapshot)
+    weekly = {}
+    entries.each do |entry|
+      week = [week_number(Time.zone.at(entry['snapshot_timestamp'].to_i)), 0].max
+      if entry['student_count'].positive? && !weekly.key?(week)
+        weekly[week] = entry
+      else
+        entry.delete('target_grade_transitions')
+      end
+    end
+
+    weekly.values.last&.delete('target_grade_transitions')
+    snapshots = task_completion_snapshots.reload.index_by(&:snapshot_timestamp)
+    previous_targets = nil
+    weekly.to_a.reverse.each_cons(2) do |(from_week, source), (to_week, target)|
+      from = source['snapshot_timestamp']
+      if target.dig('target_grade_transitions', 'from_timestamp') == from && changed_snapshot&.snapshot_timestamp != from
+        previous_targets = nil
+        next
+      end
+
+      previous_targets ||= snapshots.fetch(from).load_target_grade_students
+      current_targets = snapshots.fetch(target['snapshot_timestamp']).load_target_grade_students
+      counts = TaskCompletionSnapshot.target_grade_transitions(previous_targets, current_targets)
+      target['target_grade_transitions'] = counts.merge('from_timestamp' => from, 'from_week' => from_week, 'to_week' => to_week)
+      previous_targets = current_targets
+    end
+  end
 
   # Read an uploaded CSV with normalised headers (lowercase, spaces as underscores) for the tutorial imports
   def parse_import_csv(file)
@@ -4512,11 +4564,11 @@ class Unit < ApplicationRecord
   end
 
   # Returns [:success, message] or [:errors, message]
-  def create_tutorial_stream_from_csv(abbreviation, name, activity_type)
+  def create_tutorial_stream_from_csv(abbreviation, name, activity_type, category)
     return [:errors, "Name and activity type are required to create stream #{abbreviation}."] if name.nil? || activity_type.nil?
 
     first_stream = !tutorial_streams.exists?
-    add_tutorial_stream(name, abbreviation, activity_type)
+    add_tutorial_stream(name, abbreviation, activity_type, category: category)
 
     message = "Created stream #{abbreviation}."
     # The first stream in a unit takes all existing tasks (see TutorialStream#handle_associated_task_defs)
@@ -4525,9 +4577,10 @@ class Unit < ApplicationRecord
   end
 
   # Returns [:success, message] or [:ignored, message]. Blank cells keep the current value.
-  def update_tutorial_stream_from_csv(tutorial_stream, name, activity_type)
+  def update_tutorial_stream_from_csv(tutorial_stream, name, activity_type, category)
     tutorial_stream.name = name if name
     tutorial_stream.activity_type = activity_type if activity_type
+    tutorial_stream.category = category if category
 
     return [:ignored, "No changes to stream #{tutorial_stream.abbreviation}."] unless tutorial_stream.changed?
 

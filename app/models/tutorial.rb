@@ -13,6 +13,8 @@ class Tutorial < ApplicationRecord
   has_many   :tutorial_sessions, dependent: :destroy
   has_many   :projects, through: :tutorial_enrolments
 
+  scope :timetabled, -> { joins(:tutorial_stream).merge(TutorialStream.timetable) }
+
   # Callbacks - methods called are private
   before_validation :match_room_to_location, if: -> { will_save_change_to_campus_id? || will_save_change_to_meeting_location? }
   before_destroy :can_destroy?, prepend: true
