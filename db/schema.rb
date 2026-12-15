@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_14_023220) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_15_003558) do
   create_table "activity_types", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "abbreviation", null: false
@@ -1134,6 +1134,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_14_023220) do
     t.datetime "updated_at", null: false
     t.bigint "activity_type_id", null: false
     t.bigint "unit_id", null: false
+    t.integer "category", default: 0, null: false
     t.index ["abbreviation", "unit_id"], name: "index_tutorial_streams_on_abbreviation_and_unit_id", unique: true
     t.index ["abbreviation"], name: "index_tutorial_streams_on_abbreviation"
     t.index ["activity_type_id"], name: "fk_rails_14ef80da76"
