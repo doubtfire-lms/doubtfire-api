@@ -458,12 +458,13 @@ class Unit < ApplicationRecord
     overseer_image.tag
   end
 
-  def add_tutorial_stream(name, abbreviation, activity_type)
+  def add_tutorial_stream(name, abbreviation, activity_type, category: nil)
     tutorial_stream = TutorialStream.new
     tutorial_stream.name = name
     tutorial_stream.abbreviation = abbreviation
     tutorial_stream.unit = self
     tutorial_stream.activity_type = activity_type
+    tutorial_stream.category = category if category.present?
     tutorial_stream.save!
 
     # add after save to ensure valid tutorial stream
@@ -472,10 +473,11 @@ class Unit < ApplicationRecord
     tutorial_stream
   end
 
-  def update_tutorial_stream(existing_tutorial_stream, name, abbreviation, activity_type)
+  def update_tutorial_stream(existing_tutorial_stream, name, abbreviation, activity_type, category: nil)
     existing_tutorial_stream.name = name if name.present?
     existing_tutorial_stream.abbreviation = abbreviation if abbreviation.present?
     existing_tutorial_stream.activity_type = activity_type if activity_type.present?
+    existing_tutorial_stream.category = category if category.present?
     existing_tutorial_stream.save!
     existing_tutorial_stream
   end
@@ -2053,7 +2055,8 @@ class Unit < ApplicationRecord
 
     csv = parse_import_csv(file)
 
-    missing = TutorialStream.csv_columns - csv.headers
+    # Older exports do not include a category.
+    missing = TutorialStream.csv_columns - csv.headers - ['category']
     if missing.any?
       results[:errors] << { row: csv.headers, message: "Missing headers: #{missing.join(', ')}" }
       return results
@@ -2062,7 +2065,7 @@ class Unit < ApplicationRecord
     seen_abbreviations = []
 
     csv.each do |row|
-      abbreviation, name, activity_type_text = TutorialStream.csv_columns.map { |col| unescape_spreadsheet_formula(row[col]&.strip).presence }
+      abbreviation, name, activity_type_text, category = TutorialStream.csv_columns.map { |col| unescape_spreadsheet_formula(row[col]&.strip).presence }
 
       if abbreviation.nil?
         results[:errors] << { row: row, message: 'Abbreviation cannot be empty.' }
@@ -2081,9 +2084,19 @@ class Unit < ApplicationRecord
         next
       end
 
+      category = category&.downcase
+      if category && !TutorialStream.categories.key?(category)
+        results[:errors] << { row: row, message: "Unknown category '#{category}' -- use one of: #{TutorialStream.categories.keys.join(', ')}" }
+        next
+      end
+
       begin
         tutorial_stream = tutorial_streams.find_by(abbreviation: abbreviation)
-        outcome, message = tutorial_stream.nil? ? create_tutorial_stream_from_csv(abbreviation, name, activity_type) : update_tutorial_stream_from_csv(tutorial_stream, name, activity_type)
+        outcome, message = if tutorial_stream
+                             update_tutorial_stream_from_csv(tutorial_stream, name, activity_type, category)
+                           else
+                             create_tutorial_stream_from_csv(abbreviation, name, activity_type, category)
+                           end
         results[outcome] << { row: row, message: message }
       rescue ActiveRecord::RecordInvalid => e
         results[:errors] << { row: row, message: e.record.errors.full_messages.to_sentence }
@@ -4549,11 +4562,11 @@ class Unit < ApplicationRecord
   end
 
   # Returns [:success, message] or [:errors, message]
-  def create_tutorial_stream_from_csv(abbreviation, name, activity_type)
+  def create_tutorial_stream_from_csv(abbreviation, name, activity_type, category)
     return [:errors, "Name and activity type are required to create stream #{abbreviation}."] if name.nil? || activity_type.nil?
 
     first_stream = !tutorial_streams.exists?
-    add_tutorial_stream(name, abbreviation, activity_type)
+    add_tutorial_stream(name, abbreviation, activity_type, category: category)
 
     message = "Created stream #{abbreviation}."
     # The first stream in a unit takes all existing tasks (see TutorialStream#handle_associated_task_defs)
@@ -4562,9 +4575,10 @@ class Unit < ApplicationRecord
   end
 
   # Returns [:success, message] or [:ignored, message]. Blank cells keep the current value.
-  def update_tutorial_stream_from_csv(tutorial_stream, name, activity_type)
+  def update_tutorial_stream_from_csv(tutorial_stream, name, activity_type, category)
     tutorial_stream.name = name if name
     tutorial_stream.activity_type = activity_type if activity_type
+    tutorial_stream.category = category if category
 
     return [:ignored, "No changes to stream #{tutorial_stream.abbreviation}."] unless tutorial_stream.changed?
 
