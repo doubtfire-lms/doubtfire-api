@@ -122,6 +122,18 @@ class CreateCampusBuildingsAndRoomLayouts < ActiveRecord::Migration[8.0]
       t.index [:tutorial_session_id, :user_id], unique: true
     end
 
+    create_table :tutorial_session_participant_visits do |t|
+      t.references :tutorial_session_participant, null: false, index: false
+      t.datetime :started_at, null: false
+      t.datetime :ended_at
+      t.bigint :active_participant_id, as: 'CASE WHEN ended_at IS NULL THEN tutorial_session_participant_id END', stored: true
+
+      t.timestamps
+      t.index :active_participant_id, unique: true
+      t.index [:tutorial_session_participant_id, :started_at], name: 'index_tutorial_participant_visits_on_participant_and_start'
+      t.check_constraint 'ended_at IS NULL OR ended_at >= started_at', name: 'tutorial_participant_visit_ends_after_start'
+    end
+
     create_table :tutorial_session_table_visits do |t|
       t.references :tutorial_session_participant, null: false, index: false
       t.references :tutorial_session_table, null: false

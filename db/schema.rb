@@ -1229,6 +1229,18 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_11_064438) do
     t.index ["tutorial_session_participant_id"], name: "idx_on_tutorial_session_participant_id_a8b3249c6e"
   end
 
+  create_table "tutorial_session_participant_visits", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "tutorial_session_participant_id", null: false
+    t.datetime "started_at", null: false
+    t.datetime "ended_at"
+    t.virtual "active_participant_id", type: :bigint, as: "case when `ended_at` is null then `tutorial_session_participant_id` end", stored: true
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["active_participant_id"], name: "idx_on_active_participant_id_11b3132d24", unique: true
+    t.index ["tutorial_session_participant_id", "started_at"], name: "index_tutorial_participant_visits_on_participant_and_start"
+    t.check_constraint "`ended_at` is null or `ended_at` >= `started_at`", name: "tutorial_participant_visit_ends_after_start"
+  end
+
   create_table "tutorial_session_participants", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.bigint "tutorial_session_id", null: false
     t.bigint "user_id", null: false
