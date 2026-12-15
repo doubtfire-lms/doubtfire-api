@@ -86,7 +86,7 @@ class LearningModulesApi < Grape::API
     settings = params.slice(:target_grade, :weighting, :start_date, :target_date, :due_date, :submission_opens_on)
                      .merge(tutorial_stream: stream)
     placement = ModuleTaskPlacement.add!(unit: unit, definition: definition, settings: settings)
-    present placement, with: Entities::TaskDefinitionEntity, my_role: unit.role_for(current_user)
+    present placement, with: Entities::TaskDefinitionEntity, include_task_config: true
   end
 
   desc 'Place selected module tasks and their prerequisites using unit defaults'
@@ -97,6 +97,6 @@ class LearningModulesApi < Grape::API
     unit = teaching_unit_for_placement
     definitions = module_task_definitions.find(params[:task_definition_ids].uniq)
     placements = ModuleTaskPlacement.add_all!(unit: unit, definitions: definitions, settings: ModuleTaskPlacement.default_settings(unit))
-    present placements, with: Entities::TaskDefinitionEntity, my_role: unit.role_for(current_user)
+    present placements, with: Entities::TaskDefinitionEntity, include_task_config: true
   end
 end
