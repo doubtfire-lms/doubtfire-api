@@ -50,14 +50,13 @@ class TutorialQueueEntryTest < ActiveSupport::TestCase
     assert enqueue.waiting?
   end
 
-  def test_closure_preserves_a_claim_for_later_resolution
+  def test_claim_can_be_resolved_after_the_scheduled_end
     entry = enqueue
     assert entry.claim(@tutor)
     ends_at = @session.schedule.ends_at
     travel_to ends_at + 5.minutes
-    @session.close!
 
-    assert_equal ends_at, @session.closed_at
+    assert_not @session.queue_open?
     assert entry.reload.claimed?
     assert entry.resolve(@tutor)
     assert entry.resolved?

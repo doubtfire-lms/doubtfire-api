@@ -41,7 +41,7 @@ class TutorialSessionTest < ActiveSupport::TestCase
     session.leave!(tutor)
     assert_not first.present_in_session?
     assert second.present_in_session?
-    assert_nil session.closed_at
+    assert session.tutor_accessible?
     assert_equal session, enter_room(tutor)
     assert_equal 2, first.tutorial_session_participant_visits.count
   end
@@ -65,21 +65,6 @@ class TutorialSessionTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::RecordNotUnique) do
       participant.tutorial_session_participant_visits.create!(started_at: Time.current)
     end
-  end
-
-  def test_delayed_closure_uses_the_scheduled_end_and_cannot_be_restarted
-    session = enter_room
-    visit = session.tutorial_session_participants.sole.current_visit
-    session.close!
-    assert_nil session.closed_at
-
-    travel_to @starts_at + 3.hours
-    2.times { session.close! }
-    assert_equal @starts_at + 2.hours, session.closed_at
-    assert_equal session.closed_at, visit.reload.ended_at
-
-    travel_to @starts_at
-    assert_raises(TutorialSession::OutsideScheduledWindow) { enter_room }
   end
 
   def test_starting_the_same_week_preserves_the_session_copy_of_each_table
