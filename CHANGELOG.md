@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.2.0-6](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-5...v11.2.0-6) (2026-12-15)
+
+
+### Bug Fixes
+
+* expose Overseer steps to administrators enrolled as students ([3fd7ef3](https://github.com/b0ink/doubtfire-deploy/commit/3fd7ef3129ab62dbdce72f34ba792a0ceba43748))
+
 ## [11.2.0-5](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-4...v11.2.0-5) (2026-12-15)
 
 ## [11.2.0-4](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-3...v11.2.0-4) (2026-12-15)
