@@ -57,6 +57,10 @@ class TutorialTimetablePermissionsTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status, last_response.body
     allocations = last_response_body.to_h { |entry| [entry.fetch('id'), entry.fetch('isAssignedToMe')] }
     assert_equal({ @tutorial.id => true, other_tutorial.id => false }, allocations)
+
+    entry = last_response_body.find { |tutorial| tutorial.fetch('id') == @tutorial.id }
+    assert_equal Time.iso8601(entry.fetch('startAt')) - 15.minutes,
+                 Time.iso8601(entry.fetch('tutorAccessibleFrom'))
   end
 
   def test_tutor_cannot_read_another_units_timetable_or_the_institution_timetable
