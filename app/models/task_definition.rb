@@ -77,7 +77,8 @@ class TaskDefinition < ApplicationRecord
   belongs_to :tutorial_stream, optional: true
   belongs_to :overseer_image, optional: true
 
-  has_many :tasks, dependent:  :destroy # Destroying a task definition will also nuke any instances
+  has_many :tasks, dependent: :destroy # Destroying a task definition will also nuke any instances
+  has_many :task_definition_skill_mappings, dependent: :destroy
   has_many :group_submissions, dependent: :destroy # Destroying a task definition will also nuke any group submissions
   has_many :learning_outcomes, as: :context, dependent: :destroy
   has_many :overseer_steps, -> { order(:sort_order) }, inverse_of: :task_definition, dependent: :destroy
@@ -105,6 +106,8 @@ class TaskDefinition < ApplicationRecord
   validates :max_quality_pts, numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 100, message: 'must be between 0 and 100' }
 
   validate :upload_requirements, :check_upload_requirements_format
+  validates :upload_requirements, presence: { message: 'must include a file to allow students to select skills' },
+                                  if: :allow_student_skill_selection?
   validate :submission_history_required_for_overseer
 
   validates :description, length: { maximum: 4095, allow_blank: true }
@@ -120,9 +123,14 @@ class TaskDefinition < ApplicationRecord
   validate :check_existing_prerequisites
 
   validate :cant_disable_aip_only_if_aip_tasks_exist
+  validate :cant_enable_aip_only_if_required_complete
 
   include TaskDefinitionTiiModule
   include TaskDefinitionSimilarityModule
+
+  def student_skill_selection_enabled?
+    allow_student_skill_selection? && upload_requirements.present? && group_set_id.nil? && !staff_managed_task?
+  end
 
   def grade_due_date_overrides
     grade_due_dates.map do |override|
@@ -157,6 +165,11 @@ class TaskDefinition < ApplicationRecord
     )
   end
 
+  def use_loaded_content_links(content_link:, task_resource_link:)
+    @content_link = content_link
+    @task_resource_link = task_resource_link
+  end
+
   def has_task_resource_link?
     task_resource_link.present? && task_resource_link.unit_content_site.file?(task_resource_link.route)
   end
@@ -188,6 +201,15 @@ class TaskDefinition < ApplicationRecord
     if tasks.where(task_status_id: TaskStatus.assess_in_portfolio.id).exists?
       errors.add(:assess_in_portfolio_only, "cannot be disabled while tasks are in the Assess in Portfolio state")
     end
+  end
+
+  def cant_enable_aip_only_if_required_complete
+    return unless will_save_change_to_assess_in_portfolio_only? && assess_in_portfolio_only?
+
+    dependent = TaskPrerequisite.joins(:task_definition).find_by(prerequisite_id: id, task_status_id: TaskStatus.complete.id)
+    return unless dependent
+
+    errors.add(:assess_in_portfolio_only, "cannot be enabled while #{dependent.task_definition.abbreviation} requires this task to be complete")
   end
 
   def check_existing_prerequisites
@@ -249,7 +271,9 @@ class TaskDefinition < ApplicationRecord
     FileHelper.task_file_dir_for_unit(other_unit, create = true)
 
     if has_task_sheet?
-      FileUtils.cp(task_sheet, new_td.task_sheet())
+      destination = new_td.task_sheet()
+      FileUtils.cp(task_sheet, destination)
+      FileUtils.chmod(0o644, destination)
     end
 
     if has_uploaded_task_resources?
@@ -262,6 +286,12 @@ class TaskDefinition < ApplicationRecord
     end
 
     new_td.save!
+    active_mappings = task_definition_skill_mappings.joins(skill: :skill_framework)
+                                                    .where(skills: { archived: false }, skill_frameworks: { archived: false })
+    active_mappings.find_each do |mapping|
+      new_td.task_definition_skill_mappings.create!(skill: mapping.skill, skill_level: mapping.skill_level)
+    end
+
     overseer_steps.find_each do |step|
       new_td.overseer_steps.create!(
         step.attributes.except('id', 'task_definition_id', 'created_at', 'updated_at')
@@ -369,6 +399,12 @@ class TaskDefinition < ApplicationRecord
     "#{idx.to_s.rjust(3, '0')}-#{upload_requirements[idx]['type']}.*"
   end
 
+  def self.valid_upload_requirement_filename?(name)
+    return false unless name.is_a?(String) && name.ascii_only?
+
+    name.match?(/\A[a-zA-Z0-9_\- .]+\z/) && !['', '.', '..'].include?(name.strip)
+  end
+
   # Validate the format of the upload requirements
   def check_upload_requirements_format
     json_data = self.upload_requirements
@@ -403,7 +439,7 @@ class TaskDefinition < ApplicationRecord
       end
 
       # Check the name matches a valid filename format
-      unless req['name'].match?(/^[a-zA-Z0-9_\- .]+$/)
+      unless self.class.valid_upload_requirement_filename?(req['name'])
         errors.add(:upload_requirements, "the name for item #{i + 1} does not seem to be a valid filename --> #{req['name']}.")
       end
 
@@ -968,7 +1004,10 @@ class TaskDefinition < ApplicationRecord
   end
 
   def add_task_sheet(file)
-    FileUtils.mv file, task_sheet
+    destination = task_sheet
+    FileUtils.mv file, destination
+    # Uploaded tempfiles can be 0600; the file server reads this from a separate host.
+    FileUtils.chmod(0o644, destination)
   end
 
   def remove_task_sheet()
@@ -979,11 +1018,13 @@ class TaskDefinition < ApplicationRecord
 
   # Move task resources into place
   def add_task_resources(file, copy: false)
+    destination = task_resources
     if copy
-      FileUtils.cp file, task_resources
+      FileUtils.cp file, destination
     else
-      FileUtils.mv file, task_resources
+      FileUtils.mv file, destination
     end
+    FileUtils.chmod(0o644, destination)
 
     # If TII is enabled, then we need to great group attachments
     if tii_checks?
@@ -1012,11 +1053,13 @@ class TaskDefinition < ApplicationRecord
   end
 
   def add_scorm_data(file, copy: false)
+    destination = task_scorm_data
     if copy
-      FileUtils.cp file, task_scorm_data
+      FileUtils.cp file, destination
     else
-      FileUtils.mv file, task_scorm_data
+      FileUtils.mv file, destination
     end
+    FileUtils.chmod(0o644, destination)
   end
 
   def remove_scorm_data()

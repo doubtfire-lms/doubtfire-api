@@ -78,6 +78,53 @@ class TaskCompletionSnapshotTest < ActiveSupport::TestCase
     )
   end
 
+  test 'weekly transitions keep equal and opposite moves when a later capture replaces the week' do
+    campus = @unit.tutorials.first.campus
+    pass = @unit.grade_label(0)
+    credit = @unit.grade_label(1)
+    original = CSV.generate do |csv|
+      csv << ['Username', 'Campus', 'Target Grade']
+      5.times do |i|
+        csv << ["up-#{i}", campus.abbreviation, pass]
+        csv << ["down-#{i}", campus.abbreviation, credit]
+      end
+    end
+    @snapshot.store_stats!(original)
+    early = FactoryBot.create(:task_completion_snapshot, unit: @unit, snapshot_timestamp: (@snapshot.snapshot_time + 1.week).to_i.to_s)
+    early.store_stats!(original)
+    entries = @unit.refresh_task_completion_snapshot_stats!
+    assert_equal({ '0' => { '0' => 5 }, '1' => { '1' => 5 } }, entries.first.dig('target_grade_transitions', 'all'))
+
+    latest = FactoryBot.create(:task_completion_snapshot, unit: @unit, snapshot_timestamp: (early.snapshot_time + 1.day).to_i.to_s)
+    latest.store_stats!(CSV.generate do |csv|
+      csv << ['Username', 'Campus', 'Target Grade']
+      5.times do |i|
+        csv << ["down-#{i}", campus.abbreviation, pass]
+        csv << ["up-#{i}", campus.abbreviation, credit]
+      end
+      csv << ['up-0', campus.abbreviation, credit]
+    end)
+
+    entries = @unit.refresh_task_completion_snapshot_stats!(latest)
+    transitions = entries.first.fetch('target_grade_transitions')
+    expected = { '0' => { '1' => 5 }, '1' => { '0' => 5 } }
+    assert_equal expected, transitions['all']
+    assert_equal expected, transitions['campuses'][campus.name]
+    assert_equal @snapshot.snapshot_timestamp, transitions['from_timestamp']
+    assert_not entries.second.key?('target_grade_transitions')
+    assert_equal entries, @unit.refresh_task_completion_snapshot_stats!
+  end
+
+  test 'transitions require the same student in both snapshots and the same campus when filtered' do
+    previous = { 'left' => %w[0 West], 'stayed' => %w[0 West], 'transferred' => %w[1 East] }
+    current = { 'joined' => %w[1 West], 'stayed' => %w[0 West], 'transferred' => %w[0 West] }
+
+    transitions = TaskCompletionSnapshot.target_grade_transitions(previous, current)
+
+    assert_equal({ '0' => { '0' => 1 }, '1' => { '0' => 1 } }, transitions['all'])
+    assert_equal({ 'West' => { '0' => { '0' => 1 } } }, transitions['campuses'])
+  end
+
   test 'load_stats returns empty hash if file missing' do
     snapshot = FactoryBot.create(
       :task_completion_snapshot,

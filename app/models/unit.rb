@@ -48,6 +48,7 @@ class Unit < ApplicationRecord
       :download_jplag_report,
       :get_marking_sessions,
       :get_tutor_times,
+      :grant_extensions,
       :get_staff_notes
     ]
 
@@ -87,7 +88,8 @@ class Unit < ApplicationRecord
       :capture_task_completion_snapshot,
       :manage_unit_content,
       :mannage_communications,
-      :delete_engagement
+      :delete_engagement,
+      :grant_extensions,
     ]
 
     # What can admin do with units?
@@ -125,6 +127,7 @@ class Unit < ApplicationRecord
       :delete_engagement,
       :manage_unit_content,
       :mannage_communications,
+      :grant_extensions,
     ]
 
     # What can auditors do with units?
@@ -184,6 +187,7 @@ class Unit < ApplicationRecord
   # Model associations.
   # When a Unit is destroyed, any TaskDefinitions, Tutorials, and ProjectConvenor instances will also be destroyed.
   has_many :projects, dependent: :destroy, inverse_of: :unit # projects first to remove tasks
+  belongs_to :unit_definition, optional: true
   has_many :group_sets, dependent: :destroy, inverse_of: :unit # group sets next to remove groups
   has_many :task_definitions, dependent: :destroy, inverse_of: :unit
   has_many :tutorials, dependent: :destroy, inverse_of: :unit # tutorials need groups and tasks deleted before it...
@@ -250,6 +254,7 @@ class Unit < ApplicationRecord
 
   before_validation :default_last_teaching_date, on: :create
   before_validation :sync_last_teaching_date_with_end_date, on: :update
+  before_validation :sync_details_from_unit_definition, if: :unit_definition
 
   validate :validate_end_date_after_start_date
   validate :validate_last_teaching_date
@@ -454,12 +459,13 @@ class Unit < ApplicationRecord
     overseer_image.tag
   end
 
-  def add_tutorial_stream(name, abbreviation, activity_type)
+  def add_tutorial_stream(name, abbreviation, activity_type, category: nil)
     tutorial_stream = TutorialStream.new
     tutorial_stream.name = name
     tutorial_stream.abbreviation = abbreviation
     tutorial_stream.unit = self
     tutorial_stream.activity_type = activity_type
+    tutorial_stream.category = category if category.present?
     tutorial_stream.save!
 
     # add after save to ensure valid tutorial stream
@@ -468,10 +474,11 @@ class Unit < ApplicationRecord
     tutorial_stream
   end
 
-  def update_tutorial_stream(existing_tutorial_stream, name, abbreviation, activity_type)
+  def update_tutorial_stream(existing_tutorial_stream, name, abbreviation, activity_type, category: nil)
     existing_tutorial_stream.name = name if name.present?
     existing_tutorial_stream.abbreviation = abbreviation if abbreviation.present?
     existing_tutorial_stream.activity_type = activity_type if activity_type.present?
+    existing_tutorial_stream.category = category if category.present?
     existing_tutorial_stream.save!
     existing_tutorial_stream
   end
@@ -661,6 +668,12 @@ class Unit < ApplicationRecord
     self.last_teaching_date ||= teaching_period&.last_teaching_date || end_date&.to_date
   end
 
+  def sync_details_from_unit_definition
+    self.code = unit_definition.code
+    self.name = unit_definition.name
+    self.description = unit_definition.description.presence || unit_definition.name
+  end
+
   def sync_last_teaching_date_with_end_date
     return unless will_save_change_to_end_date? && !will_save_change_to_last_teaching_date?
     return unless last_teaching_date == end_date_change_to_be_saved.first&.to_date
@@ -684,7 +697,10 @@ class Unit < ApplicationRecord
   def rollover(teaching_period, start_date, end_date, new_code, last_teaching_date = nil)
     new_unit = self.dup
 
-    new_unit.code = new_code if new_code.present?
+    if new_code.present? && new_code != code
+      new_unit.code = new_code
+      new_unit.unit_definition = nil
+    end
 
     if teaching_period.present?
       new_unit.teaching_period = teaching_period
@@ -861,15 +877,24 @@ class Unit < ApplicationRecord
   end
 
   def student_query(enrolled)
+    # Aggregate per project so the main query does not join every task, similarity and note
+    project_similarities = Task.joins(:project)
+                               .where(projects: { unit_id: id })
+                               .joins('INNER JOIN task_similarities ON task_similarities.task_id = tasks.id')
+                               .group('tasks.project_id')
+                               .select('tasks.project_id', 'MAX(CASE WHEN task_similarities.flagged THEN task_similarities.pct ELSE 0 END) AS max_pct')
+    project_staff_notes = StaffNote.joins(:project)
+                                   .where(projects: { unit_id: id })
+                                   .group(:project_id)
+                                   .select(:project_id, 'COUNT(*) AS note_count')
+
     q = projects
         .joins(:user)
-        .joins('LEFT OUTER JOIN tasks ON projects.id = tasks.project_id')
-        .joins('LEFT JOIN task_definitions ON tasks.task_definition_id = task_definitions.id')
-        .joins('LEFT OUTER JOIN task_similarities ON tasks.id = task_similarities.task_id')
+        .joins("LEFT OUTER JOIN (#{project_similarities.to_sql}) project_similarities ON project_similarities.project_id = projects.id")
         .joins('LEFT OUTER JOIN tutorial_enrolments ON tutorial_enrolments.project_id = projects.id')
         .joins('LEFT OUTER JOIN tutorials ON tutorials.id = tutorial_enrolments.tutorial_id')
         .joins('LEFT OUTER JOIN tutorial_streams ON tutorials.tutorial_stream_id = tutorial_streams.id')
-        .joins('LEFT OUTER JOIN staff_notes ON staff_notes.project_id = projects.id')
+        .joins("LEFT OUTER JOIN (#{project_staff_notes.to_sql}) project_staff_notes ON project_staff_notes.project_id = projects.id")
         .group(
           'projects.id',
           'projects.target_grade',
@@ -908,12 +933,12 @@ class Unit < ApplicationRecord
           'projects.grade_rationale AS grade_rationale',
           'projects.spec_con_days AS spec_con_days',
           'projects.portfolio_production_date AS portfolio_production_date',
-          'MAX(CASE WHEN task_similarities.flagged THEN task_similarities.pct ELSE 0 END) AS task_similarities_max_pct',
+          'COALESCE(MAX(project_similarities.max_pct), 0) AS task_similarities_max_pct',
           # Get tutorial for each stream in unit
           *tutorial_streams.map { |s| "MAX(CASE WHEN tutorials.tutorial_stream_id = #{s.id} OR tutorials.tutorial_stream_id IS NULL THEN tutorials.id ELSE NULL END) AS tutorial_#{s.id}" },
           # Get tutorial for case when no stream
           "MAX(CASE WHEN tutorial_streams.id IS NULL THEN tutorials.id ELSE NULL END) AS tutorial",
-          'COUNT(DISTINCT staff_notes.id) AS staff_note_count',
+          'COALESCE(MAX(project_staff_notes.note_count), 0) AS staff_note_count',
           'projects.portfolio_submission_date as portfolio_submission_date'
         )
         .order('users.first_name')
@@ -2031,7 +2056,8 @@ class Unit < ApplicationRecord
 
     csv = parse_import_csv(file)
 
-    missing = TutorialStream.csv_columns - csv.headers
+    # Older exports do not include a category.
+    missing = TutorialStream.csv_columns - csv.headers - ['category']
     if missing.any?
       results[:errors] << { row: csv.headers, message: "Missing headers: #{missing.join(', ')}" }
       return results
@@ -2040,7 +2066,7 @@ class Unit < ApplicationRecord
     seen_abbreviations = []
 
     csv.each do |row|
-      abbreviation, name, activity_type_text = TutorialStream.csv_columns.map { |col| unescape_spreadsheet_formula(row[col]&.strip).presence }
+      abbreviation, name, activity_type_text, category = TutorialStream.csv_columns.map { |col| unescape_spreadsheet_formula(row[col]&.strip).presence }
 
       if abbreviation.nil?
         results[:errors] << { row: row, message: 'Abbreviation cannot be empty.' }
@@ -2059,9 +2085,19 @@ class Unit < ApplicationRecord
         next
       end
 
+      category = category&.downcase
+      if category && !TutorialStream.categories.key?(category)
+        results[:errors] << { row: row, message: "Unknown category '#{category}' -- use one of: #{TutorialStream.categories.keys.join(', ')}" }
+        next
+      end
+
       begin
         tutorial_stream = tutorial_streams.find_by(abbreviation: abbreviation)
-        outcome, message = tutorial_stream.nil? ? create_tutorial_stream_from_csv(abbreviation, name, activity_type) : update_tutorial_stream_from_csv(tutorial_stream, name, activity_type)
+        outcome, message = if tutorial_stream
+                             update_tutorial_stream_from_csv(tutorial_stream, name, activity_type, category)
+                           else
+                             create_tutorial_stream_from_csv(abbreviation, name, activity_type, category)
+                           end
         results[outcome] << { row: row, message: message }
       rescue ActiveRecord::RecordInvalid => e
         results[:errors] << { row: row, message: e.record.errors.full_messages.to_sentence }
@@ -2137,7 +2173,100 @@ class Unit < ApplicationRecord
     tutorial_streams.map { |ts| ts.abbreviation }
   end
 
+  AUTOMATED_STATUS_WINDOW = 30.seconds
+  OVERSEER_MAX_QUEUE_WAIT = 24.hours
+  LATE_SUBMISSION_WINDOW = 5.seconds
+  STAFF_CORRECTION_WINDOW = 1.minute
+
+  # Heuristic: staff status comments near an automated comment, matching an overseer run's result, or set by a late submission count as automated.
+  def status_comment_counts_by_source
+    task_scope = tasks.select('tasks.id')
+    student_ids = projects.pluck(:user_id).to_set
+
+    markers = TaskComment
+              .where(task_id: task_scope)
+              .where("task_comments.comment LIKE '**Automated comment%' OR task_comments.content_type = ?", DiscussTimeoutComment.expired)
+              .pluck(:task_id, :created_at)
+              .group_by(&:first)
+
+    student_comments, staff_comments = TaskStatusComment
+                                       .where(task_id: task_scope)
+                                       .where.not(task_status_id: nil)
+                                       .order(:created_at)
+                                       .pluck(:id, :task_id, :user_id, :task_status_id, :created_at)
+                                       .partition { |_, _, user_id| student_ids.include?(user_id) }
+    staff_comments = staff_comments.group_by { |row| row[1] }
+
+    ready_id = TaskStatus.ready_for_feedback.id
+    late_status_ids = [TaskStatus.time_exceeded.id, TaskStatus.assess_in_portfolio.id]
+    submission_times = (student_comments + staff_comments.values.flatten(1))
+                       .select { |_, _, _, status_id| status_id == ready_id }
+                       .group_by { |row| row[1] }
+                       .transform_values { |rows| rows.map(&:last) }
+
+    # Each overseer run claims the first matching staff status comment before the next run on that task.
+    overseer_comment_ids = Set.new
+    OverseerAssessment
+      .where(task_id: task_scope)
+      .where.not(result_task_status: nil)
+      .order(:created_at)
+      .pluck(:task_id, :result_task_status, :created_at)
+      .group_by(&:first)
+      .each do |task_id, runs|
+        runs.each_with_index do |(_, result, started_at), index|
+          ends_at = [runs[index + 1]&.last, started_at + OVERSEER_MAX_QUEUE_WAIT].compact.min
+          match = staff_comments.fetch(task_id, []).find do |id, _, _, status_id, created_at|
+            overseer_comment_ids.exclude?(id) && TaskStatus.id_to_key(status_id).to_s == result && created_at >= started_at && created_at < ends_at
+          end
+          overseer_comment_ids << match.first if match
+        end
+      end
+
+    counts = Hash.new { |hash, key| hash[key] = Hash.new(0) }
+
+    (student_comments + staff_comments.values.flatten(1)).group_by { |row| row[1] }.each do |task_id, rows|
+      events = rows.sort_by { |id, _, _, _, created_at| [created_at, id] }.map do |id, _, user_id, status_id, created_at|
+        student = student_ids.include?(user_id)
+        automated = !student && (
+          overseer_comment_ids.include?(id) ||
+          markers.fetch(task_id, []).any? { |_, time| (time - created_at).abs <= AUTOMATED_STATUS_WINDOW } ||
+          (late_status_ids.include?(status_id) &&
+            submission_times.fetch(task_id, []).any? { |time| created_at.between?(time, time + LATE_SUBMISSION_WINDOW) })
+        )
+        { status_id: status_id, created_at: created_at, automated: automated, staff_manual: !student && !automated }
+      end
+
+      count_status_events(counts[task_id], events, markers.fetch(task_id, []).map(&:last), ready_id)
+    end
+
+    counts
+  end
+
+  def count_status_events(task_counts, events, marker_times, ready_id)
+    # Staff correcting themselves: of quick successive manual staff changes, only the last counts.
+    events = events.reject.with_index do |event, index|
+      following = events[index + 1]
+      event[:staff_manual] && following&.dig(:staff_manual) && following[:created_at] - event[:created_at] <= STAFF_CORRECTION_WINDOW
+    end
+
+    events.each_with_index do |event, index|
+      task_counts["#{TaskStatus.id_to_key(event[:status_id])}_#{event[:automated] ? 'automated' : 'manual'}"] += 1
+      next unless event[:status_id] == ready_id
+
+      following = events[index + 1]
+      # Failed overseer tests without a status change still leave an automated comment before the next status.
+      bounced = following&.dig(:automated) ||
+                marker_times.any? { |time| time >= event[:created_at] && (following.nil? || time <= following[:created_at]) }
+      task_counts[bounced ? 'ready_for_feedback_auto_bounced' : 'ready_for_feedback_reached_tutor'] += 1
+    end
+  end
+
   def times_tasks_have_been_assessed
+    status_keys = (2..15).map { |id| TaskStatus.id_to_key(id).to_s }
+    source_columns = status_keys.flat_map { |key| ["#{key}_manual", "#{key}_automated"] } +
+                     %w[ready_for_feedback_auto_bounced ready_for_feedback_reached_tutor]
+    source_counts = status_comment_counts_by_source
+
     CSV.generate() do |csv|
       # Add headers
       csv << [
@@ -2146,6 +2275,7 @@ class Unit < ApplicationRecord
         'Student Username',
         'Student Name',
         'Project ID',
+        'Enrolled',
         'Task Definition',
         'Task ID',
         'complete',
@@ -2155,7 +2285,8 @@ class Unit < ApplicationRecord
         'discuss',
         'demonstrate',
         'ready_for_feedback',
-        'discussed_in_class'
+        'discussed_in_class',
+        *source_columns
       ]
 
       tasks
@@ -2172,6 +2303,7 @@ class Unit < ApplicationRecord
         "users.first_name AS first_name",
         "users.last_name AS last_name",
         "tasks.project_id AS project_id",
+        "IF(projects.enrolled, 'TRUE', 'FALSE') AS enrolled",
         "task_definitions.abbreviation AS task_abbr",
         "tasks.id AS task_id",
         "(SELECT COUNT(*) FROM task_engagements te WHERE te.task_id = tasks.id AND te.engagement = 'Complete') AS complete_count",
@@ -2183,7 +2315,7 @@ class Unit < ApplicationRecord
         "(SELECT COUNT(*) FROM task_engagements te WHERE te.task_id = tasks.id AND te.engagement = 'Ready for Feedback') AS ready_for_feedback_count",
         "(SELECT COUNT(*) FROM task_comments tc WHERE tc.task_id = tasks.id AND tc.content_type = 'discussed_in_class') AS discussed_in_class_count",
       )
-      .group("tasks.id, task_definitions.abbreviation, tutorials.id, users.id")
+      .group("tasks.id, task_definitions.abbreviation, tutorials.id, users.id, projects.enrolled")
       .each do |row|
         csv << [
           row["tutorial_abbreviation"],
@@ -2191,6 +2323,7 @@ class Unit < ApplicationRecord
           row["username"],
           "#{row['first_name']} #{row['last_name']}",
           row["project_id"],
+          row["enrolled"],
           row["task_abbr"],
           row["task_id"],
           row["complete_count"],
@@ -2200,7 +2333,8 @@ class Unit < ApplicationRecord
           row["discuss_count"],
           row["demonstrate_count"],
           row["ready_for_feedback_count"],
-          row["discussed_in_class_count"]
+          row["discussed_in_class_count"],
+          *source_columns.map { |column| source_counts.dig(row["task_id"], column) || 0 }
         ]
       end
     end
@@ -2800,18 +2934,21 @@ class Unit < ApplicationRecord
         next unless file.file? # Skip folders
 
         file_name = File.basename(file.name)
-        if (File.extname(file.name) == '.pdf') || (File.extname(file.name) == '.zip')
+        extension = File.extname(file.name)
+        if %w[.pdf .zip].include?(extension)
           found = false
           # sort task definitions by longest abbreviation to ensure longest matches
           task_definitions.sort_by { |td| -td.abbreviation.size }.each do |td|
             next unless /^#{td.abbreviation}/ =~ file_name
 
-            file.extract ("#{task_path}#{FileHelper.sanitized_filename(td.abbreviation)}#{File.extname(file.name)}") { true }
+            dest = "#{task_path}#{FileHelper.sanitized_filename(td.abbreviation)}#{extension}"
+            file.extract(File.basename(dest), destination_directory: File.dirname(dest)) { true }
+            FileUtils.chmod(0o644, dest)
             result[:success] << { row: file.name, message: "Added as task #{td.abbreviation}" }
             found = true
 
             # Update task resources in turn it in
-            td.send_group_attachments_to_tii if File.extname(file.name) == '.zip' && td.tii_checks?
+            td.send_group_attachments_to_tii if extension == '.zip' && td.tii_checks?
             break
           end
 
@@ -2858,11 +2995,19 @@ class Unit < ApplicationRecord
       .select('tutorials.tutorial_stream_id as tutorial_stream_id', 'tutorials.id as tutorial_id', 'project_id', 'tutorials.unit_role_id as unit_role_id').to_sql
   end
 
+  # SQL condition for comments that count towards staff unread counts
+  def staff_inbox_comment_condition(table)
+    staff_attention = TaskComment.attention_audiences.fetch('staff')
+    "(#{table}.attention_audience IS NULL OR #{table}.attention_audience = #{staff_attention}) " \
+      "AND (#{table}.type IS NULL OR #{table}.type <> 'TaskStatusComment') " \
+      "AND (#{table}.content_type IS NULL OR (#{table}.content_type <> 'plan' " \
+      "AND #{table}.content_type <> 'discussed_in_class'))"
+  end
+
   #
   # Return all tasks from the database for this unit and given user
   #
   def get_all_tasks_for(user, my_tutorials_only = false)
-    staff_attention = TaskComment.attention_audiences.fetch('staff')
     unread_comment = '(COALESCE(crc.last_read_comment_id, 0) < task_comments.id ' \
                      'AND COALESCE(tutor_crc.last_read_comment_id, 0) < task_comments.id ' \
                      "AND task_comments.user_id <> #{user.id.to_i})"
@@ -2877,13 +3022,7 @@ class Unit < ApplicationRecord
               joins("LEFT JOIN comment_read_cursors crc ON crc.task_id = tasks.id AND crc.user_id = #{user.id.to_i}").
               joins('LEFT JOIN comment_read_cursors tutor_crc ON tutor_crc.task_id = tasks.id ' \
                     'AND tutor_crc.user_id = task_tutor_roles.user_id').
-              joins(
-                'LEFT JOIN task_comments ON task_comments.task_id = tasks.id ' \
-                "AND (task_comments.attention_audience IS NULL OR task_comments.attention_audience = #{staff_attention}) " \
-                "AND (task_comments.type IS NULL OR task_comments.type <> 'TaskStatusComment') " \
-                "AND (task_comments.content_type IS NULL OR (task_comments.content_type <> 'plan' " \
-                "AND task_comments.content_type <> 'discussed_in_class'))"
-              ).
+              joins("LEFT JOIN task_comments ON task_comments.task_id = tasks.id AND #{staff_inbox_comment_condition('task_comments')}").
               joins("LEFT JOIN task_pins ON task_pins.task_id = tasks.id AND task_pins.user_id = #{user.id}").
               joins("LEFT JOIN (#{similarity_stats}) task_similarity_stats ON task_similarity_stats.task_id = tasks.id").
               select(
@@ -2961,9 +3100,19 @@ class Unit < ApplicationRecord
     inbox_date = "CASE WHEN task_statuses.id = #{TaskStatus.ready_for_feedback.id} " \
                  "THEN COALESCE(submission_date, #{oldest_unread_comment_at}) " \
                  "ELSE COALESCE(#{oldest_unread_comment_at}, submission_date) END"
+    inbox_statuses = [TaskStatus.ready_for_feedback, TaskStatus.need_help]
+    # Skip tasks that cannot match the HAVING below before their comments are joined
+    inbox_candidate = 'tasks.task_status_id IN (:ids) ' \
+                      'OR EXISTS (SELECT 1 FROM task_pins inbox_pins WHERE inbox_pins.task_id = tasks.id AND inbox_pins.user_id = :user_id) ' \
+                      'OR EXISTS (SELECT 1 FROM task_comments unread_comments WHERE unread_comments.task_id = tasks.id ' \
+                      'AND unread_comments.id > COALESCE(crc.last_read_comment_id, 0) ' \
+                      'AND unread_comments.id > COALESCE(tutor_crc.last_read_comment_id, 0) ' \
+                      'AND unread_comments.user_id <> :user_id ' \
+                      "AND #{staff_inbox_comment_condition('unread_comments')})"
     get_all_tasks_for(user, my_students_only)
+      .where(inbox_candidate, ids: inbox_statuses, user_id: user.id)
       .select(Arel.sql("#{inbox_date} AS waiting_since"))
-      .having("task_statuses.id IN (:ids) OR COUNT(task_pins.task_id) > 0 OR SUM(case when #{unread_comment} AND task_comments.id IS NOT NULL then COALESCE(task_similarity_stats.similarity_count, 1) else 0 end) > 0", ids: [TaskStatus.ready_for_feedback, TaskStatus.need_help])
+      .having("task_statuses.id IN (:ids) OR COUNT(task_pins.task_id) > 0 OR SUM(case when #{unread_comment} AND task_comments.id IS NOT NULL then COALESCE(task_similarity_stats.similarity_count, 1) else 0 end) > 0", ids: inbox_statuses)
       .order(Arel.sql("pinned DESC, #{inbox_date} ASC, task_definition_id ASC, tasks.id ASC"))
   end
 
@@ -3514,21 +3663,10 @@ class Unit < ApplicationRecord
         requested_status = TaskStatus.status_for_name(task_entry['status'].to_s)
         raise "Unable to update task status to '#{task_entry['status']}'." if requested_status.nil?
 
-        status_changed = false
-        comment_added = false
-
-        unless task.task_status == requested_status
-          task.trigger_transition(trigger: task_entry['status'], by_user: user, quality: task_entry['new quality'].to_i) # saves task
-          task.grade_task(task_entry['new grade']) # try to grade task if need be
-          status_changed = true
-        end
-
-        new_comment = task_entry['new comment'].to_s.strip
-        last_comment = task.comments.last&.comment.to_s.strip
-        if new_comment.present? && last_comment != new_comment
-          task.add_text_comment user, new_comment
-          comment_added = true
-        end
+        status_changed, comment_added = task.apply_batch_feedback!(
+          by_user: user, status: requested_status, grade: task_entry['new grade'],
+          quality: task_entry['new quality'].to_i, comment: task_entry['new comment'].to_s.strip
+        )
 
         if status_changed || comment_added
           success << { row: task_entry, message: "Updated task #{task.task_definition.abbreviation} for #{owner_text}" } if status_changed
@@ -4305,7 +4443,7 @@ class Unit < ApplicationRecord
   end
 
   # Bump when the shape of a stats entry changes, so existing files are rebuilt.
-  TASK_COMPLETION_SNAPSHOT_STATS_VERSION = 2
+  TASK_COMPLETION_SNAPSHOT_STATS_VERSION = 3
 
   # Path to the aggregated stats file, or nil when it is missing or outdated and needs a rebuild.
   # Checked against the small meta file so the stats themselves are never inflated per request.
@@ -4318,6 +4456,7 @@ class Unit < ApplicationRecord
     return nil unless meta.is_a?(Hash) &&
                       meta['version'] == TASK_COMPLETION_SNAPSHOT_STATS_VERSION &&
                       meta['grade_values'] == grade_values &&
+                      meta['teaching_weeks'] == snapshot_teaching_weeks &&
                       meta['snapshot_timestamps'] == TaskCompletionSnapshot.where(unit_id: id).pluck(:snapshot_timestamp).sort
 
     path
@@ -4331,7 +4470,8 @@ class Unit < ApplicationRecord
     return false unless File.exist?(meta_path)
 
     meta = JSON.parse(File.read(meta_path))
-    meta.is_a?(Hash) && meta['version'] == TASK_COMPLETION_SNAPSHOT_STATS_VERSION && meta['grade_values'] == grade_values
+    meta.is_a?(Hash) && meta['version'] == TASK_COMPLETION_SNAPSHOT_STATS_VERSION &&
+      meta['grade_values'] == grade_values && meta['teaching_weeks'] == snapshot_teaching_weeks
   rescue JSON::ParserError
     false
   end
@@ -4354,6 +4494,7 @@ class Unit < ApplicationRecord
       end
 
     entries = entries.sort_by { |entry| -entry['snapshot_timestamp'].to_i }
+    add_target_grade_transitions!(entries, changed_snapshot)
 
     tmp_path = "#{path}.tmp"
     Zlib::GzipWriter.open(tmp_path) { |gz| gz.write(JSON.generate(entries)) }
@@ -4363,6 +4504,7 @@ class Unit < ApplicationRecord
     File.write("#{meta_path}.tmp", JSON.generate({
       'version' => TASK_COMPLETION_SNAPSHOT_STATS_VERSION,
       'grade_values' => grade_values,
+      'teaching_weeks' => snapshot_teaching_weeks,
       'snapshot_timestamps' => entries.map { |entry| entry['snapshot_timestamp'] }.sort
     }))
     FileUtils.mv("#{meta_path}.tmp", meta_path)
@@ -4375,6 +4517,41 @@ class Unit < ApplicationRecord
   end
 
   private
+
+  def snapshot_teaching_weeks
+    pauses = teaching_period&.week_pausing_breaks || []
+    [start_date.to_i, pauses.map { |pause| [pause.start_date.to_i, pause.number_of_days] }.sort]
+  end
+
+  # Entries are newest first. Compare only the last populated capture of each teaching week.
+  def add_target_grade_transitions!(entries, changed_snapshot)
+    weekly = {}
+    entries.each do |entry|
+      week = [week_number(Time.zone.at(entry['snapshot_timestamp'].to_i)), 0].max
+      if entry['student_count'].positive? && !weekly.key?(week)
+        weekly[week] = entry
+      else
+        entry.delete('target_grade_transitions')
+      end
+    end
+
+    weekly.values.last&.delete('target_grade_transitions')
+    snapshots = task_completion_snapshots.reload.index_by(&:snapshot_timestamp)
+    previous_targets = nil
+    weekly.to_a.reverse.each_cons(2) do |(from_week, source), (to_week, target)|
+      from = source['snapshot_timestamp']
+      if target.dig('target_grade_transitions', 'from_timestamp') == from && changed_snapshot&.snapshot_timestamp != from
+        previous_targets = nil
+        next
+      end
+
+      previous_targets ||= snapshots.fetch(from).load_target_grade_students
+      current_targets = snapshots.fetch(target['snapshot_timestamp']).load_target_grade_students
+      counts = TaskCompletionSnapshot.target_grade_transitions(previous_targets, current_targets)
+      target['target_grade_transitions'] = counts.merge('from_timestamp' => from, 'from_week' => from_week, 'to_week' => to_week)
+      previous_targets = current_targets
+    end
+  end
 
   # Read an uploaded CSV with normalised headers (lowercase, spaces as underscores) for the tutorial imports
   def parse_import_csv(file)
@@ -4396,11 +4573,11 @@ class Unit < ApplicationRecord
   end
 
   # Returns [:success, message] or [:errors, message]
-  def create_tutorial_stream_from_csv(abbreviation, name, activity_type)
+  def create_tutorial_stream_from_csv(abbreviation, name, activity_type, category)
     return [:errors, "Name and activity type are required to create stream #{abbreviation}."] if name.nil? || activity_type.nil?
 
     first_stream = !tutorial_streams.exists?
-    add_tutorial_stream(name, abbreviation, activity_type)
+    add_tutorial_stream(name, abbreviation, activity_type, category: category)
 
     message = "Created stream #{abbreviation}."
     # The first stream in a unit takes all existing tasks (see TutorialStream#handle_associated_task_defs)
@@ -4409,9 +4586,10 @@ class Unit < ApplicationRecord
   end
 
   # Returns [:success, message] or [:ignored, message]. Blank cells keep the current value.
-  def update_tutorial_stream_from_csv(tutorial_stream, name, activity_type)
+  def update_tutorial_stream_from_csv(tutorial_stream, name, activity_type, category)
     tutorial_stream.name = name if name
     tutorial_stream.activity_type = activity_type if activity_type
+    tutorial_stream.category = category if category
 
     return [:ignored, "No changes to stream #{tutorial_stream.abbreviation}."] unless tutorial_stream.changed?
 

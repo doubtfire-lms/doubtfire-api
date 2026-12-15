@@ -183,6 +183,39 @@ class TasksApiTest < ActiveSupport::TestCase
     end
   end
 
+  def test_submission_details_report_the_original_archive_independently_of_the_pdf
+    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    project = unit.active_projects.first
+    definition = unit.task_definitions.first
+    path = "/api/projects/#{project.id}/task_def_id/#{definition.id}/submission_details"
+    add_auth_header_for(user: project.student)
+
+    get path
+    assert_equal 200, last_response.status
+    assert_equal false, last_response_body.fetch('has_submission_files')
+
+    task = project.task_for_task_definition(definition)
+    task.update!(submission_date: 1.day.ago)
+    pdf = task.final_pdf_path
+    File.write(pdf, '%PDF-1.4 submission')
+    get path
+    assert_equal true, last_response_body.fetch('has_pdf')
+    assert_equal false, last_response_body.fetch('has_submission_files')
+
+    FileUtils.rm_f(pdf)
+    archive = task.zip_file_path_for_done_task
+    FileUtils.mkdir_p(File.dirname(archive))
+    Zip::File.open(archive, create: true) do |zip|
+      zip.get_output_stream("#{task.id}/000-code.rb") { |stream| stream.write('puts 42') }
+    end
+    get path
+    assert_equal false, last_response_body.fetch('has_pdf')
+    assert_equal true, last_response_body.fetch('has_submission_files')
+  ensure
+    FileUtils.rm_f(pdf) if pdf
+    FileUtils.rm_f(archive) if archive
+  end
+
   def test_get_task_submission_details_creates_session_and_activity
     # Start with a fresh unit and task definition
     unit = FactoryBot.create(:unit, auto_apply_extension_before_deadline: false)
@@ -1312,7 +1345,7 @@ class TasksApiTest < ActiveSupport::TestCase
     unit.update!(allow_flexible_dates: false)
   end
 
-  def test_claim_overflow_task_creates_analytics_log
+  def test_claim_overflow_task_requires_write_access_and_creates_analytics_log
     travel_to Time.zone.parse('2026-04-15 10:30:00 UTC') do
       unit = create(
         :unit,
@@ -1330,7 +1363,7 @@ class TasksApiTest < ActiveSupport::TestCase
 
       claiming_tutor = create(:user, :tutor)
       claiming_role = unit.employ_staff(claiming_tutor, Role.tutor)
-      claiming_role.update!(can_mark_overflow_tasks: true)
+      claiming_role.update!(can_mark_overflow_tasks: true, observer_only: true)
 
       project = unit.active_projects.first
       task_definition = unit.task_definitions.first
@@ -1339,9 +1372,16 @@ class TasksApiTest < ActiveSupport::TestCase
 
       add_auth_header_for(user: claiming_tutor)
 
+      endpoint = "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/claim_overflow_task"
+      assert_no_difference ['OverflowTaskClaim.count', 'OverflowTaskClaimLog.count'] do
+        post endpoint
+        assert_equal 403, last_response.status, last_response_body
+      end
+
+      claiming_role.update!(observer_only: false)
       assert_difference('OverflowTaskClaim.count', 1) do
         assert_difference('OverflowTaskClaimLog.count', 1) do
-          post "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/claim_overflow_task"
+          post endpoint
         end
       end
 
@@ -1389,4 +1429,18 @@ class TasksApiTest < ActiveSupport::TestCase
     assert_nil Task.find_by(project: project, task_definition: td)&.grade
   end
 
+  def test_refresh_task_includes_unread_comment_count
+    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1, stream_count: 0)
+    project = unit.projects.first
+    td = unit.task_definitions.first
+    project.task_for_task_definition(td).add_text_comment(unit.main_convenor_user, 'Hello')
+
+    add_auth_header_for(user: project.student)
+    get "/api/projects/#{project.id}/refresh_tasks/#{td.id}"
+
+    assert_equal 200, last_response.status, last_response_body
+    assert_equal td.id, last_response_body['task_definition_id']
+    assert_equal 1, last_response_body['num_new_comments']
+    assert_not last_response_body.key?('completion_date'), 'nil dates must be omitted, not sent as null'
+  end
 end

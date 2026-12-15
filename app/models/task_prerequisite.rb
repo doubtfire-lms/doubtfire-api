@@ -16,6 +16,7 @@ class TaskPrerequisite < ApplicationRecord
   validates :prerequisite_id, uniqueness: { scope: :task_definition_id, message: "already exists for this task" }
   validate :same_unit
   validate :prerequisite_grade_not_higher
+  validate :complete_not_required_for_portfolio_only_prerequisite
 
   def prerequisite_due_date_not_after_task
     return unless task_definition && prerequisite
@@ -50,5 +51,11 @@ class TaskPrerequisite < ApplicationRecord
        prerequisite.target_grade > task_definition.target_grade
       errors.add(:base, "Prerequisite can not have a higher target grade")
     end
+  end
+
+  def complete_not_required_for_portfolio_only_prerequisite
+    return unless prerequisite&.assess_in_portfolio_only? && task_status_id == TaskStatus.complete.id
+
+    errors.add(:base, "Prerequisite #{prerequisite.abbreviation} is assessed in portfolio only and cannot be required to be complete")
   end
 end

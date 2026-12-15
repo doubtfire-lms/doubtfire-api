@@ -279,20 +279,23 @@ class AcceptOverseerJob
   end
 
   def extract_submission_entries(task, entries, work_dir, prefix)
-    # Extract submission files, removing any parent folders.
+    root = File.realpath(work_dir)
     entries.each do |entry|
       parts = entry.name.delete_prefix(prefix).split('/')
       next unless parts.first == task.id.to_s && parts.length >= 2
 
-      file_name = parts.second
-      index = file_name.to_i
+      index = parts.second.to_i
+      filename = task.upload_requirements&.dig(index, 'name')
+      unless TaskDefinition.valid_upload_requirement_filename?(filename)
+        raise Zip::Error, "Invalid upload requirement filename at index #{index}"
+      end
 
-      file = task.upload_requirements[index]
-      final_name = file['name']
+      destination = File.expand_path(filename, root)
+      if File.dirname(destination) != root || entry.symlink? || File.symlink?(destination)
+        raise Zip::Error, 'Unsafe submission extraction path'
+      end
 
-      dest_path = File.join(work_dir, final_name)
-      FileUtils.mkdir_p(File.dirname(dest_path))
-      entry.extract(File.basename(dest_path), destination_directory: File.dirname(dest_path)) { true }
+      entry.extract(filename, destination_directory: root) { true }
     end
   end
 

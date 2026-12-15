@@ -12,7 +12,7 @@ class PollNotificationDigestsJob
   def perform
     return if Doubtfire::Application.config.notification_emails_from.blank?
 
-    NotificationSetting.due.find_each do |setting|
+    NotificationSetting.due.select(:id).find_each do |setting|
       SendNotificationDigestJob.perform_async(setting.id)
     end
   end

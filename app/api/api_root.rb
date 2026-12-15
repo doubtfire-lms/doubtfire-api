@@ -66,6 +66,7 @@ class ApiRoot < Grape::API
   mount LearningOutcomesApi
   mount ProjectsApi
   mount SettingsApi
+  mount StaffGrantExtensionApi
   mount StudentsApi
   mount Submission::PortfolioApi
   mount Submission::PortfolioEvidenceApi
@@ -81,6 +82,7 @@ class ApiRoot < Grape::API
   mount LtiApi if Doubtfire::Application.config.lti_enabled
   mount TaskPrerequisitesApi
   mount CommunicationRulesApi
+  mount CompetenciesApi
 
   mount Tii::TurnItInApi
   mount Tii::TurnItInHooksApi
@@ -128,6 +130,7 @@ class ApiRoot < Grape::API
   AuthenticationHelpers.add_auth_to GroupSetsApi
   AuthenticationHelpers.add_auth_to LearningOutcomesApi
   AuthenticationHelpers.add_auth_to ProjectsApi
+  AuthenticationHelpers.add_auth_to StaffGrantExtensionApi
   AuthenticationHelpers.add_auth_to StudentsApi
   AuthenticationHelpers.add_auth_to Submission::PortfolioApi
   AuthenticationHelpers.add_auth_to Submission::PortfolioEvidenceApi
@@ -142,6 +145,7 @@ class ApiRoot < Grape::API
   AuthenticationHelpers.add_auth_to LtiApi if Doubtfire::Application.config.lti_enabled
   AuthenticationHelpers.add_auth_to TaskPrerequisitesApi
   AuthenticationHelpers.add_auth_to CommunicationRulesApi
+  AuthenticationHelpers.add_auth_to CompetenciesApi
 
   AuthenticationHelpers.add_auth_to Tii::TurnItInApi
   AuthenticationHelpers.add_auth_to Tii::TiiGroupAttachmentApi

@@ -35,6 +35,11 @@ class TiiAction < ApplicationRecord
   serialize :log, coder: JSON
   attribute :log, default: -> { [] }
 
+  MAX_LOG_LINES = 25
+
+  # Ensure log does not get too long!
+  before_save { self.log = log.last(MAX_LOG_LINES) if log.is_a?(Array) && log.size > MAX_LOG_LINES }
+
   def description
     'Generic Turnitin Action'
   end
@@ -60,11 +65,6 @@ class TiiAction < ApplicationRecord
 
     result = run
     self.log << { date: Time.zone.now, message: "#{type} Ended" }
-
-    # Ensure log does not get too long!
-    if self.log.size > 25
-      self.log = self.log.last(25)
-    end
 
     save
 
@@ -188,7 +188,7 @@ class TiiAction < ApplicationRecord
       self.error_code = :authentication_error
       return
     when 451
-      self.error_cde = :no_user_with_accepted_eula
+      self.error_code = :no_user_with_accepted_eula
       return
     when 429 # is not currently used by TCA
       self.error_code = :rate_limited

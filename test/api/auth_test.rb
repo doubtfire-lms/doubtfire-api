@@ -81,6 +81,11 @@ class AuthTest < ActiveSupport::TestCase
     assert actual_auth.key?('user'), 'Expect response to have a user'
     assert actual_auth.key?('auth_token'), 'Expect response to have a auth token'
 
+    cable_cookie = last_response.cookies[AuthenticationHelpers::CABLE_SESSION_COOKIE]
+    assert cable_cookie, 'Expect a cable session cookie to be set'
+    assert_equal '/cable', cable_cookie.path
+    assert_not_equal actual_auth['auth_token'], cable_cookie.value.first
+
     response_user_data = actual_auth['user']
 
     # Check that the returned user has the required details.
@@ -221,6 +226,7 @@ class AuthTest < ActiveSupport::TestCase
 
     assert_equal('', last_response.cookies['refresh_token'].value.first, 'Expect refresh token to be deleted')
     assert_equal('', last_response.cookies['username'].value.first, 'Expect username to be deleted')
+    assert last_response.cookies[AuthenticationHelpers::CABLE_SESSION_COOKIE], 'Expect cable cookie without remember me'
   end
 
   # Test auth when username is invalid
@@ -368,6 +374,7 @@ class AuthTest < ActiveSupport::TestCase
 
     assert_equal('', last_response.cookies['username'].value.first)
     assert_equal('', last_response.cookies['refresh_token'].value.first)
+    assert_equal('', last_response.cookies[AuthenticationHelpers::CABLE_SESSION_COOKIE].value.first)
   end
 
   def test_refresh_token
@@ -388,6 +395,7 @@ class AuthTest < ActiveSupport::TestCase
 
     assert_equal :general, new_token.token_type.to_sym
     assert_equal last_response_body['auth_token'], new_token.authentication_token
+    assert last_response.cookies[AuthenticationHelpers::CABLE_SESSION_COOKIE]
 
     # Test using to refresh the auth token
     add_auth_header_for(user: user, auth_token: new_token.authentication_token)

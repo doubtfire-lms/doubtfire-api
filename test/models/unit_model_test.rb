@@ -197,9 +197,11 @@ class UnitModelTest < ActiveSupport::TestCase
 
     @unit.task_definitions.each do |td|
       assert File.exist?(td.task_sheet), "#{td.abbreviation} task sheet missing"
+      assert_equal 0o644, File.stat(td.task_sheet).mode & 0o777
     end
 
     assert File.exist? @unit.task_definitions.first.task_resources
+    assert_equal 0o644, File.stat(@unit.task_definitions.first.task_resources).mode & 0o777
 
     # extra checks to ensure the filename matching behavior is correct (longest match)
     td = @unit.task_definitions.find_by(abbreviation: "T1")
@@ -219,9 +221,11 @@ class UnitModelTest < ActiveSupport::TestCase
 
     unit2.task_definitions.each do |td|
       assert File.exist?(td.task_sheet), 'task sheet is absent'
+      assert_equal 0o644, File.stat(td.task_sheet).mode & 0o777
     end
 
     assert File.exist?(unit2.task_definitions.first.task_resources), 'task resource is absent'
+    assert_equal 0o644, File.stat(unit2.task_definitions.first.task_resources).mode & 0o777
 
     unit2.destroy
   end
@@ -868,6 +872,7 @@ class UnitModelTest < ActiveSupport::TestCase
 
   test 'unit and task titles allow common teaching title punctuation' do
     assert FactoryBot.build(:unit, name: 'C# for Beginners (Part 1)').valid?
+    assert FactoryBot.build(:unit, name: 'Moon Gardening 101: Growing Lettuce').valid?
     assert FactoryBot.build(:task_definition, unit: @unit, name: 'Hyphenated-Task #1 (Core)').valid?
     assert FactoryBot.build(:task_definition, unit: @unit, name: 'P1.1 - Hello World').valid?
     assert FactoryBot.build(:task_definition, unit: @unit, name: "Student's Task").valid?
@@ -877,7 +882,7 @@ class UnitModelTest < ActiveSupport::TestCase
   end
 
   test 'unit and task titles reject unsupported punctuation' do
-    ['={', '=2+2', '@command', 'Unit=Name', 'Unit@Name'].each do |value|
+    ['={', '=2+2', '@command', 'Unit=Name', 'Unit@Name', 'Design, Testing', 'Design; Testing'].each do |value|
       unit = FactoryBot.build(:unit, name: value)
       task_definition = FactoryBot.build(:task_definition, unit: @unit, name: value)
 

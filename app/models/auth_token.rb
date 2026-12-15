@@ -1,6 +1,8 @@
 class AuthToken < ApplicationRecord
   belongs_to :user, optional: false
 
+  after_destroy_commit :disconnect_cable_connections, if: :general?
+
   encrypts :authentication_token
 
   validates :authentication_token, presence: true
@@ -65,5 +67,13 @@ class AuthToken < ApplicationRecord
     if user.token_for_text?(authentication_token, nil)
       errors.add(:authentication_token, 'already exists for the selected user')
     end
+  end
+
+  private
+
+  def disconnect_cable_connections
+    ActionCable.server.remote_connections.where(current_user: user, auth_token_id: id).disconnect(reconnect: false)
+  rescue StandardError => e
+    Rails.logger.error("Could not disconnect Action Cable connections for auth token #{id}: #{e.message}")
   end
 end

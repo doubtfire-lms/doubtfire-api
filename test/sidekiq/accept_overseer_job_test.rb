@@ -1,6 +1,28 @@
 require 'test_helper'
 
 class AcceptOverseerJobTest < ActiveSupport::TestCase
+  def test_submission_extraction_requires_a_valid_stored_filename
+    task_definition = TaskDefinition.new(upload_requirements: [{ 'name' => 'Main file.rb' }])
+    task = Task.new(id: 1, task_definition: task_definition)
+    job = AcceptOverseerJob.new
+
+    Dir.mktmpdir('overseer-submission') do |root|
+      work_dir = File.join(root, 'work')
+      archive_path = File.join(root, 'submission.zip')
+      FileUtils.mkdir_p(work_dir)
+      write_zip(archive_path, 'timestamp/1/000-code.rb' => 'ordinary submission')
+
+      job.extract_student_submission_files(task, archive_path, work_dir, 'timestamp')
+      assert_equal 'ordinary submission', File.read(File.join(work_dir, 'Main file.rb'))
+
+      task_definition.upload_requirements = [{ 'name' => "Main file.rb\nnotes.rb" }]
+      assert_raises(Zip::Error) do
+        job.extract_student_submission_files(task, archive_path, work_dir, 'timestamp')
+      end
+      assert_equal ['Main file.rb'], Dir.children(work_dir)
+    end
+  end
+
   def test_assessment_archive_cannot_escape_the_work_directory
     Dir.mktmpdir('overseer-resources') do |root|
       work_dir = File.join(root, 'work')

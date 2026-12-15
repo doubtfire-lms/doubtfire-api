@@ -411,6 +411,7 @@ class TiiActionUploadSubmission < TiiAction
           file.close
         end
       end
+      FileUtils.chmod(0o644, filename)
 
       entity.status = :similarity_pdf_downloaded
       entity.save

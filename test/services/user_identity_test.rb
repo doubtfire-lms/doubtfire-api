@@ -91,13 +91,29 @@ class UserIdentityTest < ActiveSupport::TestCase
     config = Doubtfire::Application.config
     original = config.email_errors_to
     config.email_errors_to = 'errors@example.com'
+    incoming_login_id = user.login_id.upcase
 
     assert UserIdentity.username_changed?(user, user.login_id, 'renamed-person@example.com')
     assert_not UserIdentity.username_changed?(user, SecureRandom.uuid, 'renamed-person@example.com')
     assert_not UserIdentity.username_changed?(user, user.login_id, "#{user.username}@elsewhere.com")
 
-    assert_not UserIdentity.blocked?(user, login_id: user.login_id, email: 'renamed-person@example.com', source: 'test')
-    assert_includes ActionMailer::Base.deliveries.last.subject, 'Username changed'
+    assert_not UserIdentity.blocked?(user, login_id: incoming_login_id, email: 'renamed-person@example.com', source: 'test')
+    assert_equal 1, SendUsernameChangeAlertJob.jobs.size
+    assert_empty ActionMailer::Base.deliveries
+
+    SendUsernameChangeAlertJob.drain
+    email = ActionMailer::Base.deliveries.last
+    body = email.body.decoded
+    assert_equal ['errors@example.com'], email.to
+    assert_includes email.subject, 'Username changed'
+    assert_includes body, "Existing account ID: #{user.id}"
+    assert_includes body, "Existing username: #{user.username}"
+    assert_includes body, "Existing login ID: #{user.login_id}"
+    assert_includes body, "Existing email: #{user.email}"
+    assert_includes body, "Incoming login ID: #{incoming_login_id}"
+    assert_includes body, 'Incoming email: renamed-person@example.com'
+    assert_includes body, 'Username derived from incoming email: renamed-person'
+    assert_includes body, 'Source: test'
   ensure
     config.email_errors_to = original
   end

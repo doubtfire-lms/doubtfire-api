@@ -196,6 +196,19 @@ class TaskDefinitionTest < ActiveSupport::TestCase
     assert_empty task_definition.errors[:upload_requirements]
   end
 
+  def test_upload_requirement_names_must_be_single_filenames
+    task_definition = FactoryBot.build(:task_definition)
+
+    [nil, 42, '', ' ', '.', '..', "main.rb\nnotes.rb", 'folder/main.rb'].each do |name|
+      task_definition.upload_requirements = [{ 'key' => 'file0', 'name' => name, 'type' => 'code' }]
+
+      task_definition.validate
+
+      assert_includes task_definition.errors[:upload_requirements],
+                      "the name for item 1 does not seem to be a valid filename --> #{name}."
+    end
+  end
+
   def test_normalizes_duplicate_and_out_of_order_upload_requirement_keys
     task_definition = FactoryBot.build(
       :task_definition,
@@ -946,6 +959,26 @@ class TaskDefinitionTest < ActiveSupport::TestCase
     td1.assess_in_portfolio_only = false
     assert_not td1.valid?, '"Assess in Portfolio Only" cannot be disabled while tasks are in the Assess in Portfolio state'
     assert_includes td1.errors[:assess_in_portfolio_only], 'cannot be disabled while tasks are in the Assess in Portfolio state'
+  end
+
+  def test_cant_enable_aip_only_when_dependent_requires_complete
+    unit = FactoryBot.create(:unit, student_count: 1, task_count: 2)
+    prerequisite_definition, dependent_definition = unit.task_definitions.first(2)
+    prerequisite_definition.update!(target_grade: 0)
+    dependent_definition.update!(target_grade: 0)
+    prerequisite = TaskPrerequisite.create!(
+      task_definition: dependent_definition,
+      prerequisite: prerequisite_definition,
+      task_status_id: TaskStatus.complete.id
+    )
+
+    prerequisite_definition.assess_in_portfolio_only = true
+    assert_not prerequisite_definition.valid?
+    assert_includes prerequisite_definition.errors[:assess_in_portfolio_only],
+                    "cannot be enabled while #{dependent_definition.abbreviation} requires this task to be complete"
+
+    prerequisite.update!(task_status_id: TaskStatus.ready_for_feedback.id)
+    assert prerequisite_definition.valid?, prerequisite_definition.errors.full_messages
   end
 
   def test_reset_overdue_tasks_on_due_date_change

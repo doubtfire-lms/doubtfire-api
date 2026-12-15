@@ -49,6 +49,9 @@ class Notification < ApplicationRecord
   validates :kind, inclusion: { in: KINDS }
   validates :deduplication_key, presence: true, uniqueness: { scope: :recipient_id }
 
+  after_commit -> { NotificationChannel.broadcast_unread_count_changed(recipient_id) }, on: :create
+  after_commit -> { NotificationChannel.broadcast_unread_count_changed(recipient_id) }, on: :destroy, if: -> { read_at.nil? }
+
   scope :unread, -> { where(read_at: nil) }
   scope :recently_read, -> { where(read_at: 30.days.ago..) }
   scope :email_pending, -> { unread.where(email_processed_at: nil) }
@@ -358,10 +361,12 @@ class Notification < ApplicationRecord
   # Moderation notifications stay unread until their recipient marks the tutor note itself as read.
   def self.mark_read(relation, at: Time.current, include_moderation: false)
     relation = relation.where.not(kind: MODERATION_KINDS) unless include_moderation
+    # update_all skips callbacks, so collect who to ping before the rows change
+    recipient_ids = relation.distinct.pluck(:recipient_id)
 
     # A group must share one exact read timestamp so read history can reconstruct the group.
     # rubocop:disable Rails/SkipsModelValidations
-    relation.update_all(
+    count = relation.update_all(
       [
         'read_at = ?, email_processed_at = COALESCE(email_processed_at, ?), updated_at = ?',
         at,
@@ -370,6 +375,8 @@ class Notification < ApplicationRecord
       ]
     )
     # rubocop:enable Rails/SkipsModelValidations
+    NotificationChannel.broadcast_unread_count_changed(recipient_ids) if count.positive?
+    count
   end
 
   def self.mark_task_read(recipient, task)
@@ -394,9 +401,11 @@ class Notification < ApplicationRecord
 
     # Keep email_processed_at unchanged so manually reopening a comment never resends email.
     # rubocop:disable Rails/SkipsModelValidations
-    where(recipient: recipient, task_comment_id: later_comment_ids)
-      .update_all(read_at: nil, updated_at: Time.current)
+    count = where(recipient: recipient, task_comment_id: later_comment_ids)
+            .update_all(read_at: nil, updated_at: Time.current)
     # rubocop:enable Rails/SkipsModelValidations
+    NotificationChannel.broadcast_unread_count_changed(recipient.id) if count.positive?
+    count
   end
 
   def self.resolve_task_kinds(task, kinds)

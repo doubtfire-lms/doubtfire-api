@@ -24,4 +24,21 @@ class AuthTokenTest < ActiveSupport::TestCase
 
     assert_raises(ActiveRecord::RecordNotFound) { token.reload }
   end
+
+  def test_destroying_general_token_disconnects_its_cable_connections
+    user = FactoryBot.create(:user)
+    token = user.generate_authentication_token!
+    disconnect_reconnect = nil
+    remote_connection = Object.new
+    remote_connection.define_singleton_method(:disconnect) { |reconnect:| disconnect_reconnect = reconnect }
+
+    ActionCable.server.remote_connections.stub(:where, lambda { |identifiers|
+      assert_equal({ current_user: user, auth_token_id: token.id }, identifiers)
+      remote_connection
+    }) do
+      token.destroy!
+    end
+
+    assert_equal false, disconnect_reconnect
+  end
 end

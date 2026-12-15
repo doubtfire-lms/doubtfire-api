@@ -9,6 +9,41 @@ class CommunicationRulesApiTest < ActiveSupport::TestCase
     Rails.application
   end
 
+  def test_reading_communication_configuration_requires_unit_communications_permission
+    unit = transferable_unit('T1.1')
+    communication_set = transferable_set(unit)
+    rule = communication_set.communication_rules.first
+    schedule = communication_set.communication_set_schedules.create!(name: 'Reminder', anchor_week: 1, anchor_day: 'Monday', active: false)
+    student = FactoryBot.create(:project, unit: unit).user
+    tutor = FactoryBot.create(:user, :tutor)
+    unit.employ_staff(tutor, Role.tutor)
+
+    base_path = "/api/units/#{unit.id}"
+    set_path = "#{base_path}/communication_sets/#{communication_set.id}"
+    rule_path = "#{base_path}/communication_rules/#{rule.id}"
+    paths = [
+      "#{base_path}/communication_sets",
+      "#{base_path}/communication_rules",
+      set_path,
+      "#{set_path}/schedules",
+      "#{set_path}/schedules/#{schedule.id}",
+      "#{set_path}/rules",
+      "#{set_path}/export",
+      "#{rule_path}/preview",
+      "#{rule_path}/conditions",
+      "#{rule_path}/actions",
+      "#{rule_path}/export"
+    ]
+
+    [[unit.main_convenor_user, 200], [student, 403], [tutor, 403]].each do |user, expected_status|
+      add_auth_header_for(user: user)
+      paths.each do |path|
+        get path
+        assert_equal expected_status, last_response.status, "#{user.role.name} GET #{path}: #{last_response_body}"
+      end
+    end
+  end
+
   def test_create_and_update_relative_activity_condition
     admin = FactoryBot.create(:user, :admin)
     unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, outcome_count: 0, staff_count: 0)

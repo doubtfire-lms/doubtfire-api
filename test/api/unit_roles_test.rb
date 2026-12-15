@@ -18,7 +18,41 @@ class UnitRolesTest < ActiveSupport::TestCase
     # UnitRole.joins(:role, :unit).where("user_id = :user_id and roles.name <> 'Student'", user_id: user.id)
 
     assert_equal last_response.status, 200
-    assert_equal UnitRole.joins(:role, :unit).where("user_id = :user_id and roles.name <> 'Student'", user_id: User.first.id).count, last_response_body.count
+    active_roles = UnitRole.joins(:role)
+                           .left_joins(unit: :teaching_period)
+                           .where("user_id = :user_id and roles.name <> 'Student'", user_id: User.first.id)
+                           .where(units: { active: true })
+                           .where('units.teaching_period_id IS NULL OR teaching_periods.active_until > ?', Time.current)
+                           .count
+    assert_equal active_roles, last_response_body.count
+  end
+
+  def test_get_unit_roles_returns_all_units_when_active_only_is_false
+    user = FactoryBot.create(:user, :convenor)
+    active_unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, outcome_count: 0, staff_count: 0)
+    active_period = FactoryBot.create(:teaching_period)
+    active_period_unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, outcome_count: 0, staff_count: 0, teaching_period: active_period)
+    inactive_unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, outcome_count: 0, staff_count: 0, active: false)
+    old_period = FactoryBot.create(:teaching_period, start_date: 6.months.ago, end_date: 3.months.ago, active_until: 2.months.ago)
+    expired_period_unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, outcome_count: 0, staff_count: 0, teaching_period: old_period)
+    active_unit.employ_staff(user, Role.convenor)
+    active_period_unit.employ_staff(user, Role.convenor)
+    inactive_unit.employ_staff(user, Role.convenor)
+    expired_period_unit.employ_staff(user, Role.convenor)
+    add_auth_header_for(user: user)
+
+    get '/api/unit_roles'
+    assert_equal 200, last_response.status
+    returned_unit_ids = last_response_body.map { |role| role['unit']['id'] }
+    assert_equal [active_unit.id, active_period_unit.id].sort, returned_unit_ids.sort
+
+    get '/api/unit_roles?active_only=true'
+    returned_unit_ids = last_response_body.map { |role| role['unit']['id'] }
+    assert_equal [active_unit.id, active_period_unit.id].sort, returned_unit_ids.sort
+
+    get '/api/unit_roles?active_only=false'
+    returned_unit_ids = last_response_body.map { |role| role['unit']['id'] }
+    assert_equal [active_unit.id, active_period_unit.id, inactive_unit.id, expired_period_unit.id].sort, returned_unit_ids.sort
   end
 
   def test_post_bad_unit_roles
@@ -75,6 +109,43 @@ class UnitRolesTest < ActiveSupport::TestCase
     put_json "/api/unit_roles/#{staff_role.id}", { unit_role: { role_id: Role.convenor.id } }
     assert_equal 200, last_response.status
     assert_equal Role.convenor, staff_role.reload.role
+  end
+
+  def test_global_observer_convenor_cannot_manage_unit_staff_or_employ_self
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, outcome_count: 0, staff_count: 0)
+    observer = FactoryBot.create(:user, :convenor, observe_all_units: true)
+    new_staff = FactoryBot.create(:user, :tutor)
+    existing_staff = FactoryBot.create(:user, :tutor)
+    existing_role = unit.employ_staff(existing_staff, Role.tutor)
+
+    assert_cannot_manage_unit_staff(observer: observer, unit: unit, candidates: [new_staff, observer], existing_role: existing_role)
+  end
+
+  def test_observer_only_unit_convenor_cannot_manage_unit_staff
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, outcome_count: 0, staff_count: 0)
+    observer = FactoryBot.create(:user, :convenor)
+    unit.employ_staff(observer, Role.convenor).update!(observer_only: true)
+    new_staff = FactoryBot.create(:user, :tutor)
+    existing_staff = FactoryBot.create(:user, :tutor)
+    existing_role = unit.employ_staff(existing_staff, Role.tutor)
+
+    assert_cannot_manage_unit_staff(observer: observer, unit: unit, candidates: [new_staff], existing_role: existing_role)
+  end
+
+  def test_global_observer_with_observer_only_unit_role_cannot_manage_staff
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, outcome_count: 0, staff_count: 0)
+    observer = FactoryBot.create(:user, :convenor, observe_all_units: true)
+    observer_role = unit.employ_staff(observer, Role.convenor)
+    observer_role.update!(observer_only: true)
+    new_staff = FactoryBot.create(:user, :tutor)
+    existing_role = unit.employ_staff(FactoryBot.create(:user, :tutor), Role.tutor)
+
+    assert_cannot_manage_unit_staff(observer: observer, unit: unit, candidates: [new_staff], existing_role: existing_role)
+
+    observer_role.update!(observer_only: false)
+    post_json '/api/unit_roles', { unit_id: unit.id, user_id: new_staff.id, role: 'Tutor' }
+    assert_equal 201, last_response.status, last_response_body
+    assert_not_nil unit.unit_role_for(new_staff)
   end
 
   # DELETE tests
@@ -287,6 +358,8 @@ class UnitRolesTest < ActiveSupport::TestCase
 
     task = project.task_for_task_definition(td)
     comment = task.add_text_comment(convenor_user, "Test 1")
+    task_tutor_role = unit.unit_role_for(project.tutor_for(td))
+    moderated_task = ModeratedTask.create!(task: task, task_definition: td, state: :open, moderation_type: :first_feedback)
 
     # GET routes
     allowed_routes = [
@@ -322,6 +395,11 @@ class UnitRolesTest < ActiveSupport::TestCase
         body: {
           comment: "Test"
         }
+      },
+      {
+        method: 'post',
+        path: "api/unit_roles/#{task_tutor_role.id}/moderation/#{task.id}",
+        body: { action: 'dismiss_ok' }
       },
       {
         method: 'delete',
@@ -383,12 +461,29 @@ class UnitRolesTest < ActiveSupport::TestCase
       send(route[:method], route[:path], route[:body])
       assert_equal 403, last_response.status, "#{route[:method]}: #{route[:path]} (#{last_response_body})"
     end
+    assert moderated_task.reload.open?
 
     allowed_routes.each do |route|
       add_auth_header_for(user: convenor_user)
       get route
       assert_not_equal 403, last_response.status, "#{route}: (#{last_response_body})"
     end
+  end
+
+  def test_moderation_requires_a_task_in_the_unit_and_a_queue_record
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1, tutorials: 0, staff_count: 0)
+    other_unit = FactoryBot.create(:unit, with_students: false, task_count: 0, tutorials: 0, staff_count: 0)
+    project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
+    task = project.task_for_task_definition(unit.task_definitions.first)
+
+    add_auth_header_for(user: other_unit.main_convenor_user)
+    post "/api/unit_roles/#{other_unit.main_convenor.id}/moderation/#{task.id}", { action: 'dismiss_ok' }
+    assert_equal 404, last_response.status, last_response_body
+
+    add_auth_header_for(user: unit.main_convenor_user)
+    post "/api/unit_roles/#{unit.main_convenor.id}/moderation/#{task.id}", { action: 'dismiss_ok' }
+    assert_equal 404, last_response.status, last_response_body
+    assert_equal 'This task is no longer in the moderation queue', last_response_body['error']
   end
 
   def test_student_cannot_moderate_feedback
@@ -412,5 +507,27 @@ class UnitRolesTest < ActiveSupport::TestCase
     assert_nil TutorFeedbackScore.find_by(unit_role: tutor_role, task_definition: task.task_definition)
 
     unit.destroy
+  end
+
+  private
+
+  def assert_cannot_manage_unit_staff(observer:, unit:, candidates:, existing_role:)
+    original_staff_count = unit.staff.count
+    add_auth_header_for(user: observer)
+
+    candidates.each do |user|
+      post_json '/api/unit_roles', { unit_id: unit.id, user_id: user.id, role: 'Tutor' }
+      assert_equal 403, last_response.status, last_response_body
+      assert_nil unit.unit_role_for(user)
+      assert_equal original_staff_count, unit.staff.count
+    end
+
+    put_json "/api/unit_roles/#{existing_role.id}", { unit_role: { role_id: Role.convenor.id } }
+    assert_equal 403, last_response.status, last_response_body
+    assert_equal Role.tutor, existing_role.reload.role
+
+    delete_json "/api/unit_roles/#{existing_role.id}"
+    assert_equal 403, last_response.status, last_response_body
+    assert UnitRole.exists?(existing_role.id)
   end
 end

@@ -32,3 +32,6 @@ jobs:
 
       - name: Run RuboCop
         run: bundle exec rubocop --parallel
+
+      - name: Check test formatting
+        run: bundle exec rubocop --config .rubocop_test.yml test

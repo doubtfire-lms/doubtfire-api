@@ -78,6 +78,7 @@ class Engagement < ApplicationRecord
       raise 'Failed to save engagement PDF attachment' unless File.exist?(attachment_path)
     end
 
+    FileUtils.chmod(0o644, attachment_path)
     file_upload['tempfile'].unlink if File.exist?(file_upload['tempfile'].path)
     true
   end

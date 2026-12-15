@@ -486,6 +486,7 @@ class EngagementsApiTest < ActiveSupport::TestCase
     assert_equal 'pdf', engagement.content_type
     attachment_path = engagement.attachment_path
     assert File.exist?(attachment_path)
+    assert_equal 0o644, File.stat(attachment_path).mode & 0o777
 
     @project.tutorial_enrolments.destroy_all
     @project.destroy!

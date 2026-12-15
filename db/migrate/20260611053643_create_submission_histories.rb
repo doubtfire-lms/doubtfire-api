@@ -193,7 +193,7 @@ class CreateSubmissionHistories < ActiveRecord::Migration[8.0]
         else
           destination = File.join(task_path, timestamp, relative_path)
           FileUtils.mkdir_p(File.dirname(destination))
-          entry.extract(destination) { true }
+          entry.extract(File.basename(destination), destination_directory: File.dirname(destination)) { true }
         end
       end
     end

@@ -2,7 +2,9 @@ module Entities
   class ProjectEntity < Grape::Entity
     expose :id
     expose :campus_id
-    expose :student, using: Entities::Minimal::MinimalUserEntity, unless: :for_student
+    # Staff may read this project without permission to fetch its student via /users/:id.
+    expose :student, using: Entities::Minimal::MinimalUserEntity,
+                     if: ->(project, options) { !options[:for_student] || (options[:in_project] && options[:user]&.id != project.user_id) }
     expose :user_id, if: :for_student
     expose :unit, if: ->(status, options) { options[:for_student] || options[:summary_only] }, using: Entities::Minimal::MinimalUnitEntity
     expose :unit_id, if: :for_student, unless: :summary_only

@@ -28,6 +28,11 @@ module UserTiiModule
     accepted_tii_eula? && tii_eula_version_confirmed
   end
 
+  # Turnitin records eula acceptance against the username, so a rename needs it sent again
+  def reset_tii_eula_confirmation
+    self.tii_eula_version_confirmed = false
+  end
+
   def confirm_eula_version(version, timestamp)
     update(
       tii_eula_version_confirmed: true,

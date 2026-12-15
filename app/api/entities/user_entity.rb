@@ -14,6 +14,7 @@ module Entities
     expose :has_run_first_time_setup, unless: :minimal
     expose :timezone, unless: :minimal
     expose :auto_timezone, unless: :minimal
+    expose :created_at, unless: :minimal
 
     expose :accepted_tii_eula, unless: :minimal, if: ->(user, options) { TurnItIn.enabled? } do |user, options|
       if TiiActionFetchFeaturesEnabled.eula_required?

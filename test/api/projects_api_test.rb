@@ -87,6 +87,45 @@ class ProjectsApiTest < ActiveSupport::TestCase
     assert_json_matches_model project, last_response_body, key_test
   end
 
+  def test_withdrawn_student_cannot_get_project
+    user = FactoryBot.create(:user, :student, enrol_in: 1)
+    project = user.projects.first
+    project.update!(enrolled: false)
+    add_auth_header_for(user: user)
+
+    get "/api/projects/#{project.id}"
+
+    assert_equal 403, last_response.status
+    assert_equal "Couldn't find Project with id=#{project.id}", last_response_body['error']
+
+    admin = FactoryBot.create(:user, :admin)
+    add_auth_header_for(user: admin)
+
+    get "/api/projects/#{project.id}"
+
+    assert_equal 200, last_response.status
+  end
+
+  def test_get_project_includes_student_for_authorised_staff
+    project = FactoryBot.create(:project)
+    tutor = FactoryBot.create(:user, :tutor)
+    convenor = FactoryBot.create(:user, :convenor)
+    project.unit.employ_staff(tutor, Role.tutor)
+    project.unit.employ_staff(convenor, Role.convenor)
+
+    [tutor, convenor].each do |staff|
+      add_auth_header_for(user: staff)
+
+      get "/api/users/#{project.user_id}"
+      assert_equal 403, last_response.status
+
+      get "/api/projects/#{project.id}"
+      assert_equal 200, last_response.status
+      assert_equal project.student.id, last_response_body.dig('student', 'id')
+      assert_equal project.student.username, last_response_body.dig('student', 'username')
+    end
+  end
+
   def test_get_project_records_when_student_viewed_it
     user = FactoryBot.create(:user, :student, enrol_in: 1)
     project = user.projects.first
