@@ -45,7 +45,7 @@ class RefreshTaskTurnaroundJobTest < ActiveSupport::TestCase
 
   def test_a_report_outlives_a_delayed_refresh_but_expires_after_an_hour
     unit = create_unit
-    RefreshTaskTurnaroundJob.stub(:cache, ActiveSupport::Cache::MemoryStore.new) do
+    DashboardReports.stub(:cache, ActiveSupport::Cache::MemoryStore.new) do
       RefreshTaskTurnaroundJob.new.perform(unit.id)
       travel 20.minutes do
         assert_equal [], RefreshTaskTurnaroundJob.cached_rows(unit.id)
