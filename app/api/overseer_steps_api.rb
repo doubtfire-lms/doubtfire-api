@@ -86,7 +86,7 @@ class OverseerStepsApi < Grape::API
     if result.nil?
       error!({ error: 'No overseer step added' }, 403)
     else
-      present result, with: Entities::OverseerStepEntity
+      present result, with: Entities::OverseerStepEntity, include_task_config: true
     end
   end
 
@@ -175,7 +175,7 @@ class OverseerStepsApi < Grape::API
 
     overseer_step.update!(overseer_step_params)
 
-    present overseer_step, with: Entities::OverseerStepEntity
+    present overseer_step, with: Entities::OverseerStepEntity, include_task_config: true
   end
 
   desc 'Delete an overseer step'
