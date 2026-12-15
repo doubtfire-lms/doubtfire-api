@@ -44,6 +44,22 @@ class CampusTest < ActiveSupport::TestCase
     assert Rails.cache.exist?("campuses/abbreviation=#{abbreviation}")
   end
 
+  def test_creating_campus_clears_cached_import_misses
+    query = 'abbreviation = :name OR name = :name'
+    campus = FactoryBot.build(:campus, name: 'Wildflower Ridge', abbreviation: 'WFR')
+    [campus.name, campus.abbreviation].each do |value|
+      key = "campuses/#{query}/name=#{value}"
+      assert_nil Campus.find_by(query, name: value)
+      assert_not Rails.cache.exist?(key)
+      Rails.cache.write(key, nil) # Simulate a miss cached by an older worker.
+    end
+
+    campus.save!
+
+    assert_equal campus, Campus.find_by(query, name: campus.name)
+    assert_equal campus, Campus.find_by(query, name: campus.abbreviation)
+  end
+
   def test_valid_timezone
     campus = FactoryBot.create(:campus)
     campus.timezone = "Invalid timezone"
