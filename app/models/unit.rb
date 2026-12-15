@@ -50,7 +50,10 @@ class Unit < ApplicationRecord
       :get_marking_sessions,
       :get_tutor_times,
       :grant_extensions,
-      :get_staff_notes
+      :get_staff_notes,
+      :view_tutorial_session,
+      :join_tutorial_session,
+      :manage_tutorial_session,
     ]
 
     # What can convenors do with units?
@@ -91,6 +94,9 @@ class Unit < ApplicationRecord
       :mannage_communications,
       :delete_engagement,
       :grant_extensions,
+      :view_tutorial_session,
+      :join_tutorial_session,
+      :manage_tutorial_session,
     ]
 
     # What can admin do with units?
@@ -129,6 +135,9 @@ class Unit < ApplicationRecord
       :manage_unit_content,
       :mannage_communications,
       :grant_extensions,
+      :view_tutorial_session,
+      :join_tutorial_session,
+      :manage_tutorial_session,
     ]
 
     # What can auditors do with units?

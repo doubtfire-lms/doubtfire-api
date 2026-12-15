@@ -13,7 +13,6 @@ class TutorialSession < ApplicationRecord
   validates :week_start_on, :opened_at, presence: true
   validate :layout_belongs_to_room
   after_create :copy_room_tables
-  after_create_commit :schedule_finalization
 
   def self.current_for(tutorial)
     find_by(tutorial: tutorial, week_start_on: TutorialTimetable::Schedule.new(tutorial).week_start_on)
@@ -49,13 +48,7 @@ class TutorialSession < ApplicationRecord
     TutorialTimetable::Schedule.new(tutorial, week_start: week_start_on)
   end
 
-  def tutor_accessible?
-    !closed_at? && schedule.tutor_accessible?
-  end
-
-  def queue_open?
-    !closed_at? && schedule.queue_open?
-  end
+  delegate :tutor_accessible?, :queue_open?, to: :schedule
 
   def leave!(user)
     with_lock do
@@ -67,41 +60,7 @@ class TutorialSession < ApplicationRecord
     end
   end
 
-  # Internal scheduled closure. Return the revised deadline if the occurrence moved later.
-  def close!(original_ends_at: nil)
-    with_lock do
-      next if closed_at?
-
-      ends_at = schedule.ends_at || original_ends_at
-      raise OutsideScheduledWindow, 'Tutorial has no scheduled end' unless ends_at
-
-      next ends_at if Time.current < ends_at
-
-      end_attendance_visits(ends_at)
-      discard_room_snapshot
-      tutorial_queue_entries.waiting.update_all(status: :cancelled, closed_at: ends_at, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
-      update!(closed_at: ends_at)
-      nil
-    end
-  end
-
   private
-
-  def schedule_finalization
-    ends_at = schedule.ends_at
-    FinalizeTutorialSessionJob.perform_at(ends_at, id, ends_at.iso8601) if ends_at
-  end
-
-  def end_attendance_visits(ends_at)
-    visits = TutorialSessionParticipantVisit.current.where(tutorial_session_participant: tutorial_session_participants)
-    # A timetable edit can move the deadline before an existing check-in.
-    visits.update_all(['ended_at = GREATEST(started_at, ?), updated_at = ?', ends_at, Time.current]) # rubocop:disable Rails/SkipsModelValidations
-  end
-
-  def discard_room_snapshot
-    TutorialSessionTableVisit.where(tutorial_session_table: tutorial_session_tables).delete_all
-    tutorial_session_tables.delete_all
-  end
 
   def layout_belongs_to_room
     return if room_layout.nil? || room_layout.room == room

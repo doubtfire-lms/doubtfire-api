@@ -92,7 +92,6 @@ class CreateCampusBuildingsAndRoomLayouts < ActiveRecord::Migration[8.0]
       t.references :room_layout
       t.date :week_start_on, null: false
       t.datetime :opened_at, null: false
-      t.datetime :closed_at
 
       t.timestamps
       t.index [:tutorial_id, :week_start_on], unique: true
@@ -115,7 +114,6 @@ class CreateCampusBuildingsAndRoomLayouts < ActiveRecord::Migration[8.0]
       t.references :tutorial_session, null: false, index: false
       t.references :user, null: false
       t.string :role, null: false, limit: 7
-      t.datetime :checked_in_at
       t.boolean :personal_queue_open, null: false, default: false
 
       t.timestamps
