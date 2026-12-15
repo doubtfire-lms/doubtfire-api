@@ -129,23 +129,12 @@ class UnitRole < ApplicationRecord
     data[:staff] = user
     data[:unit_role] = self
 
-    # All task engagements for this tutorial
-    all_engagements = TaskEngagement
-        .joins(task: [:project, :task_definition])
-        .where(projects: { id: tutorial.projects.select(:id) })
-        .where(task_definitions: { tutorial_stream_id: tutorial_stream.id })
-        .distinct
-
-    weekly_engagements = all_engagements
-        .where("task_engagements.engagement_time >= :start AND task_engagements.engagement_time < :end",
-               start: summary_stats[:week_start], end: summary_stats[:week_end])
-
-    data[:engagements] = all_engagements
-    data[:total_staff_engagements] = all_engagements.count
-    data[:staff_engagements] = weekly_engagements.where(engagement: [TaskStatus.complete.name, TaskStatus.feedback_exceeded.name, TaskStatus.redo.name, TaskStatus.discuss.name, TaskStatus.rediscuss.name, TaskStatus.attention_required.name, TaskStatus.demonstrate.name, TaskStatus.fail.name])
-
-    # Weekly task engagements for this tutorial
-    data[:weekly_engagements_count] = weekly_engagements.count
+    data[:weekly_engagements_count] = TaskEngagement
+                                      .joins(task: [:project, :task_definition])
+                                      .where(projects: { id: tutorial.projects.select(:id) })
+                                      .where(task_definitions: { tutorial_stream_id: tutorial_stream.id })
+                                      .where(engagement_time: summary_stats[:week_start]...summary_stats[:week_end])
+                                      .distinct.count
 
     tutorial_tasks = tasks_awaiting_feedback
       .joins(task_definition: :tutorial_stream)
@@ -200,9 +189,8 @@ class UnitRole < ApplicationRecord
 
     data[:total_comments] = total_comments
 
-    summary_stats[:staff][data[:staff]][:staff_engagements] += data[:staff_engagements].count
     summary_stats[:staff][data[:staff]][:tasks_awaiting_feedback_count] += tutorial_tasks.count
-    summary_stats[:staff][data[:staff]][:weekly_engagements_count] += weekly_engagements.count
+    summary_stats[:staff][data[:staff]][:weekly_engagements_count] += data[:weekly_engagements_count]
     summary_stats[:staff][data[:staff]][:weekly_total_tasks_discussed] += data[:weekly_tasks_discussed].count
     summary_stats[:staff][data[:staff]][:oldest_task_days] = [
       summary_stats[:staff][data[:staff]][:oldest_task_days],

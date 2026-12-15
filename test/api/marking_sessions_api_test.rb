@@ -298,6 +298,68 @@ class MarkingSessionsApiTest < ActiveSupport::TestCase
     assert_equal "get-submission-files", last_activity.action
   end
 
+  def test_convenor_sees_distinct_assessed_project_ids_for_a_session
+    second_project = FactoryBot.create(:project, unit: @unit)
+    comment_only_project = FactoryBot.create(:project, unit: @unit)
+    activities = @marking_session.session_activities
+    2.times { activities.create!(action: 'assessing', project: @project) }
+    activities.create!(action: 'assessing', project: second_project)
+    activities.create!(action: 'add-comment', project: comment_only_project)
+
+    add_auth_header_for(user: @convenor)
+    get "/api/units/#{@unit.id}/marking_sessions"
+
+    assert_equal 200, last_response.status
+    session = JSON.parse(last_response.body).find { |row| row['id'] == @marking_session.id }
+    assert_not_nil session
+    assert_equal [@project.id, second_project.id].sort, session.fetch('assessed_project_ids').sort
+  end
+
+  def test_admin_can_view_workload_and_turnaround_with_or_without_a_tutor_role
+    admin = FactoryBot.create(:user, :admin)
+    RefreshTaskTurnaroundJob.new.perform(@unit.id)
+    @marking_session.session_activities.create!(action: 'assessing', project: @project)
+    add_auth_header_for(user: admin)
+
+    [false, true].each do |assigned|
+      @unit.employ_staff(admin, Role.tutor) if assigned
+      get "/api/units/#{@unit.id}/marking_sessions"
+      assert_equal 200, last_response.status
+      session = last_response_body.find { |row| row['id'] == @marking_session.id }
+      assert_equal [@project.id], session.fetch('assessed_project_ids')
+
+      get "/api/units/#{@unit.id}/task_turnaround"
+      assert_equal 200, last_response.status
+      assert_equal @unit.id, last_response_body['unit_id']
+    end
+  end
+
+  def test_global_observer_sees_assessed_projects_and_turnaround_unless_assigned_as_a_tutor
+    observer = FactoryBot.create(:user, :tutor, observe_all_units: true)
+    RefreshTaskTurnaroundJob.new.perform(@unit.id)
+    @marking_session.session_activities.create!(action: 'assessing', project: @project)
+    add_auth_header_for(user: observer)
+
+    get "/api/units/#{@unit.id}/marking_sessions"
+    assert_equal 200, last_response.status
+    session = last_response_body.find { |row| row['id'] == @marking_session.id }
+    assert_equal [@project.id], session.fetch('assessed_project_ids')
+
+    get "/api/units/#{@unit.id}/task_turnaround"
+    assert_equal 200, last_response.status
+    assert_equal @unit.id, last_response_body['unit_id']
+
+    @unit.employ_staff(observer, Role.tutor)
+    own_session = FactoryBot.create(:marking_session, user: observer, unit: @unit)
+    get "/api/units/#{@unit.id}/marking_sessions"
+    assert_equal 200, last_response.status
+    assert_equal [own_session.id], last_response_body.pluck('id')
+    assert_not last_response_body.first.key?('assessed_project_ids')
+
+    get "/api/units/#{@unit.id}/task_turnaround"
+    assert_equal 403, last_response.status
+  end
+
   def test_get_marking_sessions
     unit = FactoryBot.create(:unit, student_count: 2, task_count: 2)
     convenor = FactoryBot.create(:user, :convenor)

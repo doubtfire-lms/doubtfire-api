@@ -48,7 +48,9 @@ class QueueRoutingTest < ActiveSupport::TestCase
     PruneNotificationsJob
     PullDockerImageJob
     RefreshModerationFeedbackTimestampsJob
+    RefreshTaWorkloadJob
     RefreshTaskCompletionSnapshotStatsJob
+    RefreshTaskTurnaroundJob
     SendDiscussTimeoutEmailJob
     SendNotificationDigestJob
     SendUsernameChangeAlertJob
