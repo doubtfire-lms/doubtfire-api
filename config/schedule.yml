@@ -20,6 +20,16 @@ refresh_moderation_feedback_timestamps:
   class: "RefreshModerationFeedbackTimestampsJob"
   queue: parallel
 
+refresh_task_turnaround:
+  cron: "every 15 minutes"
+  class: "RefreshTaskTurnaroundJob"
+  queue: parallel
+
+refresh_ta_workload:
+  cron: "every 15 minutes"
+  class: "RefreshTaWorkloadJob"
+  queue: parallel
+
 aggregate_task_completion_stats:
   cron: "every day at 11:55pm"
   class: "AggregateTaskCompletionStatsJob"

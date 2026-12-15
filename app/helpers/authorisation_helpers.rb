@@ -31,6 +31,7 @@ module AuthorisationHelpers
     :get_engagements,
     :get_tutor_times,
     :get_tutor_times_summary,
+    :view_convenor_dashboard,
     :get_marking_sessions,
     :get_los,
     :view_staff_inbox,

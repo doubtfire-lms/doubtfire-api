@@ -57,7 +57,7 @@ class WeeklySummaryNotificationBuilder
         content_type: COMMENT_TYPES
       ).count,
       student_task_activity: staff_stats.fetch(:weekly_engagements_count),
-      assessed_tasks: staff_stats.fetch(:staff_engagements),
+      assessed_tasks: summary_stats.fetch(:assessments).weekly_count(staff.id),
       discussed_tasks: staff_stats.fetch(:weekly_total_tasks_discussed),
       awaiting_feedback: staff_stats.fetch(:tasks_awaiting_feedback_count),
       oldest_task_days: staff_stats.fetch(:oldest_task_days),
@@ -90,6 +90,7 @@ class WeeklySummaryNotificationBuilder
   private_class_method :student_top_tasks
 
   def self.convenor_tutorial_streams(summary_stats)
+    assessments = summary_stats.fetch(:assessments)
     summary_stats.fetch(:tutorial_streams).filter_map do |stream, stream_data|
       next unless stream_data[:stream_linked_to_task_definition]
 
@@ -99,8 +100,8 @@ class WeeklySummaryNotificationBuilder
         {
           tutor_name: unit_role.user.name,
           students: data[:number_of_students],
-          total_assessments: data[:total_staff_engagements],
-          weekly_assessments: data[:staff_engagements],
+          total_assessments: assessments.total_count(unit_role.user_id, stream_id: stream.id),
+          weekly_assessments: assessments.weekly_count(unit_role.user_id, stream_id: stream.id),
           total_comments: data[:total_comments].uniq.count,
           weekly_comments: data[:sent_comments].uniq.count,
           awaiting_feedback: data[:tasks_awaiting_feedback_count],
