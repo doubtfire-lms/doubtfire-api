@@ -1096,4 +1096,26 @@ class TasksApiTest < ActiveSupport::TestCase
     unit.update!(allow_flexible_dates: false)
   end
 
+  def test_claim_overflow_task_requires_write_access
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1, tutorials: 0, staff_count: 0)
+    project = unit.enrol_student(FactoryBot.create(:user, :student), nil)
+    task = project.task_for_task_definition(unit.task_definitions.first)
+    claiming_tutor = FactoryBot.create(:user, :tutor)
+    claiming_role = unit.employ_staff(claiming_tutor, Role.tutor)
+    claiming_role.update!(can_mark_overflow_tasks: true, observer_only: true)
+    add_auth_header_for(user: claiming_tutor)
+
+    endpoint = "/api/projects/#{project.id}/task_def_id/#{task.task_definition_id}/claim_overflow_task"
+    assert_no_difference('OverflowTaskClaim.count') do
+      post endpoint
+      assert_equal 403, last_response.status, last_response_body
+    end
+
+    claiming_role.update!(observer_only: false)
+    assert_difference('OverflowTaskClaim.count', 1) do
+      post endpoint
+      assert_equal 201, last_response.status, last_response_body
+    end
+    assert_equal claiming_role.id, task.reload.overflow_task_claim.claimed_by_unit_role_id
+  end
 end
