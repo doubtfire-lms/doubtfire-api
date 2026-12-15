@@ -55,6 +55,46 @@ class MarkingSessionsApi < Grape::API
       sessions = sessions.where(user_id: current_user.id)
     end
 
-    present sessions, with: Entities::MarkingSessionEntity
+    present sessions, with: Entities::MarkingSessionEntity,
+                      include_assessed_projects: authorise?(current_user, unit, :view_convenor_dashboard)
+  end
+
+  desc 'Retrieve weekly TA workload outside tutorials'
+  params do
+    requires :unit_id, type: Integer
+    requires :week_start, type: Date
+    requires :timezone, type: String
+  end
+  get '/units/:unit_id/ta_workload' do
+    unit = Unit.find(params[:unit_id])
+    unless authorise?(current_user, unit, :view_convenor_dashboard)
+      error!({ error: 'Not authorised to view TA workload for this unit' }, 403)
+    end
+
+    timezone = Time.find_zone(params[:timezone])
+    error!({ error: 'Invalid timezone' }, 400) unless timezone
+    error!({ error: 'Week must start on Monday' }, 400) unless params[:week_start].monday?
+
+    TaWorkloadReport.new(unit, timezone, params[:week_start]).rows
+  end
+
+  desc 'Retrieve whole-unit feedback wait and estimated marking time by task definition'
+  params do
+    requires :unit_id, type: Integer
+  end
+  get '/units/:unit_id/task_turnaround' do
+    unit = Unit.find(params[:unit_id])
+    unless authorise?(current_user, unit, :view_convenor_dashboard)
+      error!({ error: 'Not authorised to view task turnaround for this unit' }, 403)
+    end
+
+    rows = RefreshTaskTurnaroundJob.cached_rows(unit.id)
+    if rows.nil?
+      RefreshTaskTurnaroundJob.perform_async(unit.id)
+      status 202
+      header 'Retry-After', '2'
+    end
+
+    { unit_id: unit.id, task_definitions: rows }
   end
 end

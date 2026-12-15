@@ -51,7 +51,9 @@ class QueueRoutingTest < ActiveSupport::TestCase
     ReconcileModuleTaskLinksJob
     RefreshModerationFeedbackTimestampsJob
     RefreshProjectTaskStatsJob
+    RefreshTaWorkloadJob
     RefreshTaskCompletionSnapshotStatsJob
+    RefreshTaskTurnaroundJob
     RefreshUnitProjectTaskStatsJob
     SendDiscussTimeoutEmailJob
     SendNotificationDigestJob
