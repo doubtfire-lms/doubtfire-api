@@ -11,6 +11,8 @@ class Tutorial < ApplicationRecord
   has_many   :tutorial_enrolments, dependent: :destroy
   has_many   :projects, through: :tutorial_enrolments
 
+  scope :timetabled, -> { joins(:tutorial_stream).merge(TutorialStream.timetable) }
+
   # Callbacks - methods called are private
   before_destroy :can_destroy?, prepend: true
 
