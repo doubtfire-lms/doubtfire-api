@@ -57,12 +57,11 @@ class UnitsApi < Grape::API
       error!({ error: "Couldn't find Unit with id=#{params[:id]}" }, 403)
     end
 
-    #
-    # Unit uses user from thread to limit exposure
-    #
     my_unit_role = unit.unit_roles.find { |unit_role| unit_role.user_id == current_user.id }
     my_role = unit.role_for(current_user)
     my_role = Role.convenor if current_user.observe_all_units? && my_unit_role.nil?
+    # An administrator can also have a student project. Keep that role for the student dashboard.
+    include_task_config = current_user.has_admin_capability? || Role.teaching_staff_ids.include?(my_role&.id)
     ordered_task_definition_ids = unit.ordered_task_definitions.pluck(:id)
     task_content_links = {}
     if unit.task_definitions.any? && unit.unit_content_links.any?
@@ -79,6 +78,7 @@ class UnitsApi < Grape::API
     tutorial_student_counts = TutorialEnrolment.joins(:project).where(tutorial_id: unit.tutorials.map(&:id), projects: { enrolled: true }).group(:tutorial_id).count
     group_student_counts = GroupMembership.joins(:project).where(group_id: unit.groups.map(&:id), active: true, projects: { enrolled: true }).group(:group_id).count
     present unit, with: Entities::UnitEntity, user: current_user, my_role: my_role, in_unit: true,
+                  include_task_config: include_task_config,
                   preloaded_unit: true, my_unit_role_id: my_unit_role&.id,
                   tutorial_student_counts: tutorial_student_counts, group_student_counts: group_student_counts,
                   ordered_task_definition_ids: ordered_task_definition_ids, task_content_links: task_content_links
@@ -308,7 +308,7 @@ class UnitsApi < Grape::API
 
     # Employ the main convenor
     unit.employ_staff(main_convenor_user, Role.convenor)
-    present unit, with: Entities::UnitEntity, my_role: Role.convenor, in_unit: true
+    present unit, with: Entities::UnitEntity, my_role: Role.convenor, in_unit: true, include_task_config: true
   end
 
   desc 'Rollover unit'
@@ -345,7 +345,7 @@ class UnitsApi < Grape::API
 
     my_role = result.role_for(current_user)
 
-    present result, with: Entities::UnitEntity, my_role: my_role, user: current_user, in_unit: true
+    present result, with: Entities::UnitEntity, my_role: my_role, user: current_user, in_unit: true, include_task_config: true
   end
 
   desc 'Download the tasks that are awaiting feedback for a unit'
