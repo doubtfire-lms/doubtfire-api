@@ -34,6 +34,18 @@ class TutorialSessionParticipant < ApplicationRecord
   def leave!
     with_lock do
       current_visit&.update!(ended_at: Time.current)
+      set_personal_queue_open!(false) if tutor? && personal_queue_open?
+    end
+  end
+
+  def set_personal_queue_open!(open)
+    transaction do
+      update!(personal_queue_open: open)
+      unless open
+        # Keep queue order and leave existing claims with their tutor.
+        waiting = tutorial_session.tutorial_queue_entries.waiting.where(tutor_id: user_id)
+        waiting.update_all(tutor_id: nil, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+      end
     end
   end
 

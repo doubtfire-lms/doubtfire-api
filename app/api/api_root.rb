@@ -99,6 +99,7 @@ class ApiRoot < Grape::API
   mount Locations::RoomsApi
   mount Locations::RoomLayoutsApi
   mount TutorialsApi
+  mount TutorialSessionsApi
   mount TutorialStreamsApi
   mount TutorialEnrolmentsApi
   mount UnitRolesApi
@@ -163,6 +164,7 @@ class ApiRoot < Grape::API
   AuthenticationHelpers.add_auth_to Locations::RoomsApi
   AuthenticationHelpers.add_auth_to Locations::RoomLayoutsApi
   AuthenticationHelpers.add_auth_to TutorialsApi
+  AuthenticationHelpers.add_auth_to TutorialSessionsApi
   AuthenticationHelpers.add_auth_to TutorialStreamsApi
   AuthenticationHelpers.add_auth_to TutorialEnrolmentsApi
   AuthenticationHelpers.add_auth_to UsersApi
