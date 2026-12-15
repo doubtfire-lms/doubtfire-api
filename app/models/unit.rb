@@ -3181,10 +3181,13 @@ class Unit < ApplicationRecord
   # Return the number of tasks that are waiting for feedback past the unit's feedback threshold setting and have not yet been claimed.
   #
   def overflow_available_to_claim_count
+    now = Time.zone.now
+    # Filter by submission date first, then exclude breaks for each student's campus.
     tasks = student_tasks.where(task_status_id: TaskStatus.ready_for_feedback.id,
-                                submission_date: ..feedback_overflow_threshold_days.days.ago)
-    tasks.includes(:overflow_task_claim).find_each.count do |task|
-      task.active_overflow_task_claim.nil?
+                                submission_date: ..feedback_overflow_threshold_days.days.ago(now))
+                         .preload(:overflow_task_claim, project: [:campus, { unit: { teaching_period: :breaks } }])
+    tasks.find_each.count do |task|
+      task.days_awaiting_feedback(now) >= feedback_overflow_threshold_days && task.active_overflow_task_claim.nil?
     end
   end
 

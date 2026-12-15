@@ -1158,8 +1158,8 @@ class UnitsApiTest < ActiveSupport::TestCase
 
   def test_overflow_queue_stats_exclude_active_claims_and_include_expired_claims
     unit = create(:unit, student_count: 1, unenrolled_student_count: 0, part_enrolled_student_count: 0,
-                  inactive_student_count: 0, task_count: 1,
-                  feedback_warning_threshold_days: 3, feedback_overflow_threshold_days: 3)
+                         inactive_student_count: 0, task_count: 1,
+                         feedback_warning_threshold_days: 3, feedback_overflow_threshold_days: 3)
     project = unit.active_projects.first
     task = project.task_for_task_definition(unit.task_definitions.first)
     task.update!(task_status: TaskStatus.ready_for_feedback, submission_date: 2.days.ago)
@@ -1183,5 +1183,34 @@ class UnitsApiTest < ActiveSupport::TestCase
     task.add_text_comment(convenor.user, 'Feedback in progress')
     get path
     assert_equal 0, last_response_body['available_to_claim_count']
+  end
+
+  def test_overflow_queue_stats_exclude_teaching_breaks_for_each_campus
+    travel_to Time.zone.local(2026, 5, 15, 12) do
+      period = create(:teaching_period, start_date: 3.weeks.ago)
+      unit = create(:unit, teaching_period: period, campus_count: 2, student_count: 1, task_count: 1,
+                           unenrolled_student_count: 0, part_enrolled_student_count: 0, inactive_student_count: 0,
+                           feedback_warning_threshold_days: 3, feedback_overflow_threshold_days: 3)
+      on_break, in_session = unit.active_projects.to_a
+      period.add_break(2.days.ago, 7, [on_break.campus_id])
+      definition = unit.task_definitions.first
+      paused_task = on_break.task_for_task_definition(definition)
+      paused_task.update!(task_status: TaskStatus.ready_for_feedback, submission_date: 4.days.ago)
+      add_auth_header_for(user: unit.unit_roles.convenors.first.user)
+      path = "/api/units/#{unit.id}/stats/overflow_queue"
+
+      get path
+      assert_equal 0, last_response_body['available_to_claim_count']
+
+      other_task = in_session.task_for_task_definition(definition)
+      other_task.update!(task_status: TaskStatus.ready_for_feedback, submission_date: 4.days.ago)
+      get path
+      assert_equal 1, last_response_body['available_to_claim_count']
+
+      # Exactly three days had elapsed before the campus break started.
+      paused_task.update!(submission_date: 5.days.ago)
+      get path
+      assert_equal 2, last_response_body['available_to_claim_count']
+    end
   end
 end
