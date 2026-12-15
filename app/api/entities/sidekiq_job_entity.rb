@@ -7,8 +7,13 @@ module Entities
 
     expose :at, as: :processed_count
     expose :total, as: :total_count
-    expose :working_at, as: :created_at
-    expose :update_time, as: :updated_at
+    expose :created_at do |job|
+      job[:enqueued_at] || job[:working_at] || job[:started_at]
+    end
+
+    expose :updated_at do |job|
+      job[:updated_at] || job[:update_time]
+    end
 
     expose :worker, as: :job_class
 

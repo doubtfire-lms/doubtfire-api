@@ -26,8 +26,7 @@ rescue ActiveRecord::NoDatabaseError
 end
 
 # Setup sidekiq
-require 'sidekiq/testing'
-Sidekiq::Testing.fake!
+Sidekiq.testing!(:fake)
 
 # Require minitest extensions
 require 'minitest/pride'
@@ -67,7 +66,7 @@ class ActiveSupport::TestCase
   setup do
     DatabaseCleaner.start
     WebMock.reset!
-    Sidekiq::Testing.fake!
+    Sidekiq.testing!(:fake)
 
     # Ensure turn it in states is cleared
     TurnItIn.reset_rate_limit

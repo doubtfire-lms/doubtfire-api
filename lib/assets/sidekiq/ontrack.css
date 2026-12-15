@@ -1,0 +1,289 @@
+/* Loaded after Sidekiq Web's style.css. Keep its controls and responsive menu. */
+:root {
+  --font-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: Menlo, Monaco, Consolas, monospace;
+  --font-size: 14px;
+  --font-size-small: 13px;
+  --font-size-large: 24px;
+  --color-primary: #c92250;
+  --color-bg: #f6f7f9;
+  --color-elevated: #fff;
+  --color-border: #dfe2e8;
+  --color-input-border: #c9ced7;
+  --color-selected: #edf0f5;
+  --color-table-bg-alt: #f8f9fb;
+  --color-text: #21252e;
+  --color-text-light: #596272;
+  --color-positive: #08775e;
+  --color-quiet: #904b08;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-primary: #ff6385;
+    --color-bg: #151619;
+    --color-elevated: #1e2024;
+    --color-border: #34363d;
+    --color-input-border: #454852;
+    --color-selected: #2a2d34;
+    --color-table-bg-alt: #222429;
+    --color-text: #e6e7eb;
+    --color-text-light: #b1b6c1;
+    --color-positive: #58d3b0;
+    --color-quiet: #ffc16c;
+  }
+}
+
+body {
+  padding-top: 56px;
+  line-height: 20px;
+}
+
+body > header {
+  border-bottom: 1px solid var(--color-border);
+}
+
+body > footer {
+  border-top: 1px solid var(--color-border);
+  box-shadow: none;
+}
+
+body > footer .container {
+  padding-block: 11px;
+}
+
+.navbar-brand {
+  font-size: 18px;
+  letter-spacing: -0.5px;
+  margin-inline-end: 24px;
+}
+
+@media (min-width: 1001px) {
+  /* Keep the content at 85% after Sidekiq's container padding. */
+  .container {
+    width: calc(85% + 2 * var(--space-2x));
+  }
+
+  body > header .container {
+    align-items: center;
+    padding-block: 0;
+  }
+
+  .navbar-brand { margin-top: 0; }
+
+  body > header .nav {
+    color: var(--color-text-light);
+  }
+
+  body > header .nav li {
+    padding: 0;
+  }
+
+  body > header .nav li > a {
+    display: block;
+    line-height: 55px;
+    padding: 0 14px;
+  }
+
+  body > header .nav li.active {
+    background: transparent;
+    color: var(--color-text);
+    font-weight: 600;
+  }
+
+  body > header .nav li.active > a {
+    box-shadow: inset 0 -3px var(--color-primary);
+  }
+}
+
+.cards-container, .table_container, canvas, .alert {
+  background-color: var(--color-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 2px 5px var(--color-shadow);
+}
+
+.cards-container {
+  gap: 12px 0;
+  padding-block: 10px;
+}
+
+article {
+  padding: 0 12px;
+  color: var(--color-text-light);
+  font-size: 1rem;
+}
+
+article + article {
+  border-inline-start: 1px solid var(--color-border);
+}
+
+article .count, article h3 {
+  color: var(--color-text);
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+#txtProcessed { color: var(--color-positive); }
+#txtFailed, #txtDead { color: var(--color-primary); }
+
+article a .desc, .metrics-swatch-wrapper a {
+  text-decoration: none;
+}
+
+article a:hover .desc, .metrics-swatch-wrapper a:hover {
+  text-decoration: underline;
+}
+
+section > header {
+  flex-wrap: wrap;
+  margin: 28px 0 16px;
+}
+
+h1, h2, h3 {
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  line-height: 1.4;
+}
+
+h2 { font-size: 20px; }
+
+.info-circle {
+  color: var(--color-text-light);
+  vertical-align: middle;
+  width: 18px;
+  height: 18px;
+  line-height: 18px;
+}
+
+.form-inline, .metrics-swatch-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.form-control, input[type="search"].form-control {
+  font: inherit;
+  height: 32px;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--color-input-border);
+}
+
+select.form-control {
+  appearance: auto;
+  background: var(--color-elevated);
+}
+
+.buttons-row { flex-wrap: wrap; }
+.btn-warn { --action: var(--color-quiet); }
+.btn-danger { --action: var(--color-primary); }
+.live-poll { --action: var(--color-text); }
+
+:is(.btn, input[type="submit"]):not(.navbar-toggle) {
+  color: var(--action, var(--color-text));
+  background: color-mix(in srgb, currentColor 8%, var(--color-elevated));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 6px;
+  padding: 4px 12px;
+  font-weight: 500;
+}
+
+:is(.btn, input[type="submit"]):not(.navbar-toggle):hover {
+  color: var(--action, var(--color-text));
+  background: color-mix(in srgb, currentColor 16%, var(--color-elevated));
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+canvas {
+  /* Override Chart.js's inline border-box so padding doesn't compress the plot. */
+  box-sizing: content-box !important;
+  padding: 16px;
+}
+
+canvas + canvas, canvas + .table_container {
+  margin-top: 20px;
+}
+
+.table_container table {
+  box-shadow: none;
+  border: 0;
+}
+
+thead {
+  background: var(--color-selected);
+  border: 0;
+}
+
+thead tr { border: 0; }
+
+th, td {
+  padding: 8px 14px;
+}
+
+th {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+tbody tr:hover { background: var(--color-selected); }
+
+td.box .label:not(:empty) {
+  display: inline-block;
+  margin: 0 4px 4px;
+  padding: 3px 8px;
+  line-height: 16px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+}
+
+td.box .label-success {
+  color: var(--color-positive);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent);
+}
+
+td.num, td.num span {
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+table:has(.metrics-swatch) th:not(:first-child),
+table:has(.metrics-swatch) td.num {
+  text-align: end;
+}
+
+.metrics-swatch {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.metrics-swatch-wrapper code {
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  color: var(--color-text);
+}
+
+small {
+  font-size: 12px;
+  color: var(--color-text-light);
+}
+
+@media (max-width: 700px) {
+  article { padding-inline: 6px; }
+  article + article { border: 0; }
+  canvas { padding: 6px; }
+  .filter { max-width: 100%; }
+  .form-inline input { min-width: 0; }
+  .metrics-swatch-wrapper { min-width: 14rem; }
+}
