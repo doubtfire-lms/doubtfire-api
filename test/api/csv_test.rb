@@ -449,7 +449,7 @@ class CsvTest < ActiveSupport::TestCase
   # 22: Testing for CSV upload of all the students in a unit
   # POST /api/csv/units/{id}
   def test_csv_upload_all_students_in_unit
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       unit = FactoryBot.create(:unit, code: 'COS10001', with_students: false, stream_count: 0)
 
       data_to_post = {
@@ -469,7 +469,6 @@ class CsvTest < ActiveSupport::TestCase
       assert_equal 'test_csv_student', User.where(id: user_id_check).last.username, last_response_body
 
       unit.destroy
-      Sidekiq::Testing.fake!
     end
   end
 
@@ -833,7 +832,7 @@ class CsvTest < ActiveSupport::TestCase
   # 40: Testing for CSV download of all  students tasks in a unit
   # GET /api/csv/units/{id}/task_completion
   def test_download_csv_all_student_tasks_in_unit
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       unit_id_to_test = '1'
       unit = Unit.find(unit_id_to_test)
 
@@ -852,7 +851,6 @@ class CsvTest < ActiveSupport::TestCase
 
       # Check for CSV data in completed sidekiq job
       assert_equal task_completion_stats, last_response_body['result']
-      Sidekiq::Testing.fake!
     end
   end
 
@@ -939,7 +937,7 @@ class CsvTest < ActiveSupport::TestCase
   # 46: Testing for CSV download of stats related to number of tasks assessed by each tutor
   # GET /api/csv/units/{id}/tutor_assessments
   def test_download_csv_stats_tutor_assessed
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       unit_id_to_test = '1'
       unit = Unit.find(unit_id_to_test)
 
@@ -958,13 +956,12 @@ class CsvTest < ActiveSupport::TestCase
 
       # Check for CSV data in completed sidekiq job
       assert_equal tutor_assesment_stats, last_response_body['result']
-      Sidekiq::Testing.fake!
     end
   end
 
   # GET /api/csv/units/{id}/overflow_task_claims
   def test_download_csv_overflow_task_claims
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       unit = create(:unit, student_count: 1, task_count: 1, stream_count: 0, tutorials: 1)
       convenor = unit.main_convenor.user
       tutor_user = create(:user, :tutor, first_name: 'ATutor', last_name: 'Tutor')
@@ -1012,7 +1009,6 @@ class CsvTest < ActiveSupport::TestCase
       assert_equal '12', rows[0]['Days Awaiting Feedback']
       assert_equal claimed_at.to_s, rows[0]['Timestamp']
       assert_equal claimed_at, Time.zone.parse(rows[0]['Timestamp'])
-      Sidekiq::Testing.fake!
     end
   end
 
@@ -1627,7 +1623,7 @@ class CsvTest < ActiveSupport::TestCase
   end
 
   def test_download_csv_days_tasks_awaiting_feedback_per_tutorial
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       unit = Unit.first
 
       # auth_token and username added to header
@@ -1645,12 +1641,11 @@ class CsvTest < ActiveSupport::TestCase
 
       # Check for CSV data in completed sidekiq job
       assert_equal days_awaiting_feedback_csv, last_response_body['result']
-      Sidekiq::Testing.fake!
     end
   end
 
   def test_download_csv_times_tasks_assessed
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       unit = Unit.first
 
       # auth_token and username added to header
@@ -1668,13 +1663,11 @@ class CsvTest < ActiveSupport::TestCase
 
       # Check for CSV data in completed sidekiq job
       assert_equal times_tasks_assessed, last_response_body['result']
-
-      Sidekiq::Testing.fake!
     end
   end
 
   def test_import_csv_student_grades
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       unit = FactoryBot.create(:unit, code: 'COS10001', with_students: false, stream_count: 0)
       convenor = FactoryBot.create(:user, :convenor)
       unit.employ_staff(convenor, Role.convenor)
@@ -1739,8 +1732,6 @@ class CsvTest < ActiveSupport::TestCase
 
       assert_equal 0, project5.grade # Student does not exist
       assert_nil project5.assessor
-
-      Sidekiq::Testing.fake!
     end
   end
 end

@@ -1056,7 +1056,7 @@ class UnitsApiTest < ActiveSupport::TestCase
   end
 
   def test_post_capture_task_completion_snapshot
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       unit = FactoryBot.create :unit
 
       count_before = TaskCompletionSnapshot.where(unit: unit).count
@@ -1075,8 +1075,6 @@ class UnitsApiTest < ActiveSupport::TestCase
       assert_equal Date.current.to_s, snapshot.snapshot_date.to_s
       assert_not_empty snapshot.load_stats
       assert File.exist?(snapshot.snapshot_file_path)
-    ensure
-      Sidekiq::Testing.fake!
     end
   end
 

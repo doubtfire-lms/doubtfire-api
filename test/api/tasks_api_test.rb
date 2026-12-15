@@ -1165,7 +1165,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_resubmission_doesnt_change_submission_date
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       unit = FactoryBot.create(
         :unit,
         with_students: false,

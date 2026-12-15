@@ -1056,7 +1056,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
       student
     ]
 
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       users_can.each do |user|
         add_auth_header_for(user: user)
 
