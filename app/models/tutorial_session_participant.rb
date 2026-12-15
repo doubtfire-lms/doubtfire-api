@@ -2,11 +2,37 @@ class TutorialSessionParticipant < ApplicationRecord
   belongs_to :tutorial_session
   belongs_to :user
   has_many :tutorial_queue_entries, dependent: :destroy
+  has_many :tutorial_session_participant_visits, dependent: :destroy
   has_many :tutorial_session_table_visits, dependent: :destroy
 
   enum :role, { student: 'student', tutor: 'tutor' }, validate: true
 
   validates :user_id, uniqueness: { scope: :tutorial_session_id }
+
+  def current_visit
+    tutorial_session_participant_visits.current.first
+  end
+
+  def present_in_session?
+    current_visit.present?
+  end
+
+  def join!
+    with_lock do
+      visit = current_visit
+      next visit if visit
+
+      started_at = Time.current
+      update!(checked_in_at: started_at) if checked_in_at.nil?
+      tutorial_session_participant_visits.create!(started_at: started_at)
+    end
+  end
+
+  def leave!
+    with_lock do
+      current_visit&.update!(ended_at: Time.current)
+    end
+  end
 
   def current_table_visit
     tutorial_session_table_visits.current.first

@@ -116,6 +116,7 @@ class CreateCampusBuildingsAndRoomLayouts < ActiveRecord::Migration[8.0]
       t.references :user, null: false
       t.string :role, null: false, limit: 7
       t.datetime :checked_in_at
+      t.boolean :personal_queue_open, null: false, default: false
 
       t.timestamps
       t.index [:tutorial_session_id, :user_id], unique: true
