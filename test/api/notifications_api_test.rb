@@ -186,7 +186,7 @@ class NotificationsApiTest < ActiveSupport::TestCase
                      message_body: { audience: 'staff', assessed_tasks: 10 }.to_json
     )
     observer = FactoryBot.create(:user, :convenor, observe_all_units: true)
-    [@unit.convenors.first.user, observer].each do |viewer|
+    [@unit.convenors.first.user, FactoryBot.create(:user, :admin), observer].each do |viewer|
       add_auth_header_for(user: viewer)
       get "/api/units/#{@unit.id}/staff/#{role.id}/weekly_summary"
       assert_equal 200, last_response.status

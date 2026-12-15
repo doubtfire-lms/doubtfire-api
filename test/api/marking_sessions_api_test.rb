@@ -315,6 +315,24 @@ class MarkingSessionsApiTest < ActiveSupport::TestCase
     assert_equal [@project.id, second_project.id].sort, session.fetch('assessed_project_ids').sort
   end
 
+  def test_admin_can_view_workload_and_turnaround_with_or_without_a_tutor_role
+    admin = FactoryBot.create(:user, :admin)
+    @marking_session.session_activities.create!(action: 'assessing', project: @project)
+    add_auth_header_for(user: admin)
+
+    [false, true].each do |assigned|
+      @unit.employ_staff(admin, Role.tutor) if assigned
+      get "/api/units/#{@unit.id}/marking_sessions"
+      assert_equal 200, last_response.status
+      session = last_response_body.find { |row| row['id'] == @marking_session.id }
+      assert_equal [@project.id], session.fetch('assessed_project_ids')
+
+      get "/api/units/#{@unit.id}/task_turnaround"
+      assert_equal 200, last_response.status
+      assert_equal @unit.id, last_response_body['unit_id']
+    end
+  end
+
   def test_global_observer_sees_assessed_projects_and_turnaround_unless_assigned_as_a_tutor
     observer = FactoryBot.create(:user, :tutor, observe_all_units: true)
     @marking_session.session_activities.create!(action: 'assessing', project: @project)

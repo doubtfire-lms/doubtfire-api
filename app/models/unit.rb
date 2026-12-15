@@ -120,6 +120,7 @@ class Unit < ApplicationRecord
       :upload_staff_notes_csv,
       :get_tutor_times,
       :get_tutor_times_summary,
+      :view_convenor_dashboard,
       :view_staff_inbox,
       :provide_feedback,
       :perform_overseer_assessment_test,

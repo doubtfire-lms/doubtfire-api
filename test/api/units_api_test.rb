@@ -1138,7 +1138,7 @@ class UnitsApiTest < ActiveSupport::TestCase
     marker = unit.employ_staff(create(:user, :tutor), Role.tutor)
     marker.update!(can_mark_overflow_tasks: true)
 
-    [convenor.user, marker.user].each do |user|
+    [convenor.user, create(:user, :admin), marker.user].each do |user|
       add_auth_header_for(user: user)
       get "/api/units/#{unit.id}/stats/overflow_queue"
       assert_equal 200, last_response.status
@@ -1149,7 +1149,7 @@ class UnitsApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status
 
     marker.update!(can_mark_overflow_tasks: false)
-    [marker.user, create(:user, :admin)].each do |user|
+    [marker.user, create(:user, :auditor)].each do |user|
       add_auth_header_for(user: user)
       get "/api/units/#{unit.id}/stats/overflow_queue"
       assert_equal 403, last_response.status
