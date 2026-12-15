@@ -188,7 +188,7 @@ class TiiAction < ApplicationRecord
       self.error_code = :authentication_error
       return
     when 451
-      self.error_cde = :no_user_with_accepted_eula
+      self.error_code = :no_user_with_accepted_eula
       return
     when 429 # is not currently used by TCA
       self.error_code = :rate_limited
