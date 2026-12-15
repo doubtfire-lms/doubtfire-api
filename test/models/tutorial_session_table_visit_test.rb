@@ -3,7 +3,9 @@ require 'test_helper'
 class TutorialSessionTableVisitTest < ActiveSupport::TestCase
   setup do
     @tutorial = FactoryBot.create(:tutorial)
-    @session = TutorialSession.start!(tutorial: @tutorial, week_start_on: Date.new(2026, 12, 7))
+    @convenor = @tutorial.unit.convenors.first.user
+    travel_to TutorialTimetable::Schedule.new(@tutorial).starts_at
+    @session = TutorialSession.start!(tutorial: @tutorial, user: @convenor)
     @participant = @session.tutorial_session_participants.create!(user: FactoryBot.create(:user, :student), role: :student)
     @first_table = @session.tutorial_session_tables.create!(label: '2', x: 0.25, y: 0.5)
     @next_table = @session.tutorial_session_tables.create!(label: '4', x: 0.75, y: 0.5)
@@ -26,7 +28,9 @@ class TutorialSessionTableVisitTest < ActiveSupport::TestCase
 
   def test_a_table_from_another_session_cannot_replace_the_current_visit
     current_visit = @participant.check_in_at_table!(@first_table)
-    other_session = TutorialSession.start!(tutorial: @tutorial, week_start_on: Date.new(2026, 12, 14))
+    other_session = travel_to(@session.schedule.starts_at + 1.week) do
+      TutorialSession.start!(tutorial: @tutorial, user: @convenor)
+    end
     other_table = other_session.tutorial_session_tables.create!(label: '2', x: 0.25, y: 0.5)
 
     assert_raises(ActiveRecord::RecordInvalid) { @participant.check_in_at_table!(other_table) }

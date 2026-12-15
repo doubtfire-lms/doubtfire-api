@@ -2,14 +2,15 @@ require 'test_helper'
 
 class TutorialQueueEntryTest < ActiveSupport::TestCase
   setup do
-    @session = TutorialSession.start!(tutorial: FactoryBot.create(:tutorial), week_start_on: Date.new(2026, 12, 7))
+    tutorial = FactoryBot.create(:tutorial)
+    travel_to TutorialTimetable::Schedule.new(tutorial).starts_at
+    @tutor = FactoryBot.create(:user, :tutor)
+    tutorial.unit.employ_staff(@tutor, Role.tutor)
+    @other_tutor = tutorial.unit.convenors.first.user
+    @session = TutorialSession.start!(tutorial: tutorial, user: @tutor)
+    TutorialSession.start!(tutorial: tutorial, user: @other_tutor)
     @student = FactoryBot.create(:user, :student)
     @participant = @session.tutorial_session_participants.create!(user: @student, role: :student)
-    @tutor = FactoryBot.create(:user, :tutor)
-    @other_tutor = FactoryBot.create(:user, :tutor)
-    [@tutor, @other_tutor].each do |tutor|
-      @session.tutorial_session_participants.create!(user: tutor, role: :tutor)
-    end
   end
 
   def test_only_one_tutor_can_claim_a_shared_entry
@@ -47,6 +48,19 @@ class TutorialQueueEntryTest < ActiveSupport::TestCase
     assert entry.resolved?
     assert_equal @tutor, entry.claimed_by
     assert enqueue.waiting?
+  end
+
+  def test_closure_preserves_a_claim_for_later_resolution
+    entry = enqueue
+    assert entry.claim(@tutor)
+    ends_at = @session.schedule.ends_at
+    travel_to ends_at + 5.minutes
+    @session.close!
+
+    assert_equal ends_at, @session.closed_at
+    assert entry.reload.claimed?
+    assert entry.resolve(@tutor)
+    assert entry.resolved?
   end
 
   private
