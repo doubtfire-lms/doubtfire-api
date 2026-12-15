@@ -223,10 +223,12 @@ module AuthenticationHelpers
   def set_refresh_cookie_in_response(remember, user = nil)
     if remember
       token = user.auth_tokens.where(token_type: :refresh_token).last
+      lifetime = 1.week
+      now = Time.zone.now
 
-      # Generate a new token when the old one is absent or getting close to expiring
-      if token.nil? || token.auth_token_expiry <= Time.zone.now - 12.hours
-        token = user.generate_authentication_token!(token_type: :refresh_token, expiry: Time.zone.now + 1.week)
+      # Rotate expired tokens and those in the last quarter of their lifetime.
+      if token.nil? || token.auth_token_expiry - now <= lifetime.in_seconds / 4
+        token = user.generate_authentication_token!(token_type: :refresh_token, expiry: now + lifetime)
       end
 
       domain = Doubtfire::Application.config.institution[:cookie_domain]

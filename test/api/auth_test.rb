@@ -62,6 +62,37 @@ class AuthTest < ActiveSupport::TestCase
     assert_equal(User.first.username, last_response.cookies['username'].value.first, 'Expect username to be set')
   end
 
+  def test_auth_post_rotates_refresh_token_near_expiry
+    data_to_post = { username: 'aadmin', password: 'password', remember: true }
+    user = User.find_by!(username: 'aadmin')
+    first_sign_in = Time.zone.parse('2026-07-21 10:00:00 UTC')
+
+    first_token = travel_to(first_sign_in) do
+      post_json '/api/auth.json', data_to_post
+      assert_equal 201, last_response.status
+      user.auth_tokens.where(token_type: :refresh_token).last
+    end
+    assert_equal first_sign_in + 1.week, first_token.auth_token_expiry
+
+    # The final quarter of a one-week token starts 42 hours before expiry.
+    near_expiry = first_token.auth_token_expiry - 42.hours
+    travel_to(near_expiry - 1.second) do
+      post_json '/api/auth.json', data_to_post
+      assert_equal 201, last_response.status
+      assert_equal first_token.authentication_token, last_response.cookies['refresh_token'].value.first
+    end
+
+    travel_to(near_expiry) do
+      post_json '/api/auth.json', data_to_post
+      assert_equal 201, last_response.status
+
+      new_token = user.auth_tokens.where(token_type: :refresh_token).last
+      assert_not_equal first_token.authentication_token, new_token.authentication_token
+      assert_equal near_expiry + 1.week, new_token.auth_token_expiry
+      assert_equal new_token.authentication_token, last_response.cookies['refresh_token'].value.first
+    end
+  end
+
   def test_student_login_cannot_issue_admin_refresh_cookie
     student = User.find_by!(username: 'astudent')
     admin = User.find_by!(username: 'aadmin')
