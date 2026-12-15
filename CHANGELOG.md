@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.2.0-4](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-3...v11.2.0-4) (2026-12-15)
+
+
+### Features
+
+* add tutorial stream categories ([#831](https://github.com/b0ink/doubtfire-deploy/issues/831)) ([246b07a](https://github.com/b0ink/doubtfire-deploy/commit/246b07a87e2a64d5b8737df70bd7778cd6da7c14))
+
+
+### Bug Fixes
+
+* invalidate campus import cache on save and prevent caching failed lookups ([#830](https://github.com/b0ink/doubtfire-deploy/issues/830)) ([d86908a](https://github.com/b0ink/doubtfire-deploy/commit/d86908a0c1041169e61e120d97aebda34af05fa2))
+* restore live TeX Live builds after Markdown fix ([#817](https://github.com/b0ink/doubtfire-deploy/issues/817)) ([de286ce](https://github.com/b0ink/doubtfire-deploy/commit/de286ce4ebeff2ce734508331645ab126172cd66))
+
 ## [11.2.0-3](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-2...v11.2.0-3) (2026-12-14)
 
 
