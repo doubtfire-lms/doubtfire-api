@@ -42,6 +42,10 @@ class RefreshModerationFeedbackTimestampsJob
           Rails.logger.error("RefreshModerationFeedbackTimestampsJob failed for task #{task.id}: #{e.message}")
         end
       end
+
+    Unit.within_teaching_dates.find_each do |unit|
+      unit.moderation_candidate_ids(refresh: true)
+    end
   end
 
   private

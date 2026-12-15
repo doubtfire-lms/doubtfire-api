@@ -3117,66 +3117,53 @@ class Unit < ApplicationRecord
       .order(Arel.sql("pinned DESC, #{inbox_date} ASC, task_definition_id ASC, tasks.id ASC"))
   end
 
+  # The hourly job is the only writer of last_tutor_feedback_at. Keep recently
+  # marked tasks in the candidate set so they become eligible after 15 minutes.
+  def moderation_candidate_ids(refresh: false)
+    Rails.cache.fetch("units/#{id}/moderation_candidates/v1", expires_in: 1.hour, force: refresh) do
+      active_moderation_tasks.where.not(moderated_tasks: { moderation_type: :escalation })
+                             .where('tasks.last_tutor_feedback_at > COALESCE(moderated_tasks.last_moderated_date, ?)', Time.zone.at(0))
+                             .distinct.pluck(:id)
+    end
+  end
+
   #
   # Return the tasks that have been selected to be moderated by the tutor's mentor
   #
-  # Tasks that are included are:
-  # - If a ModeratedTask exists for a task, and has not been dismissed
-  # - A TaskComment exists from the task's tutor, that is atleast 15 minutes old
+  # Tasks are included when a ModeratedTask exists and has not been dismissed, and either
+  # - The task has been escalated, or
+  # - The latest feedback TaskComment from the task's tutor is at least 15 minutes old
+  #   and was added after the task was last moderated.
   #
-  # Tasks with the oldest feedback are shown first
+  # The API shows escalations first, then tasks with the oldest feedback.
   #
   def tasks_for_moderation(user)
-    my_unit_role = unit_role_for(user)
-    mentees = my_unit_role ? staff.where(mentor_id: my_unit_role.id) : staff.none
+    role = unit_role_for(user)
+    all_staff = user.has_admin_capability? || role&.role == Role.convenor
+    return student_tasks.none unless all_staff || role
 
-    tasks = student_tasks
-                  .joins(:moderated_task)
-                  .where(moderated_tasks: { state: %i[open waiting_for_new_feedback] })
-                  .where(projects: { unit_id: id })
-                  .joins(:task_definition)
-                  .joins(project: { tutorial_enrolments: :tutorial })
-                  .where('tutorials.tutorial_stream_id = task_definitions.tutorial_stream_id')
-                  .select(
-                    'tasks.id AS task_id',
-                    'tasks.project_id',
-                    'tasks.task_definition_id',
-                    # 'tutorials.id AS tutorial_id',
-                    'tasks.task_status_id AS status_id',
-                    'tasks.completion_date',
-                    'tasks.submission_date',
-                    # 'tasks.times_assessed',
-                    # 'tasks.grade',
-                    # 'tasks.quality_pts',
-                    # '0 AS number_unread',
-                    # '0 AS similar_to_count',
-                    # 'false AS pinned',
-                    # 'false AS has_extensions',
-                    'tasks.*',
-                  )
-                  .distinct
+    # Escalations appear immediately. Recheck state, enrolments, mentor assignments
+    # and feedback dates on every read, even when the candidate IDs are cached.
+    escalations = active_moderation_tasks.where(moderated_tasks: { moderation_type: :escalation }).pluck(:id)
+    queue = active_moderation_tasks.where(id: moderation_candidate_ids + escalations)
+                                   .joins(:task_definition, project: { tutorial_enrolments: :tutorial })
+                                   .where(projects: { enrolled: true })
+                                   .where('tutorials.tutorial_stream_id = task_definitions.tutorial_stream_id')
+                                   .where(<<~SQL.squish, cutoff: 15.minutes.ago, epoch: Time.zone.at(0))
+                                     moderated_tasks.moderation_type = 'escalation' OR
+                                       (tasks.last_tutor_feedback_at <= :cutoff AND
+                                        tasks.last_tutor_feedback_at > COALESCE(moderated_tasks.last_moderated_date, :epoch))
+                                   SQL
+                                   .distinct
+    return queue if all_staff
 
-    if !user.has_admin_capability? && (my_unit_role.nil? || my_unit_role.role != Role.convenor)
-      tasks = tasks.where(tutorials: { unit_role_id: mentees.select(:id) })
-    end
-
-    # Only include tasks where the tutor's latest comment is at least 15 minutes old
-    # to ensure that the feedback is likely complete before adding it for moderation
-    comment_threshold = 15.minutes.ago
-
-    tasks = tasks.to_a.select do |task|
-      mt = task.moderated_task
-      next false if mt.nil?
-      next true if mt.escalation?
-
-      feedback_time = task.last_tutor_feedback_at
-      feedback_time.present? &&
-        feedback_time <= comment_threshold &&
-        feedback_time > (mt.last_moderated_date || epoch)
-    end
-
-    tasks.sort_by { |task| [task.moderated_task.escalation? ? 0 : 1, task.last_tutor_feedback_at || Time.zone.at(0)] }
+    queue.where(tutorials: { unit_role_id: staff.where(mentor_id: role.id).select(:id) })
   end
+
+  def active_moderation_tasks
+    tasks.joins(:moderated_task).where(moderated_tasks: { state: %i[open waiting_for_new_feedback] })
+  end
+  private :active_moderation_tasks
 
   #
   # Return the number of tasks that are waiting for feedback past the unit's feedback threshold setting and have not yet been claimed.

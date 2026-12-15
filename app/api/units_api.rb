@@ -391,39 +391,35 @@ class UnitsApi < Grape::API
   end
 
   desc 'Get tasks ready for moderation'
+  params do
+    optional :count_only, type: Boolean, default: false
+  end
   get '/units/:id/tasks/moderation' do
     unit = Unit.find(params[:id])
-
-    unless authorise? current_user, unit, :get_students
-      error!({ error: 'Not authorised to provide feedback for this unit' }, 403)
-    end
-
-    unless authorise? current_user, unit, :provide_feedback
+    unless authorise?(current_user, unit, :get_students) && authorise?(current_user, unit, :provide_feedback)
       error!({ error: 'Not authorised to provide feedback for this unit' }, 403)
     end
 
     tasks = unit.tasks_for_moderation(current_user)
-    data = tasks.map do |t|
-      {
-        id: t.task_id,
-        project_id: t.project_id,
-        task_definition_id: t.task_definition_id,
-        # tutorial_id: t.tutorial_id,
-        status: TaskStatus.id_to_key(t.status_id),
-        completion_date: t.completion_date,
-        submission_date: t.submission_date,
-        # times_assessed: t.times_assessed,
-        # grade: t.grade,
-        # quality_pts: t.quality_pts,
-        # num_new_comments: t.number_unread,
-        # similarity_flag: t.similar_to_count > 0,
-        # pinned: t.pinned,
-        # has_extensions: t.has_extensions,
-        moderation_type: t.moderated_task&.moderation_type
-      }
+    if params[:count_only]
+      { count: tasks.count(:id) }
+    else
+      # Escalations first, then oldest feedback first. The join already has the
+      # moderation type, so there is no need to load each task's association.
+      rows = tasks.order(Arel.sql("CASE WHEN moderated_tasks.moderation_type = 'escalation' THEN 0 ELSE 1 END"),
+                         :last_tutor_feedback_at, :id)
+                  .pluck('tasks.id', 'tasks.project_id', 'tasks.task_definition_id', 'tasks.task_status_id',
+                         'tasks.completion_date', 'tasks.submission_date', 'moderated_tasks.moderation_type',
+                         'tasks.last_tutor_feedback_at')
+      data = rows.uniq(&:first).map do |id, project_id, definition_id, status_id, completed, submitted, type, _feedback|
+        {
+          id: id, project_id: project_id, task_definition_id: definition_id,
+          status: TaskStatus.id_to_key(status_id), completion_date: completed,
+          submission_date: submitted, moderation_type: type
+        }
+      end
+      present data, with: Grape::Presenters::Presenter
     end
-    # present unit.tasks_as_hash(tasks), with: Grape::Presenters::Presenter
-    present data, with: Grape::Presenters::Presenter
   end
 
   desc 'Get tasks ready for overflow marking'
