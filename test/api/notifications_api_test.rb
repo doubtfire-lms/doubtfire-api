@@ -199,6 +199,28 @@ class NotificationsApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status
   end
 
+  def test_tutor_can_view_their_latest_weekly_summary_even_when_read_and_email_only
+    tutor = FactoryBot.create(:user, :tutor)
+    role = @unit.employ_staff(tutor, Role.tutor)
+    settings = NotificationSetting.for(tutor)
+    settings.update!(channels: settings.channels.merge('weekly_summary' => ['email']))
+    summary = { 'audience' => 'staff', 'assessed_tasks' => 4 }
+    FactoryBot.create(
+      :notification, recipient: tutor, unit: @unit, kind: 'weekly_summary', created_at: 6.weeks.ago,
+                     read_at: 5.weeks.ago, message_body: summary.to_json
+    )
+    FactoryBot.create(
+      :notification, recipient: tutor, unit: @unit, kind: 'weekly_summary', created_at: 7.weeks.ago,
+                     message_body: { audience: 'staff', assessed_tasks: 2 }.to_json
+    )
+    add_auth_header_for(user: tutor)
+
+    get "/api/units/#{@unit.id}/staff/#{role.id}/weekly_summary"
+
+    assert_equal 200, last_response.status
+    assert_equal({ 'weekly_summary' => summary }, last_response_body)
+  end
+
   def test_staff_weekly_summary_denies_tutor_access_to_another_staff_member_in_the_same_unit
     tutor = FactoryBot.create(:user, :tutor)
     FactoryBot.create(:unit_role, unit: @unit, user: tutor, role: Role.tutor)

@@ -139,15 +139,15 @@ class NotificationsApi < Grape::API
   end
   get '/units/:unit_id/staff/:unit_role_id/weekly_summary' do
     unit = Unit.find(params[:unit_id])
-    unless authorise?(current_user, unit, :view_convenor_dashboard)
+    recipient_id = unit.staff.where(id: params[:unit_role_id]).pick(:user_id)
+    unless recipient_id == current_user.id || authorise?(current_user, unit, :view_convenor_dashboard)
       error!({ error: 'Not authorised to view staff weekly summaries for this unit' }, 403)
     end
+    error!({ error: 'Staff member not found in this unit' }, 404) if recipient_id.nil?
 
-    recipient = unit.staff.find(params[:unit_role_id]).user
-    latest = recipient.received_notifications
-                      .where(unit: unit, kind: 'weekly_summary', project_id: nil)
-                      .order(created_at: :desc, id: :desc)
-                      .first
+    latest = Notification.where(recipient_id: recipient_id, unit: unit, kind: 'weekly_summary', project_id: nil)
+                         .order(created_at: :desc, id: :desc)
+                         .first
 
     { weekly_summary: latest&.weekly_summary_data }
   end
