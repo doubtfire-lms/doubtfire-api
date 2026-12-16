@@ -61,6 +61,7 @@ class Unit < ApplicationRecord
       :upload_csv,
       :download_unit_csv,
       :update,
+      :view_lms,
       :employ_staff,
       :grant_spec_con,
       :add_tutorial,
@@ -102,6 +103,7 @@ class Unit < ApplicationRecord
       :rollover_unit,
       :change_project_enrolment,
       :update,
+      :view_lms,
       :employ_staff,
       :add_tutorial,
       :add_task_def,
@@ -1058,6 +1060,10 @@ class Unit < ApplicationRecord
 
       new_staff
     end
+  end
+
+  def lms_manager?(user)
+    user.has_admin_capability? || main_convenor&.user_id == user.id
   end
 
   def unit_role_for(user)

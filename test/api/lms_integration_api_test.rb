@@ -29,13 +29,104 @@ class LmsIntegrationApiTest < ActiveSupport::TestCase
     get "/api/units/#{unit.id}/lms"
 
     assert_equal 200, last_response.status, last_response.inspect
+    assert_equal true, last_response_body['can_manage']
+
+    patch "/api/units/#{unit.id}/lms/settings", { auto_sync_students: true }
+    assert_equal 200, last_response.status, last_response.inspect
   end
 
-  def test_other_convenor_cannot_manage_lms
+  def test_main_convenor_can_manage_lms
     unit = FactoryBot.create(:unit, with_students: false)
-    other_convenor = FactoryBot.create(:user, :convenor)
-    unit.employ_staff(other_convenor, Role.convenor)
-    add_auth_header_for(user: other_convenor)
+    add_auth_header_for(user: unit.main_convenor_user)
+    stub_link(unit)
+
+    get "/api/units/#{unit.id}/lms"
+
+    assert_equal 200, last_response.status, last_response.inspect
+    assert_equal true, last_response_body['can_manage']
+  end
+
+  def test_other_unit_convenor_can_read_saved_settings_course_data_and_grade_item
+    unit = FactoryBot.create(:unit, with_students: false)
+    unit.create_lms_integration!(auto_sync_students: true)
+    sign_in_other_convenor(unit)
+    stub_link(unit, course_data_available: true)
+    stub_request(:post, internal_url(unit, 'course-data')).to_return(
+      status: 200, body: { groups: [{ id: 7, name: 'Lab 1' }] }.to_json, headers: { 'Content-Type' => 'application/json' }
+    )
+    stub_request(:get, internal_url(unit, 'grade-line-item')).to_return(
+      status: 200, body: grade_line_item_status(configured: true).to_json, headers: { 'Content-Type' => 'application/json' }
+    )
+
+    get "/api/units/#{unit.id}/lms"
+    assert_equal 200, last_response.status, last_response.inspect
+    assert_equal false, last_response_body['can_manage']
+    assert_equal 'course-1', last_response_body.dig('link', 'contextId')
+    assert last_response_body.dig('integration', 'auto_sync_students')
+
+    get "/api/units/#{unit.id}/lms/course_data"
+    assert_equal 200, last_response.status, last_response.inspect
+    assert_equal 'Lab 1', last_response_body.dig('groups', 0, 'name')
+
+    get "/api/units/#{unit.id}/lms/grade_line_item"
+    assert_equal 200, last_response.status, last_response.inspect
+    assert last_response_body['configured']
+  end
+
+  def test_other_unit_convenor_cannot_change_settings_or_run_lms_actions
+    unit = FactoryBot.create(:unit, with_students: false)
+    integration = unit.create_lms_integration!(auto_sync_students: true)
+    sign_in_other_convenor(unit)
+    path = "/api/units/#{unit.id}/lms"
+
+    patch "#{path}/settings", { auto_sync_students: false }
+    assert_equal 403, last_response.status, last_response.inspect
+    put path, { auto_sync_students: false }
+    assert_equal 403, last_response.status, last_response.inspect
+    delete "#{path}/link"
+    assert_equal 403, last_response.status, last_response.inspect
+    post "#{path}/prefill_group_mappings", { groups: [{ id: 7, name: 'Lab 1' }] }
+    assert_equal 403, last_response.status, last_response.inspect
+    %w[validate grade_line_item].each do |action|
+      post "#{path}/#{action}"
+      assert_equal 403, last_response.status, action
+    end
+    %w[import_students import_extensions sync_grades].each do |action|
+      [true, false].each do |preview|
+        post "#{path}/#{action}", { preview_only: preview }
+        assert_equal 403, last_response.status, action
+      end
+    end
+
+    assert integration.reload.auto_sync_students?
+    assert_empty ImportLmsStudentsJob.jobs
+    assert_empty ImportLmsExtensionsJob.jobs
+    assert_empty SyncLmsGradesJob.jobs
+  end
+
+  def test_tutoring_the_unit_does_not_grant_lms_access
+    unit = FactoryBot.create(:unit, with_students: false)
+    tutor = FactoryBot.create(:user, :convenor)
+    unit.employ_staff(tutor, Role.tutor)
+    add_auth_header_for(user: tutor)
+
+    get "/api/units/#{unit.id}/lms"
+    assert_equal 403, last_response.status, last_response.inspect
+  end
+
+  def test_system_convenor_without_a_role_in_the_unit_cannot_manage_lms
+    unit = FactoryBot.create(:unit, with_students: false)
+    add_auth_header_for(user: FactoryBot.create(:user, :convenor))
+
+    get "/api/units/#{unit.id}/lms"
+    assert_equal 403, last_response.status, last_response.inspect
+  end
+
+  def test_observer_only_convenor_cannot_manage_lms
+    unit = FactoryBot.create(:unit, with_students: false)
+    observer = FactoryBot.create(:user, :convenor)
+    unit.employ_staff(observer, Role.convenor).update!(observer_only: true)
+    add_auth_header_for(user: observer)
 
     get "/api/units/#{unit.id}/lms"
     assert_equal 403, last_response.status, last_response.inspect
@@ -214,6 +305,12 @@ class LmsIntegrationApiTest < ActiveSupport::TestCase
   end
 
   private
+
+  def sign_in_other_convenor(unit)
+    other_convenor = FactoryBot.create(:user, :convenor)
+    unit.employ_staff(other_convenor, Role.convenor)
+    add_auth_header_for(user: other_convenor)
+  end
 
   def internal_url(unit, path)
     "http://lti.test/lti/api/internal/units/#{unit.id}/#{path}"
