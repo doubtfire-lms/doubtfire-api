@@ -145,6 +145,7 @@ class TasksApi < Grape::API
     optional :discussed, type: Boolean, desc: 'Mark task as discussed'
     optional :trigger_recursive_fix, desc: 'If marking fix and resubmit, recursively update preqreuisite submissions to fix'
     optional :reuse_existing_submission, type: Boolean, desc: 'Staff may reuse submitted evidence when requesting feedback'
+    optional :resubmit_file_keys, type: Array[String], desc: 'When marking fix and resubmit, the upload requirement keys the student must replace'
   end
   put '/projects/:id/task_def_id/:task_definition_id' do
     project = Project.find(params[:id])
@@ -160,6 +161,15 @@ class TasksApi < Grape::API
 
       if !grade.nil? && !authorise?(current_user, project, :assess)
         error!({ error: 'Not authorised to grade this task' }, 403)
+      end
+
+      resubmit_file_keys = params[:resubmit_file_keys]
+      unless resubmit_file_keys.nil?
+        error!({ error: 'Only teaching staff can choose which files need fixing.' }, 403) unless authorise?(current_user, project, :assess)
+        error!({ error: 'Files to fix can only be chosen when marking a task Fix and Resubmit.' }, 400) unless params[:trigger] == 'fix_and_resubmit'
+
+        unknown_keys = resubmit_file_keys - task_definition.upload_requirements.map { |req| req['key'] }
+        error!({ error: "This task has no upload requirement #{unknown_keys.to_sentence}." }, 400) if unknown_keys.any?
       end
 
       task = project.task_for_task_definition(task_definition)
@@ -244,6 +254,11 @@ class TasksApi < Grape::API
           error!({ error: 'This task can only be updated by your tutor.' }, 403)
         end
         task.add_discussed_comment(current_user) if result && mark_as_discussed
+
+        # A new Fix and Resubmit from staff replaces any earlier choice of files to fix.
+        if result && task.fix_and_resubmit? && params[:trigger] == 'fix_and_resubmit' && authorise?(current_user, project, :assess)
+          task.request_files_to_fix!(resubmit_file_keys || [], current_user)
+        end
 
         SessionTracker.record_assessment_activity(
           action: "assessing",
