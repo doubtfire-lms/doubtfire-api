@@ -59,23 +59,42 @@ class WorkingFilesApiTest < ActiveSupport::TestCase
     project.task_for_task_definition(task_definition)
   end
 
+  def details_url(project = @project, task_definition = @task_definition)
+    "/api/projects/#{project.id}/task_def_id/#{task_definition.id}/submission_details"
+  end
+
+  def task_url(project = @project, task_definition = @task_definition)
+    "/api/projects/#{project.id}/task_def_id/#{task_definition.id}"
+  end
+
+  # The marker for one upload requirement in the last response's required files.
+  def marker(key)
+    last_response_body['required_files'].find { |file| file['key'] == key }
+  end
+
+  def uploaded_keys
+    last_response_body['required_files'].select { |file| file['uploaded'] }.map { |file| file['key'] }
+  end
+
   def test_upload_saves_the_file_and_lists_it
     add_auth_header_for(user: @project.student)
 
     put_file('file0', CODE_FILE, 'text/plain')
     assert_equal 200, last_response.status, last_response_body
-    assert_equal 'file0', last_response_body['key']
-    assert_equal '002-code.cs', last_response_body['filename']
-    assert last_response_body['changed_since_submission']
-    assert_equal @project.student.id, last_response_body['uploaded_by']['id']
+    assert_equal '002-code.cs', marker('file0')['filename']
+    assert marker('file0')['changed_since_submission']
+    assert_equal @project.student.id, marker('file0')['uploaded_by']['id']
+    assert_not marker('file1')['uploaded']
 
     working_file = task_for.working_files.find_by(upload_requirement_key: 'file0')
     assert File.exist?(working_file.stored_path)
     assert_equal Digest::SHA256.file(Rails.root.join(CODE_FILE)).hexdigest, working_file.sha256
 
-    get files_url
+    get details_url
     assert_equal 200, last_response.status
-    assert_equal(['file0'], last_response_body['files'].map { |file| file['key'] })
+    assert_equal(%w[file0 file1 file2], last_response_body['required_files'].map { |file| file['key'] })
+    assert_equal ['file0'], uploaded_keys
+    assert_equal 'Program', marker('file0')['name']
   end
 
   def test_replacing_a_file_keeps_one_file_per_requirement
@@ -99,10 +118,10 @@ class WorkingFilesApiTest < ActiveSupport::TestCase
 
     put_file('file1', IMAGE_FILE, 'image/jpeg')
     assert_equal 200, last_response.status, last_response_body
-    assert_equal 'image/jpeg', last_response_body['content_type']
-    assert_equal 'Swinburne.jpg', last_response_body['filename']
+    assert_equal 'Swinburne.jpg', marker('file1')['filename']
 
     working_file = task_for.working_files.find_by(upload_requirement_key: 'file1')
+    assert_equal 'image/jpeg', working_file.content_type
     assert working_file.stored_path.end_with?('file1.jpg')
     assert_equal Digest::SHA256.file(working_file.stored_path).hexdigest, working_file.sha256
   end
@@ -153,10 +172,12 @@ class WorkingFilesApiTest < ActiveSupport::TestCase
 
     delete_json "#{files_url}/file0"
     assert_equal 200, last_response.status
+    assert_equal ['file2'], uploaded_keys
     assert_equal ['file2'], task_for.working_files.pluck(:upload_requirement_key)
 
     delete_json files_url
     assert_equal 200, last_response.status
+    assert_empty uploaded_keys
     assert_equal 0, task_for.working_files.count
     stored_paths.each { |path| assert_not File.exist?(path) }
   end
@@ -168,7 +189,7 @@ class WorkingFilesApiTest < ActiveSupport::TestCase
     put_file('file0', CODE_FILE, 'text/plain')
     assert_equal 401, last_response.status
 
-    get files_url
+    get "#{files_url}/file0"
     assert_equal 401, last_response.status
   end
 
@@ -240,9 +261,9 @@ class WorkingFilesApiTest < ActiveSupport::TestCase
 
     post "#{files_url}/from_last_submission"
     assert_equal 201, last_response.status, last_response_body
-    assert_equal(%w[file0 file1 file2], last_response_body['files'].map { |file| file['key'] })
-    assert(last_response_body['files'].none? { |file| file['changed_since_submission'] })
-    assert_equal 'Report.pdf', last_response_body['files'].last['filename']
+    assert_equal %w[file0 file1 file2], uploaded_keys
+    assert(last_response_body['required_files'].none? { |file| file['changed_since_submission'] })
+    assert_equal 'Report.pdf', marker('file2')['filename']
 
     # Seeding again leaves the saved files alone
     put_file('file0', OTHER_CODE_FILE, 'text/plain')
@@ -265,7 +286,7 @@ class WorkingFilesApiTest < ActiveSupport::TestCase
 
     post "#{files_url}/from_last_submission"
     assert_equal 201, last_response.status, last_response_body
-    assert_empty last_response_body['files']
+    assert_empty uploaded_keys
     assert_equal 0, task.working_files.count
   end
 
@@ -280,17 +301,17 @@ class WorkingFilesApiTest < ActiveSupport::TestCase
 
     # Replace by mistake, then undo
     put_file('file0', OTHER_CODE_FILE, 'text/plain')
-    assert last_response_body['changed_since_submission']
+    assert marker('file0')['changed_since_submission']
     post "#{files_url}/file0/restore"
     assert_equal 201, last_response.status, last_response_body
-    assert_not last_response_body['changed_since_submission']
+    assert_not marker('file0')['changed_since_submission']
     assert_equal submitted_sha, task.working_files.find_by(upload_requirement_key: 'file0').sha256
 
     # Remove by mistake: the list still offers the submitted copy, and undo brings it back
     delete_json "#{files_url}/file0"
-    get files_url
-    assert_not_includes last_response_body['files'].map { |file| file['key'] }, 'file0'
-    assert_includes last_response_body['previous_versions'], 'file0'
+    get details_url
+    assert_not marker('file0')['uploaded']
+    assert marker('file0')['can_restore']
 
     post "#{files_url}/file0/restore"
     assert_equal 201, last_response.status, last_response_body
@@ -340,13 +361,92 @@ class WorkingFilesApiTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status, last_response_body
 
     add_auth_header_for(user: second_member.student)
-    get files_url(second_member, group_task_definition)
+    get details_url(second_member, group_task_definition)
     assert_equal 200, last_response.status
-    assert_equal(['file0'], last_response_body['files'].map { |file| file['key'] })
-    assert_equal first_member.student.id, last_response_body['files'].first['uploaded_by']['id']
+    assert_equal ['file0'], uploaded_keys
+    assert_equal first_member.student.id, marker('file0')['uploaded_by']['id']
 
     working_file = SubmissionWorkingFile.find_by(task_definition: group_task_definition)
     assert_equal group.id, working_file.group_id
     assert_nil working_file.project_id
+  end
+
+  # Submit all files, finish processing, and have the tutor mark the task Fix and Resubmit.
+  def submit_then_mark_fix_and_resubmit(resubmit_file_keys = nil)
+    add_auth_header_for(user: @project.student)
+    upload_all_files
+    post "#{files_url}/submit", { trigger: 'ready_for_feedback' }
+    assert_equal 201, last_response.status, last_response_body
+    finish_processing(task_for.reload)
+
+    tutor = @project.tutor_for(@task_definition)
+    task_for.add_text_comment(tutor, 'The report needs another look.')
+    add_auth_header_for(user: tutor)
+    params = { trigger: 'fix_and_resubmit' }
+    params[:resubmit_file_keys] = resubmit_file_keys unless resubmit_file_keys.nil?
+    put_json task_url, params
+    assert_equal 200, last_response.status, last_response_body
+    # Back to form uploads for the student's files
+    header 'CONTENT_TYPE', nil
+    add_auth_header_for(user: @project.student)
+  end
+
+  def test_tutor_picks_which_files_need_fixing
+    submit_then_mark_fix_and_resubmit(%w[file2])
+
+    task = task_for.reload
+    assert_equal TaskStatus.fix_and_resubmit, task.task_status
+    assert_equal %w[file2], task.files_to_fix
+    assert_match(/Please replace Report before resubmitting/, task.comments.order(:created_at).last.comment)
+
+    get details_url
+    assert marker('file2')['fix_requested']
+    assert_not marker('file0')['fix_requested']
+  end
+
+  def test_picked_files_must_be_replaced_before_resubmitting
+    submit_then_mark_fix_and_resubmit(%w[file2])
+
+    put_file('file0', OTHER_CODE_FILE, 'text/plain')
+    post "#{files_url}/submit", { trigger: 'ready_for_feedback' }
+    assert_equal 422, last_response.status
+    assert_equal "Replace Report before resubmitting based on your tutor's feedback.", last_response_body['error']
+
+    put_file('file2', 'test_files/submissions/1.2P.pdf', 'application/pdf')
+    post "#{files_url}/submit", { trigger: 'ready_for_feedback' }
+    assert_equal 201, last_response.status, last_response_body
+
+    task = task_for.reload
+    assert_equal TaskStatus.ready_for_feedback, task.task_status
+    assert_empty task.resubmit_file_keys
+  end
+
+  def test_fix_and_resubmit_without_picks_accepts_any_changed_file
+    submit_then_mark_fix_and_resubmit
+
+    assert_empty task_for.reload.files_to_fix
+    put_file('file0', OTHER_CODE_FILE, 'text/plain')
+    post "#{files_url}/submit", { trigger: 'ready_for_feedback' }
+    assert_equal 201, last_response.status, last_response_body
+  end
+
+  def test_only_staff_can_pick_files_and_only_known_ones
+    add_auth_header_for(user: @project.student)
+    put_json task_url, { trigger: 'fix_and_resubmit', resubmit_file_keys: %w[file0] }
+    assert_equal 403, last_response.status
+
+    add_auth_header_for(user: @project.tutor_for(@task_definition))
+    put_json task_url, { trigger: 'fix_and_resubmit', resubmit_file_keys: %w[file9] }
+    assert_equal 400, last_response.status
+    assert_match(/file9/, last_response_body['error'])
+
+    put_json task_url, { trigger: 'complete', resubmit_file_keys: %w[file0] }
+    assert_equal 400, last_response.status
+  end
+
+  def test_submitted_archives_keep_their_tar_gz_name
+    assert_equal '.tar.gz', FileHelper.file_extension('Code.TAR.GZ')
+    assert_equal '.gz', FileHelper.file_extension('notes.gz')
+    assert_equal '.pdf', FileHelper.file_extension('report.pdf')
   end
 end
