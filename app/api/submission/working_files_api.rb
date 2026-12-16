@@ -32,16 +32,11 @@ module Submission
         working_file
       end
 
-      # The saved files, plus which requirements have a last submitted copy to restore.
-      def present_working_files(task)
-        present :files, task.working_files.includes(:uploaded_by).order(:upload_requirement_key), with: Entities::SubmissionWorkingFileEntity
-        present :previous_versions, SubmissionWorkingFile.previous_version_keys(task)
+      # A marker per upload requirement, the same list submission details returns, so the
+      # upload dialog can update its rows after each change.
+      def present_required_files(task)
+        present :required_files, SubmissionWorkingFile.required_file_markers(task)
       end
-    end
-
-    desc 'List the files saved so far towards the task\'s submission'
-    get '/projects/:id/task_def_id/:task_definition_id/working_files' do
-      present_working_files(task_for_reading)
     end
 
     desc 'Download one saved file'
@@ -69,12 +64,12 @@ module Submission
       task = task_open_for_upload!
 
       begin
-        working_file = SubmissionWorkingFile.store!(task: task, key: params[:key], file: params[:file], user: current_user)
+        SubmissionWorkingFile.store!(task: task, key: params[:key], file: params[:file], user: current_user)
       rescue SubmissionWorkingFile::RejectedFile => e
         error!({ error: e.message }, 403)
       end
 
-      present working_file, with: Entities::SubmissionWorkingFileEntity
+      present_required_files(task)
     end
 
     desc 'Fill the saved files from the last submission, for tasks submitted before files were saved on upload'
@@ -82,7 +77,7 @@ module Submission
       task = task_open_for_upload!
       SubmissionWorkingFile.seed_from_last_submission!(task)
 
-      present_working_files(task)
+      present_required_files(task)
     end
 
     desc 'Put back the file as it was last submitted, for one upload requirement'
@@ -93,12 +88,12 @@ module Submission
       task = task_open_for_upload!
 
       begin
-        working_file = SubmissionWorkingFile.restore_previous!(task: task, key: params[:key])
+        SubmissionWorkingFile.restore_previous!(task: task, key: params[:key])
       rescue SubmissionWorkingFile::RejectedFile => e
         error!({ error: e.message }, 404)
       end
 
-      present working_file, with: Entities::SubmissionWorkingFileEntity
+      present_required_files(task)
     end
 
     desc 'Submit the saved files, changing the task to the requested status'
@@ -146,7 +141,7 @@ module Submission
         working_file_for(task, params[:key]).destroy!
       end
 
-      present :result, 'removed', with: Grape::Presenters::Presenter
+      present_required_files(task)
     end
 
     desc 'Remove all the saved files'
@@ -156,7 +151,7 @@ module Submission
         task.working_files.destroy_all
       end
 
-      present :result, 'removed', with: Grape::Presenters::Presenter
+      present_required_files(task)
     end
   end
 end

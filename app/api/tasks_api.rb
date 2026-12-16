@@ -342,6 +342,13 @@ class TasksApi < Grape::API
                }
              end
 
+    # A marker per required file saying whether it has been uploaded, without the files.
+    # A group member with no task record yet still shares the group's saved files.
+    if needs_upload_docs
+      marker_task = task || Task.new(project: project, task_definition: task_definition, task_status_id: 1)
+      result[:required_files] = SubmissionWorkingFile.required_file_markers(marker_task)
+    end
+
     # Expose task claim to staff only
     if unit_role
       result[:claimed_by_unit_role_id] = task&.active_overflow_task_claim&.claimed_by_unit_role_id

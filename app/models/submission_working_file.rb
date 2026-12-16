@@ -97,6 +97,38 @@ class SubmissionWorkingFile < ApplicationRecord
     task.working_files.any?(&:changed_since_submission?)
   end
 
+  # One marker per upload requirement saying whether a file is saved for it, without the
+  # file itself: enough for the upload dialog's rows and for tutors to see what's there.
+  def self.required_file_markers(task)
+    saved = task.working_files.includes(:uploaded_by).index_by(&:upload_requirement_key)
+    restorable = previous_version_keys(task)
+    to_fix = task.files_to_fix
+
+    task.upload_requirements.map do |req|
+      key = req['key']
+      file_marker(saved[key]).merge(
+        key: key,
+        name: req['name'],
+        can_restore: restorable.include?(key),
+        fix_requested: to_fix.include?(key)
+      )
+    end
+  end
+
+  def self.file_marker(working_file)
+    return { uploaded: false, filename: nil, byte_size: nil, changed_since_submission: false, uploaded_at: nil, uploaded_by: nil } if working_file.nil?
+
+    user = working_file.uploaded_by
+    {
+      uploaded: true,
+      filename: working_file.original_filename,
+      byte_size: working_file.byte_size,
+      changed_since_submission: working_file.changed_since_submission?,
+      uploaded_at: working_file.updated_at,
+      uploaded_by: user && { id: user.id, name: user.name }
+    }
+  end
+
   # Keys of the upload requirements that have a last submitted copy to restore.
   def self.previous_version_keys(task)
     folder = folder_for(task)
