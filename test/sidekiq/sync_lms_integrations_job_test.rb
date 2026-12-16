@@ -39,16 +39,47 @@ class SyncLmsIntegrationsJobTest < ActiveSupport::TestCase
 
   def test_scheduled_syncs_are_flagged_as_scheduled
     stub_health
-    unit = FactoryBot.create(:unit, with_students: false)
-    unit.create_lms_integration!(
-      auto_sync_students: true, auto_sync_extensions: true, fetch_extensions: true,
-      assignment_id: 5, assignment_name: 'Essay', validated: true
-    )
+    unit = create_syncing_unit
 
     SyncLmsIntegrationsJob.new.perform
 
     assert_equal [[unit.id, false, false, true]], ImportLmsStudentsJob.jobs.pluck('args')
     assert_equal [[unit.id, false, true]], ImportLmsExtensionsJob.jobs.pluck('args')
+  end
+
+  def test_only_extensions_continue_through_the_active_until_date
+    stub_health
+    period = FactoryBot.create(:teaching_period, start_date: 16.weeks.ago, end_date: 3.weeks.ago, active_until: Time.zone.today.beginning_of_day)
+    unit = create_syncing_unit(teaching_period: period)
+
+    SyncLmsIntegrationsJob.new.perform
+
+    assert_empty ImportLmsStudentsJob.jobs
+    assert_equal [[unit.id, false, true]], ImportLmsExtensionsJob.jobs.pluck('args')
+  end
+
+  def test_extensions_stop_the_day_after_active_until_even_when_the_unit_ended_recently
+    stub_health
+    period = FactoryBot.create(:teaching_period, start_date: 14.weeks.ago, end_date: 1.week.ago, active_until: 1.day.ago)
+    create_syncing_unit(teaching_period: period)
+
+    SyncLmsIntegrationsJob.new.perform
+
+    assert_empty ImportLmsStudentsJob.jobs
+    assert_empty ImportLmsExtensionsJob.jobs
+  end
+
+  def test_both_syncs_include_the_unit_end_date_and_stop_after_it_without_a_teaching_period
+    stub_health
+    ending_today = create_syncing_unit(start_date: 14.weeks.ago, end_date: Time.zone.today.beginning_of_day)
+    create_syncing_unit(start_date: 14.weeks.ago, end_date: 1.day.ago)
+    create_syncing_unit(start_date: 1.week.from_now, end_date: 15.weeks.from_now)
+    create_syncing_unit(active: false)
+
+    SyncLmsIntegrationsJob.new.perform
+
+    assert_equal [[ending_today.id, false, false, true]], ImportLmsStudentsJob.jobs.pluck('args')
+    assert_equal [[ending_today.id, false, true]], ImportLmsExtensionsJob.jobs.pluck('args')
   end
 
   def test_scheduled_validation_failure_turns_off_auto_sync_and_emails_the_main_convenor
@@ -171,6 +202,15 @@ class SyncLmsIntegrationsJobTest < ActiveSupport::TestCase
   end
 
   private
+
+  def create_syncing_unit(**attributes)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, **attributes)
+    unit.create_lms_integration!(
+      auto_sync_students: true, auto_sync_extensions: true, fetch_extensions: true,
+      assignment_id: 5, assignment_name: 'Essay', validated: true
+    )
+    unit
+  end
 
   def stub_health
     stub_request(:get, 'http://lti.test/lti/api/internal/health').to_return(
