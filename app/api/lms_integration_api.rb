@@ -58,6 +58,7 @@ class LmsIntegrationApi < Grape::API
       link: link,
       link_error: link_error,
       can_manage: unit.lms_manager?(current_user),
+      grade_rationale_enabled: Doubtfire::Application.config.lti_grade_rationale_enabled,
       integration: Entities::LmsIntegrationEntity.represent(integration)
     }
   end
@@ -151,8 +152,12 @@ class LmsIntegrationApi < Grape::API
   patch '/units/:unit_id/lms/settings' do
     unit = lms_unit!
 
-    integration = unit.lms_integration || unit.build_lms_integration
     changes = declared(params, include_missing: false).to_h.symbolize_keys.except(:unit_id)
+    if changes.key?(:send_grade_rationale) && !Doubtfire::Application.config.lti_grade_rationale_enabled
+      error!({ error: 'Sending grade rationale to the LMS is disabled for this OnTrack deployment' }, 403)
+    end
+
+    integration = unit.lms_integration || unit.build_lms_integration
     integration.assign_attributes(changes)
     integration.auto_sync_extensions = false unless integration.fetch_extensions?
     # Turning a feature on or changing the assignment adds something to check; turning one off does not

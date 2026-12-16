@@ -187,6 +187,8 @@ module Doubtfire
     # ==> LTI settings
     # If enabled, mounts the LTI routes and enables LTI authentication.
     config.lti_enabled = ENV.fetch('LTI_ENABLED', false).to_s.downcase == "true"
+    # Allow units to include grade rationale as feedback when syncing grades to the LMS.
+    config.lti_grade_rationale_enabled = ENV.fetch('LTI_GRADE_RATIONALE_ENABLED', 'true').downcase == 'true'
     # Shared secret between Ruby on Rails API and the LTI.js API
     # LTI.js will send signed JWT tokens using this secret
     config.lti_api_secret = Application.fetch_credential_or_env(:lti, :shared_api_secret, env_key: 'LTI_SHARED_API_SECRET')

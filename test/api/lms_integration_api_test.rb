@@ -217,6 +217,31 @@ class LmsIntegrationApiTest < ActiveSupport::TestCase
     assert_equal 1, integration.lms_group_mappings.count
   end
 
+  def test_grade_rationale_setting_is_read_only_when_disabled_for_the_deployment
+    config = Doubtfire::Application.config
+    original = config.lti_grade_rationale_enabled
+    config.lti_grade_rationale_enabled = false
+    unit = FactoryBot.create(:unit, with_students: false)
+    integration = unit.create_lms_integration!(send_grade_rationale: true)
+    add_auth_header_for(user: unit.main_convenor_user)
+    stub_link(unit)
+    path = "/api/units/#{unit.id}/lms"
+
+    get path
+    assert_equal 200, last_response.status, last_response.inspect
+    assert_equal false, last_response_body['grade_rationale_enabled']
+
+    patch "#{path}/settings", { send_grade_rationale: false }
+    assert_equal 403, last_response.status, last_response.inspect
+    assert integration.reload.send_grade_rationale?
+
+    patch "#{path}/settings", { skip_ungraded: false }
+    assert_equal 200, last_response.status, last_response.inspect
+    assert_not integration.reload.skip_ungraded?
+  ensure
+    config.lti_grade_rationale_enabled = original
+  end
+
   def test_settings_patch_keeps_validation_when_extensions_turn_off
     unit = FactoryBot.create(:unit, with_students: false)
     integration = unit.create_lms_integration!(fetch_extensions: true, auto_sync_extensions: true, validated: true, validated_at: Time.zone.now)
