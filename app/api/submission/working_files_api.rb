@@ -113,6 +113,11 @@ module Submission
         error!({ error: "Upload #{missing.to_sentence} before submitting this task." }, 422)
       end
 
+      unreplaced = SubmissionWorkingFile.unreplaced_files_to_fix(task)
+      if unreplaced.any?
+        error!({ error: "Replace #{unreplaced.to_sentence} before resubmitting based on your tutor's feedback." }, 422)
+      end
+
       if task.fix_and_resubmit? && !SubmissionWorkingFile.changed_since_submission?(task)
         error!({ error: "Replace at least one file before resubmitting based on your tutor's feedback." }, 422)
       end

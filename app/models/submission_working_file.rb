@@ -97,6 +97,15 @@ class SubmissionWorkingFile < ApplicationRecord
     task.working_files.any?(&:changed_since_submission?)
   end
 
+  # Names of the files the tutor asked to be replaced that are still as last submitted.
+  def self.unreplaced_files_to_fix(task)
+    keys = task.files_to_fix
+    return [] if keys.empty?
+
+    changed_keys = task.working_files.select(&:changed_since_submission?).map(&:upload_requirement_key)
+    task.upload_requirements.select { |req| keys.include?(req['key']) && changed_keys.exclude?(req['key']) }.map { |req| req['name'] }
+  end
+
   # One marker per upload requirement saying whether a file is saved for it, without the
   # file itself: enough for the upload dialog's rows and for tutors to see what's there.
   def self.required_file_markers(task)
@@ -168,6 +177,7 @@ class SubmissionWorkingFile < ApplicationRecord
       working_file.keep_as_previous!
       working_file.update!(previous_sha256: working_file.sha256)
     end
+    task.clear_files_to_fix!
   end
 
   # Fill an empty set of saved files from the task's last submission. Used for tasks
