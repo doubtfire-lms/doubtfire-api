@@ -1553,7 +1553,7 @@ class Task < ApplicationRecord
     result = Dir.glob("#{prefix}.#{type}.*", base: in_dir).first
 
     if !result.nil? && File.exist?(File.join(in_dir, result))
-      FileUtils.mv File.join(in_dir, result), File.join(in_dir, "#{prefix}-#{type}#{File.extname(result)}")
+      FileUtils.mv File.join(in_dir, result), File.join(in_dir, "#{prefix}-#{type}#{FileHelper.file_extension(result)}")
     end
     result = Dir.glob("#{prefix}-#{type}.*", base: in_dir).first
     File.join(in_dir, result) unless result.nil?
@@ -1983,7 +1983,7 @@ class Task < ApplicationRecord
     end
 
     files.each_with_index.map do |file, idx|
-      output_filename = File.join(tmp_dir, "#{idx.to_s.rjust(3, '0')}-#{file[:type]}#{File.extname(file[:filename]).downcase}")
+      output_filename = File.join(tmp_dir, "#{idx.to_s.rjust(3, '0')}-#{file[:type]}#{FileHelper.file_extension(file[:filename])}")
       FileUtils.cp file["tempfile"].path, output_filename
     end
 

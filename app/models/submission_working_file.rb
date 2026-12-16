@@ -83,8 +83,7 @@ class SubmissionWorkingFile < ApplicationRecord
 
   # The file's extension, keeping .tar.gz whole (File.extname would give only .gz).
   def self.extension_for(filename)
-    name = filename.to_s.downcase
-    name.end_with?('.tar.gz') ? '.tar.gz' : File.extname(name)
+    FileHelper.file_extension(filename)
   end
 
   # Names of the upload requirements that have no saved file yet, in requirement order.
