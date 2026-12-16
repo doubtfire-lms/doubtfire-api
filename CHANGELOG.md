@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.2.0-8](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-7...v11.2.0-8) (2026-12-16)
+
+
+### Features
+
+* add deployment flag for LMS grade rationale feedback ([df80931](https://github.com/b0ink/doubtfire-deploy/commit/df80931a4a72bb6d2e5cf7038138847cb4e89b68))
+* grant unit convenors read-only access to LMS integration data ([6ca8b62](https://github.com/b0ink/doubtfire-deploy/commit/6ca8b622cd71673f317eb60a911f6e8833a0ef25))
+* support searching users by system role ([a751bab](https://github.com/b0ink/doubtfire-deploy/commit/a751bab9291c9e4d080e0b3c8fadca277aed5159))
+
+
+### Bug Fixes
+
+* respect unit and teaching period end dates for daily LMS syncs ([8c4393a](https://github.com/b0ink/doubtfire-deploy/commit/8c4393a4f86d2d6ea16a5e9de7d39b7e1dd741ac))
+
 ## [11.2.0-7](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-6...v11.2.0-7) (2026-12-16)
 
 ## [11.2.0-6](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-5...v11.2.0-6) (2026-12-15)
