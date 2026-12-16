@@ -78,6 +78,19 @@ class UnitsTest < ActiveSupport::TestCase
     assert_equal [users[0].id], last_response_body['users'].pluck('id')
   end
 
+  def test_get_users_combines_name_and_system_role_search_terms
+    surname = "marwick#{SecureRandom.hex(4)}"
+    tutor = FactoryBot.create(:user, :tutor, first_name: 'Mira', last_name: surname, username: "mira-#{surname}", email: "mira-#{surname}@example.com")
+    FactoryBot.create(:user, :student, first_name: 'Kai', last_name: surname, username: "kai-#{surname}", email: "kai-#{surname}@example.com")
+    add_auth_header_for(user: FactoryBot.create(:user, :admin))
+
+    get '/api/users', query: "#{surname} tUto"
+
+    assert_equal 200, last_response.status
+    assert_equal 1, last_response_body['total']
+    assert_equal [tutor.id], last_response_body['users'].pluck('id')
+  end
+
   def test_get_users_requires_permission
     add_auth_header_for(user: FactoryBot.create(:user, :student))
 

@@ -12,7 +12,7 @@ class UsersApi < Grape::API
 
   desc 'Get a page of users, optionally filtered by a search'
   params do
-    optional :query, type: String, desc: 'Every word must match a name, nickname, username, email or student id'
+    optional :query, type: String, desc: 'Every word must match a name, nickname, username, email, student id or system role'
     use :pagination
     optional :sort, type: String, default: 'created_at', values: %w[created_at first_name last_name username email system_role observe_all_units]
     optional :direction, type: String, default: 'asc', values: %w[asc desc]
@@ -26,7 +26,8 @@ class UsersApi < Grape::API
     params[:query].to_s.split.each do |term|
       users = users.where(
         'users.first_name LIKE :term OR users.last_name LIKE :term OR users.nickname LIKE :term ' \
-        'OR users.username LIKE :term OR users.email LIKE :term OR users.student_id LIKE :term',
+        'OR users.username LIKE :term OR users.email LIKE :term OR users.student_id LIKE :term ' \
+        'OR roles.name LIKE :term',
         term: "%#{User.sanitize_sql_like(term)}%"
       )
     end
