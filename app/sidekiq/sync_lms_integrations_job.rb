@@ -15,7 +15,7 @@ class SyncLmsIntegrationsJob
     today = Time.zone.today
     outage = lti_outage
 
-    LmsIntegration.auto_syncing.includes(:unit).find_each do |integration|
+    LmsIntegration.auto_syncing.includes(unit: :teaching_period).find_each do |integration|
       syncs = due_syncs(integration, today, check_course_data: outage.nil?)
       next if syncs.empty?
 
@@ -51,15 +51,14 @@ class SyncLmsIntegrationsJob
 
   def due_syncs(integration, today, check_course_data:)
     unit = integration.unit
-    return [] unless unit.active?
+    return [] unless unit.active? && unit.start_date && unit.end_date && today >= unit.start_date.to_date
 
     syncs = []
-    if integration.auto_sync_students? && today.between?(unit.start_date.to_date, unit.end_date.to_date) &&
-       mappings_ready?(integration, check_course_data)
+    if integration.auto_sync_students? && today <= integration.student_sync_end_date && mappings_ready?(integration, check_course_data)
       syncs << :students
     end
     if integration.auto_sync_extensions? && integration.validated? && integration.fetch_extensions? &&
-       integration.assignment_id.present? && today.between?(unit.start_date.to_date, unit.end_date.to_date + 14.days)
+       integration.assignment_id.present? && today <= integration.extension_sync_end_date
       syncs << :extensions
     end
     syncs
