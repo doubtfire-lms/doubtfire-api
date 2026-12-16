@@ -27,16 +27,22 @@ class ScormExtensionComment < TaskComment
       return false
     end
 
+    placement = teaching_task
+    unless placement
+      errors.add(:scorm_extension, 'belongs to a removed unit task')
+      return false
+    end
+
     self.assessor = user
     self.date_extension_assessed = Time.zone.now
     self.extension_granted = granted
 
     if self.extension_granted
-      self.task.grant_scorm_extension(user)
+      placement.grant_scorm_extension(user)
     end
 
     # Now make sure to read it by the main tutor - even if assessed by someone else
-    super_mark_as_read(project.tutor_for(task.task_definition))
+    super_mark_as_read(placement.tutor)
     save!
   end
 end

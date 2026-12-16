@@ -12,6 +12,7 @@ class QueueRoutingTest < ActiveSupport::TestCase
   PARALLEL_JOBS = %w[
     AggregateTaskCompletionStatsJob
     ArchiveOldUnitsJob
+    BackfillModuleTasksJob
     CalculateStudentWorkUsageJob
     ClearAccessTokensJob
     CommunicationRuleJob
@@ -47,8 +48,13 @@ class QueueRoutingTest < ActiveSupport::TestCase
     PollNotificationDigestsJob
     PruneNotificationsJob
     PullDockerImageJob
+    ReconcileModuleTaskLinksJob
     RefreshModerationFeedbackTimestampsJob
+    RefreshProjectTaskStatsJob
+    RefreshTaWorkloadJob
     RefreshTaskCompletionSnapshotStatsJob
+    RefreshTaskTurnaroundJob
+    RefreshUnitProjectTaskStatsJob
     SendDiscussTimeoutEmailJob
     SendNotificationDigestJob
     SendUsernameChangeAlertJob
@@ -56,6 +62,7 @@ class QueueRoutingTest < ActiveSupport::TestCase
     SyncLmsIntegrationsJob
     TiiActionJob
     TiiCheckProgressJob
+    TiiCredentialAlertJob
     TiiRegisterWebHookJob
   ].freeze
 

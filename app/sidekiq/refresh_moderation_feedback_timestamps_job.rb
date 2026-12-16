@@ -42,15 +42,20 @@ class RefreshModerationFeedbackTimestampsJob
           Rails.logger.error("RefreshModerationFeedbackTimestampsJob failed for task #{task.id}: #{e.message}")
         end
       end
+
+    Unit.within_teaching_dates.find_each do |unit|
+      unit.moderation_candidate_ids(refresh: true)
+    end
   end
 
   private
 
   def load_comments(task_ids)
     TaskComment
-      .where(task_id: task_ids)
-      .order(:task_id, :created_at, :id)
-      .pluck(:task_id, :user_id, :content_type, :task_status_id, :created_at, :comment)
+      .joins("INNER JOIN tasks ON #{TaskComment.placement_join_condition}")
+      .where(tasks: { id: task_ids })
+      .order('tasks.id', :created_at, :id)
+      .pluck('tasks.id', :user_id, :content_type, :task_status_id, :created_at, :comment)
       .group_by(&:first)
   end
 

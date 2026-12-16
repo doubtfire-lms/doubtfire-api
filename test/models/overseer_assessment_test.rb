@@ -1,6 +1,28 @@
 require 'test_helper'
 
 class OverseerAssessmentTest < ActiveSupport::TestCase
+  def test_module_assessment_comments_use_the_submitting_units_main_convenor
+    unit = Unit.create!(name: 'Git basics', code: 'GIT', description: 'Git basics', learning_module: true, active: false)
+    definition = unit.task_definitions.create!(name: 'Intro to Git', abbreviation: 'GIT1', upload_requirements: [])
+    student = FactoryBot.create(:user, :student)
+    task = Task.for_module_student!(definition, student)
+    assessment = create_assessment(task: task, status: :pre_queued, age: 0.seconds)
+
+    assert_nil task.tutor
+    assert_nil assessment.add_assessment_comment('Tests in progress')
+
+    convenor = FactoryBot.create(:user, :convenor)
+    unit.employ_staff(convenor, Role.convenor)
+    assessment.reload
+
+    comment = assessment.add_assessment_comment('Tests in progress')
+    assert_equal convenor, comment.user
+    assert_equal task, comment.task
+    assert_equal student, comment.recipient
+    assessment.update_assessment_comment('Tests complete')
+    assert_equal 'Tests complete', comment.reload.comment
+  end
+
   def test_selects_latest_failed_unread_assessment_once_grace_period_has_elapsed
     assessment = create_failed_assessment
 

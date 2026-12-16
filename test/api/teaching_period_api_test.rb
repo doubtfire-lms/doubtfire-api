@@ -1,6 +1,6 @@
 require 'test_helper'
 
-class TeachingPeriodTest < ActiveSupport::TestCase
+class TeachingPeriodApiTest < ActiveSupport::TestCase
   include Rack::Test::Methods
   include TestHelpers::AuthHelper
   include TestHelpers::JsonHelper

@@ -17,6 +17,13 @@ module Submission
         error!({ error: "Not authorised to submit task '#{task_definition.name}'" }, 401)
       end
 
+      if project.unit.learning_module?
+        error!({ error: 'Open this task in a teaching unit to submit your work.' }, 403)
+      end
+      if task_definition.module_task_definition_id? && !project.module_progress_active?
+        error!({ error: ModuleTaskSync::READ_ONLY_MESSAGE }, 403)
+      end
+
       if task_definition.staff_managed_task && !authorise?(current_user, project, :assess)
         error!({ error: 'Only teaching staff can upload a submission for this task.' }, 403)
       end
@@ -39,21 +46,46 @@ module Submission
       task
     end
 
-    # The status a submission asks for, from the request's trigger parameter.
-    def submission_trigger
+    # The status a submission asks for, from the request's trigger parameter, stopping the
+    # request when it can't be used for this task.
+    def submission_trigger!(task_definition)
       trigger = params[:trigger]&.tr('"\'', '')
-      %w[need_help assess_in_portfolio].include?(trigger) ? trigger : 'ready_for_feedback'
+      if trigger == 'assess_in_portfolio' && task_definition.module_task?
+        error!({ error: 'Learning module tasks cannot be submitted directly for portfolio assessment.' }, 403)
+      end
+
+      if params[:skill_claims].present? && trigger != 'ready_for_feedback'
+        error!({ error: 'Choose Ready for Feedback to change your skill claims.' }, 422)
+      end
+
+      # Older clients omit the trigger for ordinary submissions.
+      trigger ||= 'ready_for_feedback'
+      unless %w[ready_for_feedback need_help assess_in_portfolio reupload_evidence].include?(trigger)
+        error!({ error: 'Unknown submission type.' }, 422)
+      end
+
+      trigger
     end
 
-    # Add the submission's comment to the task, stopping the request if the task needs
-    # one and none was given.
-    def add_submission_comment!(task, trigger)
+    # The submission's comment, stopping the request if the task needs one and none was given.
+    def submission_comment!(task, trigger)
       comment = params[:comment]&.strip
       if task.task_definition.assess_in_portfolio_only && comment.blank? && trigger == 'ready_for_feedback'
         error!({ error: 'Please provide a comment requesting specific feedback on your submission.' }, 422)
       end
 
-      task.add_text_comment(current_user, comment) if comment.present?
+      comment
+    end
+
+    # Accept the files as the task's submission, with the student's skill claims, adding the
+    # comment once the submission has been accepted.
+    def accept_submission_files!(task, files, trigger, comment)
+      task.with_student_claims(current_user, params[:skill_claims]) do
+        task.accept_submission(current_user, files, self, params[:contributions], trigger, params[:alignment_data],
+                               accepted_tii_eula: params[:accepted_tii_eula]) do
+          task.add_text_comment(current_user, comment) if comment.present?
+        end
+      end
     end
   end
 end

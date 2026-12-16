@@ -477,6 +477,20 @@ class UnitsTest < ActiveSupport::TestCase
   # PUT tests
   # ========================================================================
 
+  def test_convenor_can_change_student_id_but_not_another_users_names_or_email
+    convenor = FactoryBot.create(:user, :convenor)
+    student = FactoryBot.create(:user, :student)
+    identity_changes = { first_name: 'Updated', last_name: 'Person', nickname: 'Preferred', email: 'updated@example.com' }
+    original = student.slice(*identity_changes.keys)
+    add_auth_header_for(user: convenor)
+
+    put_json "/api/users/#{student.id}", { user: identity_changes.merge(student_id: '99887766') }
+
+    assert_equal 200, last_response.status
+    assert_equal original, student.reload.slice(*identity_changes.keys)
+    assert_equal '99887766', student.student_id
+  end
+
   def test_put_update_user_valid_email
     user = User.second
     user[:email] = 'different@email.com'

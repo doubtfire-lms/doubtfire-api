@@ -572,6 +572,23 @@ class UnitsApiTest < ActiveSupport::TestCase
     assert(last_response_body['staff'].none? { |staff| staff.key?('tutor_note_count') })
   end
 
+  def test_unit_details_include_prerequisites_for_each_task
+    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    prerequisite, dependent = FactoryBot.create_list(:task_definition, 2, unit: unit, target_grade: 0)
+    dependent.task_prerequisites.create!(prerequisite: prerequisite, task_status_id: TaskStatus.discuss.id)
+
+    add_auth_header_for(user: unit.active_projects.first.student)
+    get "/api/units/#{unit.id}"
+    assert_equal 200, last_response.status, last_response.body
+    definitions = last_response_body['task_definitions'].index_by { |td| td['id'] }
+    assert_equal [], definitions[prerequisite.id]['task_prerequisites']
+
+    get "/api/units/#{unit.id}/task_definitions/#{dependent.id}/prerequisites"
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal 'discuss', last_response_body.first['task_status']
+    assert_equal last_response_body, definitions[dependent.id]['task_prerequisites']
+  end
+
   def test_unit_details_match_content_links_using_database_collation
     unit = FactoryBot.create :unit, with_students: false, task_count: 0
     task_definition = FactoryBot.create :task_definition, unit: unit, abbreviation: 'café'
@@ -907,17 +924,17 @@ class UnitsApiTest < ActiveSupport::TestCase
 
     older_snapshot = TaskCompletionSnapshot.create!(
       unit: unit,
-      snapshot_timestamp: Time.zone.parse('2026-04-01 10:00:00').to_i.to_s
+      snapshot_timestamp: (unit.start_date + 1.day).to_i.to_s
     )
 
     mid_snapshot = TaskCompletionSnapshot.create!(
       unit: unit,
-      snapshot_timestamp: Time.zone.parse('2026-04-02 10:00:00').to_i.to_s
+      snapshot_timestamp: (unit.start_date + 8.days).to_i.to_s
     )
 
     latest_snapshot = TaskCompletionSnapshot.create!(
       unit: unit,
-      snapshot_timestamp: Time.zone.parse('2026-04-03 10:00:00').to_i.to_s
+      snapshot_timestamp: (unit.start_date + 9.days).to_i.to_s
     )
 
     older_snapshot.store_stats!(build_task_completion_snapshot_csv(tutorial, task_definition, [TaskStatus.not_started.id]))
@@ -939,8 +956,14 @@ class UnitsApiTest < ActiveSupport::TestCase
     assert_equal older_snapshot.snapshot_date.to_s, body[2]['snapshot_date'].to_date.to_s
 
     assert_equal %w[campus_student_counts snapshot_date snapshot_timestamp status_population_stats student_count
-                    submitted_task_count_student_counts target_grade_campus_student_counts target_grade_student_counts],
+                    submitted_task_count_student_counts target_grade_campus_student_counts target_grade_student_counts target_grade_transitions],
                  body[0].keys.sort
+    expected_transitions = {
+      'from_timestamp' => older_snapshot.snapshot_timestamp, 'from_week' => 1, 'to_week' => 2,
+      'all' => { '0' => { '0' => 1 } }, 'campuses' => { tutorial.campus.name => { '0' => { '0' => 1 } } }
+    }
+    assert_equal expected_transitions, body[0]['target_grade_transitions']
+    assert_not body[1].key?('target_grade_transitions')
     latest_population = body[0]['status_population_stats']['target_grades']['0'][tutorial.campus.name]
     assert_equal 3, latest_population[tutorial.abbreviation][task_definition.abbreviation]['complete']
     assert_equal 3, latest_population['__all__'][task_definition.abbreviation]['complete']
@@ -975,7 +998,7 @@ class UnitsApiTest < ActiveSupport::TestCase
     end
     path = FileHelper.unit_task_status_snapshot_stats_path(unit)
     Zlib::GzipWriter.open(path) { |gz| gz.write(JSON.generate([{ 'snapshot_timestamp' => old_snapshot.snapshot_timestamp, 'stats' => {} }])) }
-    File.write(FileHelper.unit_task_status_snapshot_stats_meta_path(unit), JSON.generate({ 'version' => 1 }))
+    File.write(FileHelper.unit_task_status_snapshot_stats_meta_path(unit), JSON.generate({ 'version' => 2 }))
 
     entries = unit.refresh_task_completion_snapshot_stats!(new_snapshot)
 
@@ -1033,7 +1056,7 @@ class UnitsApiTest < ActiveSupport::TestCase
   end
 
   def test_post_capture_task_completion_snapshot
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       unit = FactoryBot.create :unit
 
       count_before = TaskCompletionSnapshot.where(unit: unit).count
@@ -1052,8 +1075,6 @@ class UnitsApiTest < ActiveSupport::TestCase
       assert_equal Date.current.to_s, snapshot.snapshot_date.to_s
       assert_not_empty snapshot.load_stats
       assert File.exist?(snapshot.snapshot_file_path)
-    ensure
-      Sidekiq::Testing.fake!
     end
   end
 
@@ -1104,6 +1125,107 @@ class UnitsApiTest < ActiveSupport::TestCase
           status
         ]
       end
+    end
+  end
+
+  def test_overflow_queue_stats_require_convenor_dashboard_or_overflow_marking_access
+    unit = create(:unit, with_students: false, task_count: 0)
+    other_unit = create(:unit, with_students: false, task_count: 0)
+    convenor = unit.unit_roles.convenors.first
+    convenor.update!(can_mark_overflow_tasks: false)
+    marker = unit.employ_staff(create(:user, :tutor), Role.tutor)
+    marker.update!(can_mark_overflow_tasks: true)
+
+    [convenor.user, create(:user, :admin), marker.user].each do |user|
+      add_auth_header_for(user: user)
+      get "/api/units/#{unit.id}/stats/overflow_queue"
+      assert_equal 200, last_response.status
+      assert_equal({ 'available_to_claim_count' => 0 }, last_response_body)
+    end
+
+    get "/api/units/#{other_unit.id}/stats/overflow_queue"
+    assert_equal 403, last_response.status
+
+    marker.update!(can_mark_overflow_tasks: false)
+    [marker.user, create(:user, :auditor)].each do |user|
+      add_auth_header_for(user: user)
+      get "/api/units/#{unit.id}/stats/overflow_queue"
+      assert_equal 403, last_response.status
+    end
+  end
+
+  def test_global_observer_can_read_overflow_stats_without_access_to_the_marking_queue
+    unit = create(:unit, with_students: false, task_count: 0)
+    observer = create(:user, :convenor, observe_all_units: true)
+    add_auth_header_for(user: observer)
+
+    get "/api/units/#{unit.id}/stats/overflow_queue"
+    assert_equal 200, last_response.status
+    assert_equal({ 'available_to_claim_count' => 0 }, last_response_body)
+
+    get "/api/units/#{unit.id}/tasks/overflow"
+    assert_equal 403, last_response.status
+
+    unit.employ_staff(observer, Role.tutor)
+    get "/api/units/#{unit.id}/stats/overflow_queue"
+    assert_equal 403, last_response.status
+  end
+
+  def test_overflow_queue_stats_exclude_active_claims_and_include_expired_claims
+    unit = create(:unit, student_count: 1, unenrolled_student_count: 0, part_enrolled_student_count: 0,
+                         inactive_student_count: 0, task_count: 1,
+                         feedback_warning_threshold_days: 3, feedback_overflow_threshold_days: 3)
+    project = unit.active_projects.first
+    task = project.task_for_task_definition(unit.task_definitions.first)
+    task.update!(task_status: TaskStatus.ready_for_feedback, submission_date: 2.days.ago)
+    convenor = unit.unit_roles.convenors.first
+    add_auth_header_for(user: convenor.user)
+    path = "/api/units/#{unit.id}/stats/overflow_queue"
+
+    get path
+    assert_equal 0, last_response_body['available_to_claim_count']
+    task.update!(submission_date: 4.days.ago)
+    get path
+    assert_equal 1, last_response_body['available_to_claim_count']
+
+    claim = create(:overflow_task_claim, task: task, claimed_by_unit_role: convenor)
+    get path
+    assert_equal 0, last_response_body['available_to_claim_count']
+    claim.update!(created_at: 31.minutes.ago)
+    task.add_text_comment(project.student, 'Student follow-up')
+    get path
+    assert_equal 1, last_response_body['available_to_claim_count']
+    task.add_text_comment(convenor.user, 'Feedback in progress')
+    get path
+    assert_equal 0, last_response_body['available_to_claim_count']
+  end
+
+  def test_overflow_queue_stats_exclude_teaching_breaks_for_each_campus
+    travel_to Time.zone.local(2026, 5, 15, 12) do
+      period = create(:teaching_period, start_date: 3.weeks.ago)
+      unit = create(:unit, teaching_period: period, campus_count: 2, student_count: 1, task_count: 1,
+                           unenrolled_student_count: 0, part_enrolled_student_count: 0, inactive_student_count: 0,
+                           feedback_warning_threshold_days: 3, feedback_overflow_threshold_days: 3)
+      on_break, in_session = unit.active_projects.to_a
+      period.add_break(2.days.ago, 7, [on_break.campus_id])
+      definition = unit.task_definitions.first
+      paused_task = on_break.task_for_task_definition(definition)
+      paused_task.update!(task_status: TaskStatus.ready_for_feedback, submission_date: 4.days.ago)
+      add_auth_header_for(user: unit.unit_roles.convenors.first.user)
+      path = "/api/units/#{unit.id}/stats/overflow_queue"
+
+      get path
+      assert_equal 0, last_response_body['available_to_claim_count']
+
+      other_task = in_session.task_for_task_definition(definition)
+      other_task.update!(task_status: TaskStatus.ready_for_feedback, submission_date: 4.days.ago)
+      get path
+      assert_equal 1, last_response_body['available_to_claim_count']
+
+      # Exactly three days had elapsed before the campus break started.
+      paused_task.update!(submission_date: 5.days.ago)
+      get path
+      assert_equal 2, last_response_body['available_to_claim_count']
     end
   end
 end

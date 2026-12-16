@@ -98,15 +98,16 @@ module Submission
 
     desc 'Submit the saved files, changing the task to the requested status'
     params do
+      optional :skill_claims, type: JSON, desc: 'Student-selected skill levels and justifications'
       optional :contributions, type: JSON, desc: "Contribution details JSON, eg: [ { project_id: 1, pct:'0.44', pts: 4 }, ... ]"
       optional :alignment_data, type: JSON, desc: "Data for task alignment, eg: [ { ilo_id: 1, rating: 5, rationale: 'Hello' }, ... ]"
-      optional :trigger, type: String, desc: 'Can be need_help to indicate upload is not a ready to mark submission'
+      optional :trigger, type: String, desc: 'ready_for_feedback, need_help, assess_in_portfolio or reupload_evidence'
       optional :accepted_tii_eula, type: Boolean, desc: 'Whether or not the user has accepted the TII EULA as part of the submission.'
       optional :comment, type: String, desc: 'Comment to be added together with the submission'
     end
     post '/projects/:id/task_def_id/:task_definition_id/working_files/submit' do
       task = task_open_for_upload!
-      trigger = submission_trigger
+      trigger = submission_trigger!(task.task_definition)
 
       missing = SubmissionWorkingFile.missing_requirement_names(task)
       if missing.any?
@@ -122,11 +123,11 @@ module Submission
         error!({ error: "Replace at least one file before resubmitting based on your tutor's feedback." }, 422)
       end
 
-      add_submission_comment!(task, trigger)
+      comment = submission_comment!(task, trigger)
 
       begin
         files = SubmissionWorkingFile.submission_files(task)
-        task.accept_submission(current_user, files, self, params[:contributions], trigger, params[:alignment_data], accepted_tii_eula: params[:accepted_tii_eula])
+        accept_submission_files!(task, files, trigger, comment)
       ensure
         SubmissionWorkingFile.close_files(files)
       end
@@ -134,6 +135,8 @@ module Submission
       SubmissionWorkingFile.mark_submitted!(task)
 
       present task, with: Entities::TaskEntity, update_only: true
+    rescue SkillEvidence::InvalidClaim => e
+      error!({ error: e.message }, 422)
     end
 
     desc 'Remove the file for one upload requirement'

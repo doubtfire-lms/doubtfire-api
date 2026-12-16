@@ -290,6 +290,29 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
     assert_equal 0o644, File.stat(test_task_definition.task_scorm_data).mode & 0o777
   end
 
+  def test_overseer_test_upload_does_not_create_skill_evidence
+    unit = FactoryBot.create(:unit, task_count: 1)
+    task_definition = unit.task_definitions.sole
+    task_definition.update!(upload_requirements: [{ 'key' => 'file0', 'name' => 'Flight Log', 'type' => 'document' }])
+    framework = SkillFramework.create!(code: 'KITES', name: 'Kite Workshop', version: '1')
+    skill = framework.skills.create!(code: 'GLIDE', name: 'Kite Tuning')
+    level = skill.skill_levels.create!(name: 'Level 1', rank: 1)
+    task_definition.task_definition_skill_mappings.create!(skill: skill, skill_level: level)
+    convenor = unit.main_convenor_user
+    add_auth_header_for(user: convenor)
+    upload = with_file('test_files/submissions/00_question.pdf', 'application/pdf', {})
+
+    Doubtfire::Application.config.stub(:overseer_enabled, true) do
+      post "/api/units/#{unit.id}/task_definitions/#{task_definition.id}/test_overseer_assessment", upload
+    end
+
+    assert_equal 201, last_response.status, last_response_body
+    project = unit.projects.find_by!(user: convenor)
+    task = project.task_for_task_definition(task_definition)
+    assert task.file_uploaded_at
+    assert_empty task.skill_evidences
+  end
+
   def test_submission_creates_folders
     unit = Unit.first
     td = TaskDefinition.new({
@@ -1033,7 +1056,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
       student
     ]
 
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       users_can.each do |user|
         add_auth_header_for(user: user)
 

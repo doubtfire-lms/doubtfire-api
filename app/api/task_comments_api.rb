@@ -28,8 +28,16 @@ class TaskCommentsApi < Grape::API
     reply_to_id = params[:reply_to_id]
 
     task = project.task_for_task_definition(task_definition)
+    reply_to = task.all_comments.find_by(id: reply_to_id) if reply_to_id.present?
+    error!({ error: 'Original comment is not in this task.' }, 404) if reply_to_id.present? && reply_to.nil?
+
+    if task.module_source?
+      task = StudentLearningModules.new(current_user).comment_task(task, reply_to: reply_to)
+      error!({ error: 'No active teaching unit can receive comments on this module task.' }, 422) unless task
+    end
+
     if task.active_overflow_task_claim
-      unit_role = project.unit.unit_role_for(current_user)
+      unit_role = task.unit.unit_role_for(current_user)
       if unit_role && unit_role.id != task.overflow_task_claim.claimed_by_unit_role_id
         error!({ error: 'This task is currently being reviewed by another tutor. Please try again later.' }, 403)
       end
@@ -41,12 +49,6 @@ class TaskCommentsApi < Grape::API
     end
 
     type_string = content_type.to_s
-
-    if reply_to_id.present?
-      originalTaskComment = TaskComment.find(reply_to_id)
-      error!(error: 'You do not have permission to read the replied comment') unless authorise?(current_user, originalTaskComment.project, :get) || (task.group_task? && task.group.role_for(current_user) != nil)
-      error!(error: 'Original comment is not in this task.') if task.all_comments.find(reply_to_id).blank?
-    end
 
     logger.info("#{current_user.username} - added comment for task #{task.id} (#{task_definition.abbreviation})")
 
@@ -69,7 +71,7 @@ class TaskCommentsApi < Grape::API
       SessionTracker.record_assessment_activity(
         action: 'add-comment',
         user: current_user,
-        project: project,
+        project: task.project,
         ip_address: request.ip,
         task: task
       )
@@ -93,7 +95,7 @@ class TaskCommentsApi < Grape::API
     if project.has_task_for_task_definition? task_definition
       task = project.task_for_task_definition(task_definition)
 
-      comment = task.comments.find(params[:id])
+      comment = task.all_comments.find(params[:id])
 
       error!({ error: 'No attachment for this comment.' }, 404) unless %w(audio image pdf).include? comment.content_type
 
@@ -195,6 +197,11 @@ class TaskCommentsApi < Grape::API
       error!({ error: 'This comment type cannot be deleted' }, 403)
     end
 
+    if task.shared_task_id? && key == :delete_other_comment && task_comment.user_id != project.user_id &&
+       project.unit.unit_role_for(current_user)&.is_tutor?
+      error!({ error: 'Tutors can only delete their own feedback' }, 403)
+    end
+
     task_comment.destroy
     # Clients treat this event as a signal to refetch the full comment list.
     ActiveRecord.after_all_transactions_commit { task.broadcast_group_event('comment_created') } if task_comment.destroyed?
@@ -270,7 +277,7 @@ class TaskCommentsApi < Grape::API
 
     task = project.task_for_task_definition(task_definition)
 
-    task_comment = task.comments.find(params[:id])
+    task_comment = task.all_comments.find(params[:id])
     task_comment.mark_as_unread(current_user)
     Notification.reopen_from_comment(task_comment, current_user)
 

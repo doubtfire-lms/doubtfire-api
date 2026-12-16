@@ -1,4 +1,10 @@
 class TutorialStream < ApplicationRecord
+  enum :category, {
+    unclassified: 0,
+    timetable: 1,
+    feedback: 2
+  }
+
   belongs_to :activity_type, optional: false
   belongs_to :unit, optional: false
 
@@ -13,6 +19,7 @@ class TutorialStream < ApplicationRecord
 
   validates :unit, presence: true
   validates :activity_type, presence: true
+  validates :category, presence: true
 
   # Always add a unique index with uniqueness constraint
   # This is to prevent new records from passing the validations when checked at the same time before being written
@@ -21,7 +28,7 @@ class TutorialStream < ApplicationRecord
 
   # Columns used to export and import tutorial streams via CSV
   def self.csv_columns
-    %w[abbreviation name activity_type]
+    %w[abbreviation name activity_type category]
   end
 
   def self.to_csv(tutorial_streams)
@@ -34,7 +41,7 @@ class TutorialStream < ApplicationRecord
   end
 
   def to_csv_row
-    [abbreviation, name, activity_type&.abbreviation]
+    [abbreviation, name, activity_type&.abbreviation, category]
   end
 
   private

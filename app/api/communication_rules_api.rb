@@ -11,6 +11,17 @@ class CommunicationRulesApi < Grape::API
   helpers AuthorisationHelpers
   helpers SidekiqHelper
   helpers do
+    def authorised_communication_unit
+      return @authorised_communication_unit if @authorised_communication_unit
+
+      unit = Unit.find(params[:unit_id])
+      unless authorise? current_user, unit, :mannage_communications
+        error!({ error: 'Not authorised to manage unit communications' }, 403)
+      end
+
+      @authorised_communication_unit = unit
+    end
+
     def permitted_schedule_params(raw_schedule)
       ActionController::Parameters.new(raw_schedule).permit(
         :id,
@@ -112,11 +123,7 @@ class CommunicationRulesApi < Grape::API
 
   before do
     authenticated?
-
-    unit = Unit.find(params[:unit_id])
-    unless authorise? current_user, unit, :mannage_communications
-      error!({ error: 'Not authorised to manage unit communications' }, 403)
-    end
+    authorised_communication_unit
   end
 
   desc 'Get communication sets for a unit'
@@ -124,11 +131,7 @@ class CommunicationRulesApi < Grape::API
     requires :unit_id, type: Integer
   end
   get '/units/:unit_id/communication_sets' do
-    unit = Unit.find(params[:unit_id])
-
-    unless authorise? current_user, unit, :get_unit
-      error!({ error: 'Not authorised to get unit communications' }, 403)
-    end
+    unit = authorised_communication_unit
 
     present unit.communication_sets.includes(:communication_set_schedules, communication_rules: [:communication_conditions, :communication_actions]),
             with: Entities::CommunicationSetEntity
@@ -140,7 +143,7 @@ class CommunicationRulesApi < Grape::API
     requires :id, type: Integer
   end
   get '/units/:unit_id/communication_sets/:id' do
-    unit = Unit.find(params[:unit_id])
+    unit = authorised_communication_unit
 
     unless authorise? current_user, unit, :get_students
       error!({ error: 'Not authorised to get unit communications' }, 403)
@@ -285,13 +288,7 @@ class CommunicationRulesApi < Grape::API
     requires :communication_set_id, type: Integer
   end
   get '/units/:unit_id/communication_sets/:communication_set_id/schedules' do
-    unit = Unit.find(params[:unit_id])
-
-    unless authorise? current_user, unit, :get_unit
-      error!({ error: 'Not authorised to get communication schedules' }, 403)
-    end
-
-    communication_set = unit.communication_sets.find(params[:communication_set_id])
+    communication_set = authorised_communication_unit.communication_sets.find(params[:communication_set_id])
     present communication_set.communication_set_schedules.order(:id),
             with: Entities::CommunicationSetScheduleEntity
   end
@@ -303,13 +300,7 @@ class CommunicationRulesApi < Grape::API
     requires :id, type: Integer
   end
   get '/units/:unit_id/communication_sets/:communication_set_id/schedules/:id' do
-    unit = Unit.find(params[:unit_id])
-
-    unless authorise? current_user, unit, :get_unit
-      error!({ error: 'Not authorised to get communication schedules' }, 403)
-    end
-
-    communication_set = unit.communication_sets.find(params[:communication_set_id])
+    communication_set = authorised_communication_unit.communication_sets.find(params[:communication_set_id])
     schedule = communication_set.communication_set_schedules.find(params[:id])
     present schedule, with: Entities::CommunicationSetScheduleEntity
   end
@@ -403,11 +394,7 @@ class CommunicationRulesApi < Grape::API
     requires :unit_id, type: Integer
   end
   get '/units/:unit_id/communication_rules' do
-    unit = Unit.find(params[:unit_id])
-
-    unless authorise? current_user, unit, :get_unit
-      error!({ error: 'Not authorised to get unit communications' }, 403)
-    end
+    unit = authorised_communication_unit
 
     present unit.communication_rules.includes(:communication_conditions, :communication_actions),
             with: Entities::CommunicationRuleEntity
@@ -419,13 +406,7 @@ class CommunicationRulesApi < Grape::API
     requires :communication_set_id, type: Integer
   end
   get '/units/:unit_id/communication_sets/:communication_set_id/rules' do
-    unit = Unit.find(params[:unit_id])
-
-    unless authorise? current_user, unit, :get_unit
-      error!({ error: 'Not authorised to get unit communications' }, 403)
-    end
-
-    communication_set = unit.communication_sets.find(params[:communication_set_id])
+    communication_set = authorised_communication_unit.communication_sets.find(params[:communication_set_id])
 
     present communication_set.communication_rules.includes(:communication_conditions, :communication_actions),
             with: Entities::CommunicationRuleEntity
@@ -516,7 +497,7 @@ class CommunicationRulesApi < Grape::API
     requires :id, type: Integer
   end
   get '/units/:unit_id/communication_rules/:id/preview' do
-    unit = Unit.find(params[:unit_id])
+    unit = authorised_communication_unit
 
     unless authorise? current_user, unit, :get_students
       error!({ error: 'Not authorised to preview unit communications' }, 403)
@@ -542,13 +523,7 @@ class CommunicationRulesApi < Grape::API
     requires :communication_rule_id, type: Integer
   end
   get '/units/:unit_id/communication_rules/:communication_rule_id/conditions' do
-    unit = Unit.find(params[:unit_id])
-
-    unless authorise? current_user, unit, :get_unit
-      error!({ error: 'Not authorised to get unit communications' }, 403)
-    end
-
-    rule = unit.communication_rules.find(params[:communication_rule_id])
+    rule = authorised_communication_unit.communication_rules.find(params[:communication_rule_id])
 
     present rule.communication_conditions, with: Entities::CommunicationConditionEntity
   end
@@ -655,13 +630,7 @@ class CommunicationRulesApi < Grape::API
     requires :communication_rule_id, type: Integer
   end
   get '/units/:unit_id/communication_rules/:communication_rule_id/actions' do
-    unit = Unit.find(params[:unit_id])
-
-    unless authorise? current_user, unit, :get_unit
-      error!({ error: 'Not authorised to get unit communications' }, 403)
-    end
-
-    rule = unit.communication_rules.find(params[:communication_rule_id])
+    rule = authorised_communication_unit.communication_rules.find(params[:communication_rule_id])
 
     present rule.communication_actions, with: Entities::CommunicationActionEntity
   end
@@ -781,13 +750,7 @@ class CommunicationRulesApi < Grape::API
     requires :id, type: Integer
   end
   get '/units/:unit_id/communication_sets/:id/export' do
-    unit = Unit.find(params[:unit_id])
-
-    unless authorise? current_user, unit, :get_unit
-      error!({ error: 'Not authorised to get unit communications' }, 403)
-    end
-
-    present CommunicationTransfer.export_set(unit.communication_sets.find(params[:id]))
+    present CommunicationTransfer.export_set(authorised_communication_unit.communication_sets.find(params[:id]))
   end
 
   desc 'Copy a communication rule as a portable document'
@@ -796,13 +759,7 @@ class CommunicationRulesApi < Grape::API
     requires :id, type: Integer
   end
   get '/units/:unit_id/communication_rules/:id/export' do
-    unit = Unit.find(params[:unit_id])
-
-    unless authorise? current_user, unit, :get_unit
-      error!({ error: 'Not authorised to get unit communications' }, 403)
-    end
-
-    present CommunicationTransfer.export_rule(unit.communication_rules.find(params[:id]))
+    present CommunicationTransfer.export_rule(authorised_communication_unit.communication_rules.find(params[:id]))
   end
 
   desc 'Import a communication set from a copied document'

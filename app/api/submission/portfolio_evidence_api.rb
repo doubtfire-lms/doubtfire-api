@@ -19,29 +19,38 @@ module Submission
       authenticated?
     end
 
+    helpers do
+      def can_download_submission_history?(project)
+        if project.unit.learning_module?
+          authorise?(current_user, project, :get_submission)
+        else
+          authorise?(current_user, project.unit, :provide_feedback)
+        end
+      end
+    end
+
     desc 'Upload and generate doubtfire-task-specific submission document'
     params do
       optional :file0, type: File, desc: 'file 0.'
       optional :file1, type: File, desc: 'file 1.'
+      optional :skill_claims, type: JSON, desc: 'Student-selected skill levels and justifications'
       optional :contributions, type: JSON, desc: "Contribution details JSON, eg: [ { project_id: 1, pct:'0.44', pts: 4 }, ... ]"
       optional :alignment_data, type: JSON, desc: "Data for task alignment, eg: [ { ilo_id: 1, rating: 5, rationale: 'Hello' }, ... ]"
-      optional :trigger, type: String, desc: 'Can be need_help to indicate upload is not a ready to mark submission'
+      optional :trigger, type: String, desc: 'ready_for_feedback, need_help, assess_in_portfolio or reupload_evidence'
       optional :accepted_tii_eula, type: Boolean, desc: 'Whether or not the user has accepted the TII EULA as part of the submission.'
       optional :comment, type: String, desc: 'Comment to be added together with the submission'
     end
     post '/projects/:id/task_def_id/:task_definition_id/submission' do
       task = task_open_for_upload!
-      trigger = submission_trigger
-      add_submission_comment!(task, trigger)
+      trigger = submission_trigger!(task.task_definition)
+      comment = submission_comment!(task, trigger)
 
-      alignments = params[:alignment_data]
-      upload_reqs = task.upload_requirements
-
-      # Copy files to be PDFed
-      task.accept_submission(current_user, scoop_files(params, upload_reqs), self, params[:contributions], trigger, alignments, accepted_tii_eula: params[:accepted_tii_eula])
-
+      files = scoop_files(params, task.upload_requirements)
+      accept_submission_files!(task, files, trigger, comment)
 
       present task, with: Entities::TaskEntity, update_only: true
+    rescue SkillEvidence::InvalidClaim => e
+      error!({ error: e.message }, 422)
     end
     # post
 
@@ -54,7 +63,7 @@ module Submission
       # Rails authorises those requests via SubmissionDownloadAuthorizationsController,
       # then Caddy serves the PDF. This remains the direct-Rails fallback path.
       project = Project.eager_load(:unit).find(params[:id])
-      task_definition = project.unit.task_definitions.select(:id, :name, :abbreviation).find(params[:task_definition_id])
+      task_definition = project.unit.task_definitions.find(params[:task_definition_id])
 
       # check the user can put this task
       unless authorise? current_user, project, :get_submission
@@ -149,7 +158,7 @@ module Submission
       project = Project.find(params[:id])
       task_definition = project.unit.task_definitions.find(params[:task_definition_id])
 
-      unless authorise? current_user, project.unit, :provide_feedback
+      unless can_download_submission_history?(project)
         error!({ error: "Not authorised to get submission history for task '#{task_definition.name}'" }, 401)
       end
 
@@ -176,6 +185,9 @@ module Submission
       unless authorise? current_user, project, :reprocess_submission
         error!({ error: "Not authorised to get task '#{task_definition.name}'" }, 401)
       end
+      if task_definition.module_task_definition_id? && !project.module_progress_active?
+        error!({ error: ModuleTaskSync::READ_ONLY_MESSAGE }, 403)
+      end
 
       task = project.task_for_task_definition(task_definition)
 
@@ -183,17 +195,19 @@ module Submission
         error!({ error: "A submission for this task definition have never been created" }, 401)
       end
 
-      oa_id = timestamp = params[:oa_id]
-
-      oa = OverseerAssessment
-           .where(submission_history_id: task.related_submission_histories.select(:id))
-           .find(oa_id)
-      response = oa.send_to_overseer
-      if response[:error].present?
-        error!({ error: response[:error] }, 403)
+      assessment = OverseerAssessment
+                   .where(submission_history_id: task.related_submission_histories.select(:id))
+                   .find(params[:oa_id])
+      assessment_task = task.shared_task_id.present? ? task : assessment.task
+      test_submission = task.module_source? &&
+                        authorise_module_test_project?(current_user, project, :reprocess_submission) &&
+                        !project.module_student?(current_user)
+      result = assessment.send_to_overseer(test_submission: test_submission, task: assessment_task)
+      if result.is_a?(Hash) && result[:error].present?
+        error!({ error: result[:error] }, 403)
       end
 
-      present response[:comment].serialize(current_user), with: Grape::Presenters::Presenter
+      present assessment, with: Entities::OverseerAssessmentEntity
     end
 
     desc 'Get the result of the submission of a task made at the given timestamp'
@@ -259,7 +273,7 @@ module Submission
       project = Project.find(params[:id])
       task_definition = project.unit.task_definitions.find(params[:task_definition_id])
 
-      unless authorise? current_user, project.unit, :provide_feedback
+      unless can_download_submission_history?(project)
         error!({ error: "Not authorised to get task '#{task_definition.name}'" }, 401)
       end
 

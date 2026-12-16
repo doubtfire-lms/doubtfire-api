@@ -85,9 +85,11 @@ class TurnItIn
     when 403 # forbidden, issue with authentication... notify admin
       begin
         Sentry.capture_exception(error) if defined?(Sentry)
-        ErrorLogMailer.error_message('TII Credentials', "TII Error: #{error.message}", error).deliver
+        if Doubtfire::Application.config.email_errors_to.present?
+          TiiCredentialAlertJob.perform_async(error.message, error.backtrace)
+        end
       rescue StandardError => e
-        Rails.logger.error "Failed to send error email: #{e}"
+        Rails.logger.error "Failed to queue Turnitin credential alert: #{e}"
       end
     end
   end

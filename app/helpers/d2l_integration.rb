@@ -340,13 +340,10 @@ class D2lIntegration
       return true if job.klass == 'D2lPostGradesJob' && job.args[0] == unit.id
     end
 
-    Sidekiq::Workers.new.map do |_process_id, _thread_id, work|
-      payload = JSON.parse(work['payload'])
-
-      return true if payload['class'] == 'D2lPostGradesJob' && payload['args'][0] == unit.id
+    Sidekiq::WorkSet.new.any? do |_process_id, _thread_id, work|
+      job = work.job
+      job.klass == 'D2lPostGradesJob' && job.args.first == unit.id
     end
-
-    false
   end
 
   def self.grade_weighted?(d2l_mapping, user)

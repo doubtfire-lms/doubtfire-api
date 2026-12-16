@@ -4,6 +4,7 @@ class TasksApi < Grape::API
   helpers AuthenticationHelpers
   helpers AuthorisationHelpers
   helpers FileStreamHelper
+  helpers SkillProgressHelpers
 
   before do
     authenticated?
@@ -70,6 +71,20 @@ class TasksApi < Grape::API
     present result, with: Entities::TaskEntity
   end
 
+  desc 'Open an imported module task for a student project'
+  post '/projects/:project_id/task_def_id/:task_definition_id/module_task' do
+    project = Project.find(params[:project_id])
+    unless project.enrolled? && authorise?(current_user, project, :get)
+      error!({ error: 'You do not have permission to access this project' }, 403)
+    end
+
+    definition = project.unit.task_definitions.where.not(module_task_definition_id: nil).find(params[:task_definition_id])
+    error!({ error: ModuleTaskSync::READ_ONLY_MESSAGE }, 403) unless project.module_progress_active?
+    project.task_for_task_definition(definition)
+    result = project.task_details_for_shallow_serializer(current_user, task_definition_id: definition.id).first
+    present result, with: Entities::TaskEntity, in_project: true
+  end
+
   desc 'Pin a task to the user\'s task inbox'
   params do
     requires :id, type: Integer, desc: 'The ID of the task to be pinned'
@@ -108,7 +123,7 @@ class TasksApi < Grape::API
     # check the user can put this task
     if authorise? current_user, project, :make_submission
       # Check unit allows planned date changes
-      unless project.unit.allow_flexible_dates
+      unless project.unit.allow_flexible_dates && !project.unit.learning_module?
         error!({ error: 'This unit does not allow you to adjust due dates.' }, 403)
       end
 
@@ -134,6 +149,24 @@ class TasksApi < Grape::API
     end
   end
 
+  desc 'Sign off the student-selected skills on the current submission'
+  params do
+    requires :id, type: Integer
+    requires :task_definition_id, type: Integer
+    requires :claim_ids, type: Array[Integer], allow_blank: false
+  end
+  put '/projects/:id/task_def_id/:task_definition_id/skill_claim_review' do
+    project = Project.find(params[:id])
+    task = project.tasks.find_by!(task_definition_id: params[:task_definition_id])
+    verified_at = task.verify_skill_claims!(current_user, params[:claim_ids])
+    task.broadcast_group_event('skill_claims_verified')
+    { verified_at: verified_at }
+  rescue SkillEvidence::ReviewNotPermitted => e
+    error!({ error: e.message }, 403)
+  rescue SkillEvidence::InvalidClaim => e
+    error!({ error: e.message }, 422)
+  end
+
   desc 'Update a task using its related project and task definition'
   params do
     # requires :id, type: Integer, desc: 'The project id to locate'
@@ -146,6 +179,10 @@ class TasksApi < Grape::API
     optional :trigger_recursive_fix, desc: 'If marking fix and resubmit, recursively update preqreuisite submissions to fix'
     optional :reuse_existing_submission, type: Boolean, desc: 'Staff may reuse submitted evidence when requesting feedback'
     optional :resubmit_file_keys, type: Array[String], desc: 'When marking fix and resubmit, the upload requirement keys the student must replace'
+    optional :skill_claims, type: Array do
+      requires :skill_level_id, type: Integer
+      requires :justification, type: String
+    end
   end
   put '/projects/:id/task_def_id/:task_definition_id' do
     project = Project.find(params[:id])
@@ -155,6 +192,15 @@ class TasksApi < Grape::API
 
     # check the user can put this task
     if authorise? current_user, project, :make_submission
+      if task_definition.module_task_definition_id? && (params[:trigger].present? || !grade.nil?) && !project.module_progress_active?
+        error!({ error: ModuleTaskSync::READ_ONLY_MESSAGE }, 403)
+      end
+
+      if project.unit.learning_module? && params[:trigger].present? &&
+         TaskStatus.status_for_name(params[:trigger]).in?([TaskStatus.ready_for_feedback, TaskStatus.assess_in_portfolio])
+        error!({ error: 'Open this task in a teaching unit to submit your work.' }, 403)
+      end
+
       if params[:trigger].present? && task_definition.staff_managed_task && !authorise?(current_user, project, :assess)
         error!({ error: 'Only teaching staff can change the status of this task.' }, 403)
       end
@@ -174,6 +220,10 @@ class TasksApi < Grape::API
 
       task = project.task_for_task_definition(task_definition)
       mark_as_discussed = params[:discussed] == true && authorise?(current_user, project, :assess)
+      target = TaskStatus.status_for_name(params[:trigger].to_s)
+      if params[:skill_claims].present?
+        error!({ error: 'Skill claims require a new file upload for Ready for Feedback.' }, 422)
+      end
 
       # if trigger supplied...
       unless params[:trigger].nil?
@@ -184,7 +234,7 @@ class TasksApi < Grape::API
         end
 
         # Check if they should be using portfolio_evidence api
-        if needs_upload_docs && params[:trigger] == 'ready_for_feedback' && !reuse_existing_submission
+        if needs_upload_docs && target == TaskStatus.ready_for_feedback && !reuse_existing_submission
           error!({ error: 'Cannot set this task status to ready to mark without uploading documents.' }, 403)
         end
 
@@ -232,13 +282,18 @@ class TasksApi < Grape::API
           result = if reuse_existing_submission
                      task.reuse_existing_submission_for_feedback(current_user)
                    else
-                     task.trigger_transition(
-                       trigger: params[:trigger],
-                       by_user: current_user,
-                       quality: params[:quality_pts],
-                       recursive_fix: params[:trigger_recursive_fix],
-                       check_feedback: true
-                     )
+                     task.with_assessment_lock do
+                       changed = task.trigger_transition(
+                         trigger: params[:trigger],
+                         by_user: current_user,
+                         quality: params[:quality_pts],
+                         recursive_fix: params[:trigger_recursive_fix],
+                         check_feedback: true
+                       )
+                       raise ActiveRecord::Rollback unless changed
+
+                       changed
+                     end
                    end
         ensure
           task.discussion_confirmed_for_transition = false
@@ -287,6 +342,8 @@ class TasksApi < Grape::API
     else
       error!({ error: "Couldn't find Task with id=#{params[:id]}" }, 403)
     end
+  rescue SkillEvidence::InvalidClaim => e
+    error!({ error: e.message }, 422)
   end
 
   desc 'Check in a student for a specific task.'
@@ -303,7 +360,7 @@ class TasksApi < Grape::API
     task.add_checked_in_comment(current_user)
   end
 
-  desc 'Get the submission details of a task, indicating if it has a pdf to view'
+  desc 'Get submission details, including availability of the PDF and original files'
   params do
     requires :id, type: Integer, desc: 'The project id to locate'
     requires :task_definition_id, type: Integer, desc: 'The id of the task definition of the task to update in this project'
@@ -316,31 +373,52 @@ class TasksApi < Grape::API
     # check the user can put this task
     error!(error: 'You do not have permission to read submissions for this project.') unless authorise? current_user, project, :get_submission
 
-    # ensure there can be a pdf...
     needs_upload_docs = !task_definition.upload_requirements.empty?
 
-    task = nil
+    task = project.tasks.find_by(task_definition: task_definition)
     unit_role = project.unit.unit_role_for(current_user)
-
-    # check if we actually have this task... if not must be false.
-    if project.has_task_for_task_definition?(task_definition)
-      task = project.task_for_task_definition(task_definition)
-    end
 
     result = if needs_upload_docs && task
                # return the details as json
                {
                  has_pdf: task.has_pdf,
+                 has_submission_files: task.has_done_file?,
                  submission_date: task.submission_date,
-                 processing_pdf: task.processing_pdf?,
-                 task_status: task.task_status.status_key
+                 processing_pdf: task.processing_pdf?
                }
              else
                {
                  has_pdf: false,
+                 has_submission_files: false,
                  processing_pdf: false
                }
              end
+
+    if task_definition.module_task_definition_id?
+      result[:historical_module_task] = task ? task.historical_module_task? : !project.module_progress_active?
+    end
+    result[:task_status] = task.task_status.status_key if task && (needs_upload_docs || task_definition.allow_student_skill_selection?)
+    evidence = task ? task.effective_skill_evidences.current.includes(skill_level: :skill) : []
+    if current_user.id == project.user_id
+      result[:skill_progress] = task_skill_progress(task_definition, task, evidence)
+    elsif task
+      evidence = evidence.student_selected
+    end
+
+    result[:skill_claims] = evidence.filter_map do |claim|
+      next unless claim.justification
+
+      level = claim.skill_level
+      {
+        id: claim.id, skill_level_id: level.id, skill_id: level.skill_id,
+        code: level.skill.code, name: level.skill.name, rank: level.rank,
+        level_name: level.name, description: level.description,
+        justification: claim.justification, verified_at: claim.verified_by_id && claim.verified_at,
+        endorsed_at: claim.endorsed_at
+      }
+    end
+
+    result[:can_review_skill_claims] = result[:skill_claims].any? && task.can_review_skill_claims?(current_user)
 
     # A marker per required file saying whether it has been uploaded, without the files.
     # A group member with no task record yet still shares the group's saved files.
@@ -419,7 +497,7 @@ class TasksApi < Grape::API
     # check the user can put this task
     if authorise? current_user, project, :make_submission
       # Check unit allows planned date changes
-      unless project.unit.allow_flexible_dates
+      unless project.unit.allow_flexible_dates || project.unit.learning_module?
         error!({ error: 'This unit does not allow you to adjust due dates.' }, 403)
       end
 
@@ -466,7 +544,7 @@ class TasksApi < Grape::API
     # check the user can put this task
     if authorise? current_user, project, :make_submission
       # Check unit allows planned date changes
-      unless project.unit.allow_flexible_dates
+      unless project.unit.allow_flexible_dates || project.unit.learning_module?
         error!({ error: 'This unit does not allow you to adjust due dates.' }, 403)
       end
 
@@ -477,6 +555,8 @@ class TasksApi < Grape::API
           target_start_date: nil,
           target_due_date: nil
         )
+
+        next if project.unit.learning_module?
 
         comment_text = "Planned date reset: #{task.task_definition.start_date.strftime('%d %b')} - #{task.task_definition.target_date.strftime('%d %b')}."
         TaskComment.create(
@@ -552,6 +632,10 @@ class TasksApi < Grape::API
     my_unit_role = unit.unit_role_for(current_user)
     unless my_unit_role
       error!({ error: "Not a part of this unit" }, 400)
+    end
+
+    if my_unit_role.observer_only?
+      error!({ error: 'Observer-only staff cannot claim overflow tasks' }, 403)
     end
 
     unless my_unit_role.can_mark_overflow_tasks?

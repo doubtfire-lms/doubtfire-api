@@ -72,7 +72,7 @@ class TaskSubmissionDownloadTest < ActiveSupport::TestCase
     assert_archive_entries pdf_zip, ["#{task_definition.abbreviation}-pdfs/#{project.student.username}.pdf"]
     assert_archive_entries files_zip, ["#{task_definition.abbreviation}-submissions/#{project.student.username}/000-Imported_Code.rb"]
 
-    project.update!(enrolled: false)
+    travel_to(project.updated_at) { project.update!(enrolled: false) }
 
     assert_not_includes task_definition.related_tasks_with_files.map(&:id), task.id
     assert_archive_entries unit.get_task_submissions_pdf_zip(unit.main_convenor_user, task_definition), []
@@ -82,6 +82,31 @@ class TaskSubmissionDownloadTest < ActiveSupport::TestCase
     FileUtils.rm_f(source) if source
     FileUtils.rm_f(pdf_zip) if pdf_zip
     FileUtils.rm_f(files_zip) if files_zip
+  end
+
+  def test_bulk_pdf_download_refreshes_when_a_shared_pdf_changes
+    project = FactoryBot.create(:project)
+    unit = project.unit
+    module_unit = Unit.create!(learning_module: true, active: false, name: 'Git basics', code: 'GIT', description: 'Git basics')
+    source = module_unit.task_definitions.create!(name: 'Intro to Git', abbreviation: 'GIT1', upload_requirements: [])
+    settings = { target_grade: 0, weighting: 1, start_date: Date.current, target_date: Date.current + 1.week }
+    definition = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: settings)
+    task = project.task_for_task_definition(definition)
+    pdf_path = task.shared_task.final_pdf_path
+    File.write(pdf_path, '%PDF-1.4 original submission')
+
+    user = unit.main_convenor_user
+    archive = unit.get_task_submissions_pdf_zip(user, definition)
+    updated_at = File.mtime(archive) + 1.second
+    File.write(pdf_path, '%PDF-1.4 replacement submission')
+    File.utime(updated_at, updated_at, pdf_path)
+
+    Zip::File.open(unit.get_task_submissions_pdf_zip(user, definition)) do |zip|
+      assert_equal '%PDF-1.4 replacement submission', zip.read("GIT1-pdfs/#{project.student.username}.pdf")
+    end
+  ensure
+    FileUtils.rm_f(pdf_path) if pdf_path
+    FileUtils.rm_f(archive) if archive
   end
 
   private

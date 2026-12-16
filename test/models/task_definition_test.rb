@@ -196,6 +196,19 @@ class TaskDefinitionTest < ActiveSupport::TestCase
     assert_empty task_definition.errors[:upload_requirements]
   end
 
+  def test_upload_requirement_names_must_be_single_filenames
+    task_definition = FactoryBot.build(:task_definition)
+
+    [nil, 42, '', ' ', '.', '..', "main.rb\nnotes.rb", 'folder/main.rb'].each do |name|
+      task_definition.upload_requirements = [{ 'key' => 'file0', 'name' => name, 'type' => 'code' }]
+
+      task_definition.validate
+
+      assert_includes task_definition.errors[:upload_requirements],
+                      "the name for item 1 does not seem to be a valid filename --> #{name}."
+    end
+  end
+
   def test_normalizes_duplicate_and_out_of_order_upload_requirement_keys
     task_definition = FactoryBot.build(
       :task_definition,
@@ -400,7 +413,10 @@ class TaskDefinitionTest < ActiveSupport::TestCase
     task_defs_csv = CSV.parse unit.task_definitions_csv, headers: true
     task_defs_csv.each do |task_def_csv|
       task_def = unit.task_definitions.find_by(abbreviation: task_def_csv['abbreviation'])
-      keys_to_ignore = %w[tutorial_stream start_week start_day target_week target_day due_week due_day upload_requirements task_prerequisites discussion_prompts overseer_steps]
+      keys_to_ignore = %w[tutorial_stream start_week start_day target_week target_day due_week due_day upload_requirements task_prerequisites discussion_prompts overseer_steps
+                          module_unit_id module_task_definition_id submission_opens_week submission_opens_day]
+      assert_nil task_def_csv['module_unit_id']
+      assert_nil task_def_csv['module_task_definition_id']
       task_def_csv.each do |key, value|
         unless keys_to_ignore.include?(key) || key.start_with?('grade_')
           assert_equal(task_def[key].to_s, value)
