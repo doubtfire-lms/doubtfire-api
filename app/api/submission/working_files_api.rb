@@ -119,7 +119,9 @@ module Submission
         error!({ error: "Replace #{unreplaced.to_sentence} before resubmitting based on your tutor's feedback." }, 422)
       end
 
-      if task.fix_and_resubmit? && !SubmissionWorkingFile.changed_since_submission?(task)
+      # Students who choose skill levels may resubmit to fix only their skill claims.
+      if task.fix_and_resubmit? && !task.task_definition.student_skill_selection_enabled? &&
+         !SubmissionWorkingFile.changed_since_submission?(task)
         error!({ error: "Replace at least one file before resubmitting based on your tutor's feedback." }, 422)
       end
 
