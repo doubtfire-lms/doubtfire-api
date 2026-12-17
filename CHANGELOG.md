@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.2.0-9](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-8...v11.2.0-9) (2026-12-17)
+
+
+### Bug Fixes
+
+* update Redis APT signing key URL in Dockerfiles ([f5f5b50](https://github.com/b0ink/doubtfire-deploy/commit/f5f5b503ea6f0b3e7b0b786f6f489d2beb81aa0e))
+
 ## [11.2.0-8](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-7...v11.2.0-8) (2026-12-16)
 
 
