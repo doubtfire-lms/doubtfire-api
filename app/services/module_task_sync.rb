@@ -1,10 +1,17 @@
 class ModuleTaskSync
+  ACTIVE = Concurrent::FiberLocalVar.new(false)
+  private_constant :ACTIVE
+
   LOCAL_DEADLINE_STATUSES = %w[time_exceeded assess_in_portfolio].freeze
   PROGRESS_FIELDS = %i[completion_date quality_pts assessment_date times_assessed].freeze
   READ_ONLY_MESSAGE = 'This learning module task belongs to a past or withdrawn enrolment.'.freeze
 
+  def self.active?
+    ACTIVE.value
+  end
+
   def self.from_task!(source, submitted_at: nil)
-    return if Thread.current[:module_task_sync_active]
+    return if active?
     return unless source.shared_task || source.module_source?
     return if source.historical_module_task?
 
@@ -28,11 +35,7 @@ class ModuleTaskSync
 
   # Mirrored saves must not publish the mark back or award the skills a second time.
   def self.with_sync_lock(shared, &)
-    previous = Thread.current[:module_task_sync_active]
-    Thread.current[:module_task_sync_active] = true
-    shared.with_lock(&)
-  ensure
-    Thread.current[:module_task_sync_active] = previous
+    ACTIVE.bind(true) { shared.with_lock(&) }
   end
   private_class_method :with_sync_lock
 

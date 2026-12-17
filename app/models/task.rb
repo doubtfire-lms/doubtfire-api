@@ -7,6 +7,9 @@ class Task < ApplicationRecord
   include ApplicationHelper
   include GradeHelper
 
+  LOCKED_SHARED_TASK_ID = Concurrent::FiberLocalVar.new
+  private_constant :LOCKED_SHARED_TASK_ID
+
   PREREQUISITE_STATUS_LEVELS = {
     ready_for_feedback: 1,
     assess_in_portfolio: 1,
@@ -931,7 +934,7 @@ class Task < ApplicationRecord
 
   def trigger_transition(trigger: '', by_user: nil, group_transition: false, quality: 1, recursive_fix: false,
                          check_feedback: false, system_transition: false, test_submission: false)
-    if module_work? && Thread.current[:shared_task_transition_lock] != shared_work_task.id
+    if module_work? && LOCKED_SHARED_TASK_ID.value != shared_work_task.id
       return with_shared_task_transition_lock do
         trigger_transition(trigger: trigger, by_user: by_user, group_transition: group_transition,
                            quality: quality, recursive_fix: recursive_fix, check_feedback: check_feedback,
@@ -1052,14 +1055,9 @@ class Task < ApplicationRecord
     ensured_group_submission.propagate_transition self, trigger, by_user, quality
   end
 
-  def with_shared_task_transition_lock
-    previous_lock = Thread.current[:shared_task_transition_lock]
-    shared_work_task.with_lock do
-      Thread.current[:shared_task_transition_lock] = shared_work_task.id
-      yield
-    ensure
-      Thread.current[:shared_task_transition_lock] = previous_lock
-    end
+  def with_shared_task_transition_lock(&)
+    shared = shared_work_task
+    shared.with_lock { LOCKED_SHARED_TASK_ID.bind(shared.id, &) }
   end
 
   # Reviews and marks must serialise with uploads through any placement.
@@ -1114,7 +1112,7 @@ class Task < ApplicationRecord
   end
 
   def reuse_existing_submission_for_feedback(by_user)
-    if shared_task && Thread.current[:shared_task_transition_lock] != shared_task_id
+    if shared_task && LOCKED_SHARED_TASK_ID.value != shared_task_id
       return with_shared_task_transition_lock do
         reload
         reuse_existing_submission_for_feedback(by_user)
@@ -1477,7 +1475,7 @@ class Task < ApplicationRecord
 
   def endorse_skill_evidence_on_completion
     # The initiating mark owns the award. Mirrored status updates share its rows.
-    return if Thread.current[:module_task_sync_active] || task_status_id != TaskStatus.complete.id
+    return if ModuleTaskSync.active? || task_status_id != TaskStatus.complete.id
 
     # Overseer changes the status without updating the date of the last manual mark.
     endorsed_at = @applying_overseer_status ? Time.current : (assessment_date || Time.current)
@@ -2246,7 +2244,7 @@ class Task < ApplicationRecord
   #
   def create_submission_and_trigger_state_change(user, propagate = true, contributions = nil, trigger = 'ready_for_feedback', initial_task = nil,
                                                  test_submission: false)
-    if module_work? && Thread.current[:shared_task_transition_lock] != shared_work_task.id
+    if module_work? && LOCKED_SHARED_TASK_ID.value != shared_work_task.id
       return with_shared_task_transition_lock do
         create_submission_and_trigger_state_change(user, propagate, contributions, trigger, initial_task, test_submission: test_submission)
       end

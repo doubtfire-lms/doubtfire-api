@@ -86,6 +86,7 @@ gem 'grape-swagger-rails'
 # Miscellaneous
 gem 'bunny-pub-sub', '0.5.2'
 gem 'ci_reporter'
+gem 'concurrent-ruby', require: 'concurrent/atomic/fiber_local_var'
 gem 'dotenv'
 gem 'rack-attack'
 gem 'rack-cors', require: 'rack/cors'
