@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [11.1.2](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.1...v11.1.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* expose Overseer steps to administrators enrolled as students ([db49145](https://github.com/b0ink/doubtfire-deploy/commit/db4914530211e9caac9e1f84378508da97b5de99))
+* invalidate campus import cache on save and prevent caching failed lookups ([#830](https://github.com/b0ink/doubtfire-deploy/issues/830)) ([23e0eea](https://github.com/b0ink/doubtfire-deploy/commit/23e0eea48995b2816cd7186105e802dc0cd5c902))
+* restore live TeX Live builds after Markdown fix ([#817](https://github.com/b0ink/doubtfire-deploy/issues/817)) ([efffad1](https://github.com/b0ink/doubtfire-deploy/commit/efffad1cdf0fdb3b32aa440c86ae837bb13cd4a9))
+* update Redis APT signing key URL in Dockerfiles ([4bae61c](https://github.com/b0ink/doubtfire-deploy/commit/4bae61c717a32aa351270cbf34f908c531d8b415))
+
 ### [11.1.1](https://github.com/b0ink/doubtfire-deploy/compare/v11.1.0...v11.1.1) (2026-12-14)
 
 
