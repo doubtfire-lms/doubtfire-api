@@ -6,7 +6,8 @@ module Submission
   module SubmissionUploadHelpers
     #
     # Find the task for the request's project and task definition, stopping the request
-    # with an error if the current user can't upload files for it.
+    # with an error if the current user can't upload files for it. An optional block gets the
+    # task definition for further checks before a task record is created for the student.
     #
     def task_open_for_upload!
       project = Project.find(params[:id])
@@ -27,6 +28,8 @@ module Submission
       if task_definition.staff_managed_task && !authorise?(current_user, project, :assess)
         error!({ error: 'Only teaching staff can upload a submission for this task.' }, 403)
       end
+
+      yield task_definition if block_given?
 
       task = project.task_for_task_definition(task_definition)
 

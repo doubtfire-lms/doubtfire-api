@@ -41,8 +41,8 @@ module Submission
       optional :comment, type: String, desc: 'Comment to be added together with the submission'
     end
     post '/projects/:id/task_def_id/:task_definition_id/submission' do
-      task = task_open_for_upload!
-      trigger = submission_trigger!(task.task_definition)
+      trigger = nil
+      task = task_open_for_upload! { |task_definition| trigger = submission_trigger!(task_definition) }
       comment = submission_comment!(task, trigger)
 
       files = scoop_files(params, task.upload_requirements)
