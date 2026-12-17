@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [10.0.9](https://github.com/b0ink/doubtfire-deploy/compare/v10.0.8...v10.0.9) (2026-12-17)
+
+
+### Bug Fixes
+
+* allow admins to download unit session time summary ([dcb096a](https://github.com/b0ink/doubtfire-deploy/commit/dcb096a1502260dafa6d6cd29477ada8c57b411d))
+* correct typo in tii eula error handling ([16ac50d](https://github.com/b0ink/doubtfire-deploy/commit/16ac50d82281926f07705def7df5ff513b021fa8))
+* ensure blank passwords do not create empty user ([0b76fcb](https://github.com/b0ink/doubtfire-deploy/commit/0b76fcb6fbe2bbf973953de954f1956da3bd0fa6))
+* ensure feedback templates rollover to new unit ([6c59ff2](https://github.com/b0ink/doubtfire-deploy/commit/6c59ff246674c7afafb85236b9d1aea800ebbaaf))
+* ensure jplag scan continues on failed report ([267bf3a](https://github.com/b0ink/doubtfire-deploy/commit/267bf3aafacd2597efed086bf7e2314da06d6414))
+* expose Overseer steps to administrators enrolled as students ([186cbd0](https://github.com/b0ink/doubtfire-deploy/commit/186cbd0cebc856eb95da023072e75b0aed4d440a))
+* handle large jpeg submissions ([a09c035](https://github.com/b0ink/doubtfire-deploy/commit/a09c03535de3408893cfec3ccb0806a6d08db002))
+* invalidate campus import cache on save and prevent caching failed lookups ([#830](https://github.com/b0ink/doubtfire-deploy/issues/830)) ([fd5eb76](https://github.com/b0ink/doubtfire-deploy/commit/fd5eb767947dbc14770ace07893407e06bd1d253))
+* pass saml settings correctly to logout response ([0d5f947](https://github.com/b0ink/doubtfire-deploy/commit/0d5f947e19e4d2f91aec2593b8b1e28261259f06))
+* prevent path traversal in Overseer submission extraction ([#823](https://github.com/b0ink/doubtfire-deploy/issues/823)) ([7492822](https://github.com/b0ink/doubtfire-deploy/commit/7492822eb37d36f5bd096de03c818549fe7cb0b3))
+* rotate refresh token when signing in near expiry ([cf088ae](https://github.com/b0ink/doubtfire-deploy/commit/cf088ae7ee6fc2c9e6e454f853345ac594d70f99))
+* scope moderation to its unit and block observer writes ([#824](https://github.com/b0ink/doubtfire-deploy/issues/824)) ([01b4b9a](https://github.com/b0ink/doubtfire-deploy/commit/01b4b9a812abe5045d9ed847b65d524df53b09f1))
+* teaching period authentication ([283d543](https://github.com/b0ink/doubtfire-deploy/commit/283d543ef28c603f9223f0dc44b8bf3aa6a3ada2))
+
 ### [10.0.8](https://github.com/b0ink/doubtfire-deploy/compare/v10.0.7...v10.0.8) (2026-12-03)
 
 
