@@ -29,18 +29,23 @@ end
 require 'sidekiq/testing'
 Sidekiq::Testing.fake!
 
+# Release unique job locks when inline jobs finish.
+Sidekiq::Testing.server_middleware do |chain|
+  chain.add SidekiqUniqueJobs::Middleware::Server
+end
+
 # Require minitest extensions
 require 'minitest/pride'
+require 'minitest/mock'
 require 'minitest/around'
 
 require 'webmock/minitest'
 
 # Require all test helpers
 require_all 'test/helpers'
-require 'rails/test_help'
 require 'database_cleaner/active_record'
 
-class ActiveSupport::TestCase
+ActiveSupport::TestCase.class_eval do
   ActiveRecord::Migration.check_all_pending!
 
   extend Minitest::Spec::DSL
