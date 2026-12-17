@@ -82,7 +82,7 @@ class ActiveSupport::TestCase
 
   teardown do
     Rails.cache.clear
-    (BackfillModuleTasksJob.jobs + RefreshProjectTaskStatsJob.jobs).each do |job|
+    (AcceptSubmissionJob.jobs + BackfillModuleTasksJob.jobs + RefreshProjectTaskStatsJob.jobs).each do |job|
       SidekiqUniqueJobs::Locksmith.new(job).unlock if job['lock_digest']
     end
     Sidekiq::Job.clear_all

@@ -715,9 +715,10 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     params = { trigger: trigger }
     params[:skill_claims] = claims.to_json if claims
     params[:comment] = comment if comment
-    post "#{@path}/submission", with_file('test_files/submissions/program.cs', 'application/json', params)
-    # The fake Sidekiq worker leaves the upload queued, blocking the next submission.
-    FileUtils.rm_rf(@task.student_work_dir(:new, false)) if last_response.status == 201
+    with_inline_submission_and_stubbed_pdf do
+      post "#{@path}/submission", with_file('test_files/submissions/program.cs', 'application/json', params)
+    end
+    assert @task.has_pdf if last_response.status == 201
   end
 
   def sign_off_claims(claim_ids = @task.skill_evidences.current.unverified.ids)
