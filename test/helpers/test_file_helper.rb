@@ -22,6 +22,16 @@ module TestHelpers
       with_files([{ path: path, type: type }], hash)
     end
 
+    # Exercise the submission job and its locks without running LaTeX for non-rendering tests.
+    def with_inline_submission_and_stubbed_pdf(&block)
+      renderer = Task::TaskAppController.new
+      renderer.stub(:make_pdf, File.binread(test_file_path('submissions/valid.pdf'))) do
+        Task::TaskAppController.stub(:new, renderer) do
+          Sidekiq.testing!(:inline, &block)
+        end
+      end
+    end
+
     def upload_file_csv(path)
       Rack::Test::UploadedFile.new(Rails.root.join(path))
     end

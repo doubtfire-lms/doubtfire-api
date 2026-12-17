@@ -79,6 +79,9 @@ class ActiveSupport::TestCase
 
   teardown do
     Rails.cache.clear
+    AcceptSubmissionJob.jobs.each do |job|
+      SidekiqUniqueJobs::Locksmith.new(job).unlock if job['lock_digest']
+    end
     Sidekiq::Job.clear_all
 
     # Destroy any units there were created so that files are cleaned up
