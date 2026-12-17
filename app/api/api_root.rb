@@ -71,6 +71,7 @@ class ApiRoot < Grape::API
   mount StudentsApi
   mount Submission::PortfolioApi
   mount Submission::PortfolioEvidenceApi
+  mount Submission::WorkingFilesApi
   mount Submission::BatchTaskApi
   mount TaskCommentsApi
   mount TaskDefinitionsApi

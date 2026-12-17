@@ -101,6 +101,7 @@ class TaskDefinition < ApplicationRecord
   has_many :tasks, dependent: :destroy # Destroying a task definition will also nuke any instances
   has_many :task_definition_skill_mappings, dependent: :destroy
   has_many :group_submissions, dependent: :destroy # Destroying a task definition will also nuke any group submissions
+  has_many :submission_working_files, dependent: :destroy # and any files saved towards a submission
   has_many :learning_outcomes, as: :context, dependent: :destroy
   has_many :overseer_steps, -> { order(:sort_order) }, inverse_of: :task_definition, dependent: :destroy
 

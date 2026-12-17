@@ -796,6 +796,25 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_15_054211) do
     t.index ["task_id"], name: "index_submission_histories_on_task_id"
   end
 
+  create_table "submission_working_files", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "task_definition_id", null: false
+    t.bigint "project_id"
+    t.bigint "group_id"
+    t.string "upload_requirement_key", limit: 64, null: false
+    t.string "original_filename", null: false
+    t.string "content_type"
+    t.bigint "byte_size", null: false
+    t.string "sha256", limit: 64, null: false
+    t.string "previous_sha256", limit: 64
+    t.bigint "uploaded_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["group_id", "task_definition_id", "upload_requirement_key"], name: "index_working_files_on_group_requirement", unique: true
+    t.index ["project_id", "task_definition_id", "upload_requirement_key"], name: "index_working_files_on_project_requirement", unique: true
+    t.index ["task_definition_id"], name: "index_submission_working_files_on_task_definition_id"
+    t.index ["uploaded_by_id"], name: "index_submission_working_files_on_uploaded_by_id"
+  end
+
   create_table "task_comments", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.bigint "task_id", null: false
     t.bigint "user_id", null: false
@@ -1003,6 +1022,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_15_054211) do
     t.datetime "moved_to_discuss_at"
     t.datetime "notified_discuss_warning_at"
     t.datetime "notified_discuss_expiry_at"
+    t.text "resubmit_file_keys"
     t.bigint "shared_task_id"
     t.datetime "module_progress_frozen_at"
     t.index ["group_submission_id"], name: "index_tasks_on_group_submission_id"

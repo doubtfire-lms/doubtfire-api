@@ -172,6 +172,10 @@ class Task < ApplicationRecord
   delegate :target_date, to: :task_definition
   delegate :update_task_stats, to: :project
 
+  # Upload requirement keys the tutor asked the student to replace when marking the task
+  # Fix and Resubmit. Empty means any changed file will do.
+  serialize :resubmit_file_keys, type: Array, coder: JSON
+
   before_save :set_discuss_timeout_tracking, if: :will_save_change_to_task_status_id?
   before_validation :attach_shared_task, if: -> { shared_task_id.nil? && task_definition&.module_task_definition_id.present? && project.present? }
   after_update :update_task_stats, if: -> { saved_change_to_task_status_id? && !module_source? }
@@ -912,6 +916,51 @@ class Task < ApplicationRecord
 
   def transition_feedback_check_required?(check_feedback, system_transition)
     check_feedback && !system_transition
+  end
+
+  # The files saved so far for this task's upload requirements. Group tasks share
+  # one set for the whole group, the same way they share one submission.
+  def working_files
+    if group_task?
+      current_group = group
+      return SubmissionWorkingFile.none if current_group.nil?
+
+      SubmissionWorkingFile.where(task_definition_id: task_definition_id, group_id: current_group.id)
+    else
+      SubmissionWorkingFile.where(task_definition_id: task_definition_id, project_id: project_id)
+    end
+  end
+
+  # The upload requirement keys the tutor asked to be replaced, while the task is in
+  # Fix and Resubmit. Empty when any changed file will do.
+  def files_to_fix
+    return [] unless fix_and_resubmit?
+
+    Array(resubmit_file_keys) & upload_requirements.map { |req| req['key'] }
+  end
+
+  # Record which files the tutor wants replaced, on every task sharing this submission,
+  # and tell the student which ones in the task's comments.
+  # @param keys [Array<String>] upload requirement keys; empty means any changed file
+  def request_files_to_fix!(keys, by_user)
+    keys = Array(keys).map(&:to_s).uniq
+    tasks_sharing_submission.each { |task| task.update!(resubmit_file_keys: keys) }
+    return if keys.empty?
+
+    names = upload_requirements.select { |req| keys.include?(req['key']) }.map { |req| req['name'] }
+    add_text_comment(by_user, "Please replace #{names.to_sentence} before resubmitting.", attention_audience: :student)
+  end
+
+  # Forget the files to fix, once a resubmission has been accepted.
+  def clear_files_to_fix!
+    tasks_sharing_submission.each do |task|
+      task.update!(resubmit_file_keys: []) if task.resubmit_file_keys.present?
+    end
+  end
+
+  # This task, plus the other group members' tasks for group submissions.
+  def tasks_sharing_submission
+    group_submission ? group_submission.tasks.to_a : [self]
   end
 
   def group
@@ -1936,7 +1985,7 @@ class Task < ApplicationRecord
     result = Dir.glob("#{prefix}.#{type}.*", base: in_dir).first
 
     if !result.nil? && File.exist?(File.join(in_dir, result))
-      FileUtils.mv File.join(in_dir, result), File.join(in_dir, "#{prefix}-#{type}#{File.extname(result)}")
+      FileUtils.mv File.join(in_dir, result), File.join(in_dir, "#{prefix}-#{type}#{FileHelper.file_extension(result)}")
     end
     result = Dir.glob("#{prefix}-#{type}.*", base: in_dir).first
     File.join(in_dir, result) unless result.nil?
@@ -2407,7 +2456,7 @@ class Task < ApplicationRecord
     end
 
     files.each_with_index.map do |file, idx|
-      output_filename = File.join(tmp_dir, "#{idx.to_s.rjust(3, '0')}-#{file[:type]}#{File.extname(file[:filename]).downcase}")
+      output_filename = File.join(tmp_dir, "#{idx.to_s.rjust(3, '0')}-#{file[:type]}#{FileHelper.file_extension(file[:filename])}")
       FileUtils.cp file["tempfile"].path, output_filename
     end
 

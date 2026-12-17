@@ -26,6 +26,12 @@ module FileHelper
 
   class DocumentConversionError < StandardError; end
 
+  # A file's extension in lower case, keeping .tar.gz whole (File.extname would give only .gz).
+  def file_extension(filename)
+    name = filename.to_s.downcase
+    name.end_with?('.tar.gz') ? '.tar.gz' : File.extname(name)
+  end
+
   def known_extension?(extn)
     allow_extensions = %w(pdf ps docx csv xls xlsx pas cpp c cs csv h hpp java py js html coffee scss yaml yml xml json ts r rb rmd rnw rhtml rpres tex vb sql txt md jack hack asm hdl tst out cmp vm sh bat dat ipynb css png bmp tiff tif jpeg jpg gif zip gz tgz tar wav ogg mp3 mp4 webm aac pcm aiff flac wma alac pml vue)
 
@@ -1259,6 +1265,7 @@ module FileHelper
   module_function :project_submission_history_dir
   module_function :task_submission_identifier_path
   module_function :task_submission_identifier_path_with_timestamp
+  module_function :file_extension
   module_function :known_extension?
   module_function :pages_in_pdf
   module_function :line_wrap
