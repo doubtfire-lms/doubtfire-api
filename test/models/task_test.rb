@@ -1273,7 +1273,8 @@ class TaskTest < ActiveSupport::TestCase
     FileHelper.move_files(task.student_work_dir(:in_process, false), task.student_work_dir(:new, false))
     with_inline_submission_and_stubbed_pdf do
       AcceptSubmissionJob.perform_one
-      assert task.reload.has_pdf
+      assert_equal :ready_for_feedback, task.reload.status
+      assert task.has_pdf
 
       task.accept_submission user, files, self, nil, 'ready_for_feedback', nil, accepted_tii_eula: true
     end

@@ -25,7 +25,9 @@ module TestHelpers
     # Exercise the submission job and its locks without running LaTeX for non-rendering tests.
     def with_inline_submission_and_stubbed_pdf(&block)
       renderer = Task::TaskAppController.new
-      renderer.stub(:make_pdf, File.binread(test_file_path('submissions/valid.pdf'))) do
+      # Match rails-latex's File.read so the submission writer preserves the PDF bytes.
+      pdf = File.read(test_file_path('submissions/valid.pdf'))
+      renderer.stub(:make_pdf, pdf) do
         Task::TaskAppController.stub(:new, renderer) do
           Sidekiq.testing!(:inline, &block)
         end
