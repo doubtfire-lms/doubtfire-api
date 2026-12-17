@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [11.0.10](https://github.com/b0ink/doubtfire-deploy/compare/v11.0.9...v11.0.10) (2026-12-17)
+
+
+### Features
+
+* add audit logs for bulk unenrolment and CSV export ([#692](https://github.com/b0ink/doubtfire-deploy/issues/692)) ([0f0ec60](https://github.com/b0ink/doubtfire-deploy/commit/0f0ec60885285530d3fe08a58038a65873659fa3))
+
+
+### Bug Fixes
+
+* expose Overseer steps to administrators enrolled as students ([2e349aa](https://github.com/b0ink/doubtfire-deploy/commit/2e349aa2606ae16954d686d5bba472cba203067d))
+* invalidate campus import cache on save and prevent caching failed lookups ([#830](https://github.com/b0ink/doubtfire-deploy/issues/830)) ([b078f3b](https://github.com/b0ink/doubtfire-deploy/commit/b078f3b71b8eee1fd75611981f0095b2cbbe2c10))
+* restore submission history files with rubyzip 3 on rollback ([86eb4e1](https://github.com/b0ink/doubtfire-deploy/commit/86eb4e1528eed0dad35175abfc5dec0099eb3780))
+* update Redis APT signing key URL in Dockerfiles ([13be481](https://github.com/b0ink/doubtfire-deploy/commit/13be481d85cf8ed75e85e3ecdf7ed22a26523806))
+* use rubyzip 3 api to import task files ([#802](https://github.com/b0ink/doubtfire-deploy/issues/802)) ([3cdcac3](https://github.com/b0ink/doubtfire-deploy/commit/3cdcac31af121216b66a1b7afb6c2aba3c40b2a3))
+
 ### [11.0.9](https://github.com/b0ink/doubtfire-deploy/compare/v11.0.8...v11.0.9) (2026-11-26)
 
 
