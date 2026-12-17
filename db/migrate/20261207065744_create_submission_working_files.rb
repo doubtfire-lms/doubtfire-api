@@ -5,8 +5,8 @@ class CreateSubmissionWorkingFiles < ActiveRecord::Migration[8.0]
     create_table :submission_working_files do |t|
       t.references :task_definition, null: false
       # Exactly one owner: the student's project, or the group for group tasks
-      t.references :project, null: true, index: false
-      t.references :group, null: true, index: false
+      t.bigint :project_id
+      t.bigint :group_id
 
       t.string :upload_requirement_key, null: false, limit: 64
       t.string :original_filename, null: false
