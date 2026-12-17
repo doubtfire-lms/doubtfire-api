@@ -9,6 +9,9 @@ module Submission
     helpers AuthorisationHelpers
     helpers FileStreamHelper
 
+    FILE_PATH = '/projects/:id/task_def_id/:task_definition_id/working_files/:key'.freeze
+    KEY_DESC = 'The upload requirement key, e.g. file0'.freeze
+
     before do
       authenticated?
     end
@@ -41,9 +44,9 @@ module Submission
 
     desc 'Download one saved file'
     params do
-      requires :key, type: String, desc: 'The upload requirement key, e.g. file0'
+      requires :key, type: String, desc: KEY_DESC
     end
-    get '/projects/:id/task_def_id/:task_definition_id/working_files/:key' do
+    get FILE_PATH do
       task = task_for_reading
       working_file = working_file_for(task, params[:key])
 
@@ -57,10 +60,10 @@ module Submission
 
     desc 'Upload or replace the file for one upload requirement'
     params do
-      requires :key, type: String, desc: 'The upload requirement key, e.g. file0'
+      requires :key, type: String, desc: KEY_DESC
       requires :file, type: File, desc: 'The file to save'
     end
-    put '/projects/:id/task_def_id/:task_definition_id/working_files/:key' do
+    put FILE_PATH do
       task = task_open_for_upload!
 
       begin
@@ -82,7 +85,7 @@ module Submission
 
     desc 'Put back the file as it was last submitted, for one upload requirement'
     params do
-      requires :key, type: String, desc: 'The upload requirement key, e.g. file0'
+      requires :key, type: String, desc: KEY_DESC
     end
     post '/projects/:id/task_def_id/:task_definition_id/working_files/:key/restore' do
       task = task_open_for_upload!
@@ -143,9 +146,9 @@ module Submission
 
     desc 'Remove the file for one upload requirement'
     params do
-      requires :key, type: String, desc: 'The upload requirement key, e.g. file0'
+      requires :key, type: String, desc: KEY_DESC
     end
-    delete '/projects/:id/task_def_id/:task_definition_id/working_files/:key' do
+    delete FILE_PATH do
       task = task_open_for_upload!
       task.submission_lock_target.with_lock do
         working_file_for(task, params[:key]).destroy!

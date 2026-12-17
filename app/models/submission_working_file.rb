@@ -14,6 +14,7 @@ class SubmissionWorkingFile < ApplicationRecord
   class RejectedFile < StandardError; end
 
   PREVIOUS_FOLDER = 'previous'.freeze
+  UNKNOWN_CONTENT_TYPE = 'application/octet-stream'.freeze
 
   belongs_to :task_definition, optional: false
   belongs_to :project, optional: true
@@ -271,7 +272,7 @@ class SubmissionWorkingFile < ApplicationRecord
     end
 
     self.original_filename = file[:filename].to_s
-    self.content_type = kind == 'image' ? 'image/jpeg' : (file[:type].presence || 'application/octet-stream')
+    self.content_type = kind == 'image' ? 'image/jpeg' : (file[:type].presence || UNKNOWN_CONTENT_TYPE)
     record_file_details(destination)
     self.previous_sha256 ||= previous_file_sha256
     self.uploaded_by = user
@@ -287,7 +288,7 @@ class SubmissionWorkingFile < ApplicationRecord
     entry.extract(File.basename(destination), destination_directory: folder) { true }
 
     self.original_filename = requirement_filename(requirement, extension)
-    self.content_type = Rack::Mime.mime_type(extension, 'application/octet-stream')
+    self.content_type = Rack::Mime.mime_type(extension, UNKNOWN_CONTENT_TYPE)
     record_file_details(destination)
     self.previous_sha256 = sha256
     self.uploaded_by = nil
@@ -307,7 +308,7 @@ class SubmissionWorkingFile < ApplicationRecord
     FileUtils.cp(source, destination)
 
     self.original_filename = requirement_filename(requirement, extension)
-    self.content_type = Rack::Mime.mime_type(File.extname(destination), 'application/octet-stream')
+    self.content_type = Rack::Mime.mime_type(File.extname(destination), UNKNOWN_CONTENT_TYPE)
     record_file_details(destination)
     self.previous_sha256 = sha256
     self.uploaded_by = nil
