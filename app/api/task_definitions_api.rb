@@ -14,9 +14,43 @@ class TaskDefinitionsApi < Grape::API
     authenticated?
   end
 
+  helpers do
+    params :task_content_links do
+      optional :content_links, type: Array do
+        requires :context_type, type: String, values: %w[task_definition task_definition_resource], allow_blank: false
+        requires :unit_content_site_id, type: Integer, desc: 'Set to null to use the uploaded file'
+        optional :route, type: String
+      end
+    end
+
+    def save_task_definition!(task_def)
+      changes = params[:task_def][:content_links]
+      return task_def.save! if changes.blank?
+
+      unit = task_def.unit
+      error!({ error: 'Task content is managed in the learning module' }, 403) if task_def.module_task_definition_id?
+      error!({ error: 'Not authorised to manage unit content' }, 403) unless authorise?(current_user, unit, :manage_unit_content)
+
+      TaskDefinition.transaction do
+        # Saving first moves existing links if the task abbreviation changed.
+        task_def.save!
+        changes.each do |change|
+          links = unit.unit_content_links.where(context_type: change[:context_type], context_key: task_def.abbreviation)
+          if change[:unit_content_site_id].nil?
+            links.destroy_all
+          else
+            site = unit.unit_content_sites.find(change[:unit_content_site_id])
+            links.first_or_initialize.update!(unit_content_site: site, route: change[:route].presence || '/')
+          end
+        end
+      end
+    end
+  end
+
   desc 'Add a new task definition to the given unit'
   params do
     requires :task_def, type: Hash do
+      use :task_content_links
       optional :tutorial_stream_abbr,     type: String,   desc: 'The abbreviation of tutorial stream'
       requires :name,                     type: String,   desc: 'The name of this task def'
       requires :description,              type: String,   desc: 'The description of this task def'
@@ -114,7 +148,7 @@ class TaskDefinitionsApi < Grape::API
       task_def.group_set = gs if gs.unit == unit
     end
 
-    task_def.save!
+    save_task_definition!(task_def)
 
     present task_def, with: Entities::TaskDefinitionEntity, include_task_config: true
   end
@@ -123,6 +157,7 @@ class TaskDefinitionsApi < Grape::API
   params do
     requires :id, type: Integer, desc: 'The task id to edit'
     requires :task_def, type: Hash do
+      use :task_content_links
       optional :tutorial_stream_abbr,     type: String,   desc: 'The abbreviation of the tutorial stream'
       optional :name,                     type: String,   desc: 'The name of this task def'
       optional :description,              type: String,   desc: 'The description of this task def'
@@ -230,8 +265,8 @@ class TaskDefinitionsApi < Grape::API
       )
     end
 
-    # Bulk update task definition with permitted parameters
-    task_def.update!(task_params)
+    task_def.assign_attributes(task_params)
+    save_task_definition!(task_def)
 
     # Set the tutorial stream
     tutorial_stream_abbr = params[:task_def][:tutorial_stream_abbr]

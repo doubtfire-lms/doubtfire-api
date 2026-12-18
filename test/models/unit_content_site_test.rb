@@ -121,6 +121,29 @@ class UnitContentSiteTest < ActiveSupport::TestCase
     end
   end
 
+  def test_published_resources_remain_available_without_the_original_archive
+    Dir.mktmpdir('published-site') do |dir|
+      path = File.join(dir, 'site.zip')
+      write_zip(path, 'course/data/map.csv' => 'x,y', 'unused.txt' => 'not published')
+      site = create_site(path)
+      site.update!(root_dir: '/course')
+      site.extract_for_serving!
+      File.delete(path)
+      outside = File.join(dir, 'outside.csv')
+      File.write(outside, 'private')
+      File.symlink(outside, File.join(site.served_dir, 'external.csv'))
+
+      assert_equal ['/course'], site.root_dir_options
+      assert_equal ['/data/map.csv'], site.file_paths
+      resource = site.extract_file('/data/map.csv')
+      assert_equal 'map.csv', resource[:filename]
+      assert_equal 'x,y', File.read(resource[:path])
+      assert_nil site.extract_file('/data')
+      assert_nil site.extract_file('/../../outside.csv')
+      assert_nil site.extract_file('/external.csv')
+    end
+  end
+
   def test_module_code_change_keeps_the_published_site_available
     Dir.mktmpdir('module-site-storage') do |storage_dir|
       Tempfile.create(['module-site', '.zip']) do |archive|
