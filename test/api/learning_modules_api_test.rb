@@ -1529,6 +1529,73 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal [task_a.shared_task_id], task_a.shared_task.project.tasks.ids
   end
 
+  def test_placements_only_link_directly_to_the_students_module_task
+    first, second = module_reporting_tasks
+    shared = first.shared_task
+
+    first.shared_task = first
+    assert_not first.valid?
+    assert first.errors.of_kind?(:shared_task, 'must link directly to a learning module task')
+
+    first.shared_task = second
+    assert_not first.valid?
+    assert first.errors.of_kind?(:shared_task, 'must link directly to a learning module task')
+
+    shared.shared_task = second
+    assert_not shared.valid?
+    assert shared.errors[:shared_task].present?
+
+    first.reload
+    first.project = first.unit.enrol_student(FactoryBot.create(:user, :student), first.project.campus)
+    assert_not first.valid?
+    assert first.errors[:shared_task].present?
+  end
+
+  def test_link_rejects_a_matching_definition_stored_in_a_teaching_unit
+    project = create_teaching_project
+    definition = create_module_task
+    placement = place_module_task(project.unit, definition)
+    misplaced = project.tasks.create!(task_definition: definition, task_status: TaskStatus.not_started)
+    task = project.tasks.build(task_definition: placement, shared_task: misplaced, task_status: TaskStatus.not_started)
+
+    assert_not task.valid?
+    assert task.errors[:shared_task].present?
+  end
+
+  def test_mirroring_updates_discussion_tracking_stats_and_broadcasts_once_after_commit
+    first, second = module_reporting_tasks
+    shared = first.shared_task
+    broadcasts = []
+    record_status = ->(task, event) { broadcasts << task.id if event == 'status_changed' }
+    sync = ModuleTaskSync.method(:from_task!)
+    sync_once = lambda do |task, **options|
+      assert_equal first.id, task.id
+      sync.call(task, **options)
+    end
+
+    TaskChannel.stub(:broadcast_event, record_status) do
+      ModuleTaskSync.stub(:from_task!, sync_once) do
+        Task.transaction(requires_new: true) do
+          first.update!(task_status: TaskStatus.discuss)
+          assert_empty broadcasts
+        end
+      end
+      assert_equal [first.id, second.id, shared.id].sort, broadcasts.sort
+      assert second.reload.moved_to_discuss_at
+      assert shared.reload.moved_to_discuss_at
+      assert_equal 1.0, JSON.parse(second.project.reload.task_stats).fetch('green_pct')
+
+      broadcasts.clear
+      first.update!(times_assessed: 1)
+      assert_equal 1, second.reload.times_assessed
+      assert_empty broadcasts
+    end
+
+    first.update!(task_status: TaskStatus.working_on_it)
+    assert_nil second.reload.moved_to_discuss_at
+    assert_nil shared.reload.moved_to_discuss_at
+  end
+
   def test_submission_feedback_and_comments_are_shared_but_deadlines_are_local
     student = FactoryBot.create(:user, :student)
     project_a, project_b = Array.new(2) { create_teaching_project(student) }

@@ -1,45 +1,44 @@
 require 'test_helper'
 
 class ModuleTaskLockTest < ActiveSupport::TestCase
-  def test_nested_transitions_reuse_the_lock_only_in_the_owning_fiber
+  def test_assessment_locks_the_shared_task_then_the_placement_before_checking_permissions
     shared = Task.new(id: 101)
     placement = Task.new(shared_task: shared)
-    lock_count = 0
-    take_lock = lambda do |&block|
-      lock_count += 1
-      block.call
+    steps = []
+    check_role = lambda do |*_args|
+      steps << :check_role
+      nil
     end
 
-    shared.stub(:with_lock, take_lock) do
-      placement.stub(:transition_role_for, nil) do
-        assert_raises(ActiveRecord::RecordInvalid) do
-          placement.with_shared_task_transition_lock do
-            placement.trigger_transition
-            assert_equal 1, lock_count
+    shared.stub(:lock!, ->(*) { steps << :shared }) do
+      placement.stub(:lock!, -> { steps << :placement }) do
+        placement.stub(:transition_role_for, check_role) do
+          assert_nil placement.trigger_assessment_transition
+          assert_equal %i[shared placement check_role], steps
 
-            Fiber.new { placement.trigger_transition }.resume
-            assert_equal 2, lock_count
-            raise ActiveRecord::RecordInvalid
-          end
+          steps.clear
+          assert_nil placement.trigger_transition
+          assert_equal %i[shared check_role], steps
         end
-
-        placement.trigger_transition
-        assert_equal 3, lock_count
       end
     end
   end
 
-  def test_failed_sync_clears_the_guard_without_affecting_other_fibers
-    placement = Task.new(shared_task: Task.new(id: 102))
-    missing_placement = lambda do
-      assert ModuleTaskSync.active?
-      assert_not Fiber.new { ModuleTaskSync.active? }.resume
-      raise ActiveRecord::RecordNotFound
+  def test_upload_locks_before_setting_the_submission_dates_and_does_not_lock_again_for_the_transition
+    definition = TaskDefinition.new(unit: Unit.new(learning_module: true))
+    task = Task.new(task_definition: definition, task_status: TaskStatus.not_started)
+    lock_dates = []
+    check_role = lambda do |*_args|
+      assert_predicate task, :file_uploaded_at?
+      assert_equal task.file_uploaded_at, task.submission_date
+      raise ActiveRecord::RecordInvalid
     end
 
-    placement.stub(:lock!, missing_placement) do
-      assert_raises(ActiveRecord::RecordNotFound) { ModuleTaskSync.resume!(placement) }
+    task.stub(:lock!, ->(*) { lock_dates << task.file_uploaded_at }) do
+      task.stub(:transition_role_for, check_role) do
+        assert_raises(ActiveRecord::RecordInvalid) { task.create_submission_and_trigger_state_change(User.new) }
+      end
     end
-    assert_not ModuleTaskSync.active?
+    assert_equal [nil], lock_dates
   end
 end

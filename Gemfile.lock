@@ -633,7 +633,6 @@ DEPENDENCIES
   byebug
   ci_reporter
   coderay
-  concurrent-ruby
   csv
   database_cleaner-active_record
   devise

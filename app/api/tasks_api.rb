@@ -272,18 +272,13 @@ class TasksApi < Grape::API
           result = if reuse_existing_submission
                      task.reuse_existing_submission_for_feedback(current_user)
                    else
-                     task.with_assessment_lock do
-                       changed = task.trigger_transition(
-                         trigger: params[:trigger],
-                         by_user: current_user,
-                         quality: params[:quality_pts],
-                         recursive_fix: params[:trigger_recursive_fix],
-                         check_feedback: true
-                       )
-                       raise ActiveRecord::Rollback unless changed
-
-                       changed
-                     end
+                     task.trigger_assessment_transition(
+                       trigger: params[:trigger],
+                       by_user: current_user,
+                       quality: params[:quality_pts],
+                       recursive_fix: params[:trigger_recursive_fix],
+                       check_feedback: true
+                     )
                    end
         ensure
           task.discussion_confirmed_for_transition = false
