@@ -1,8 +1,8 @@
 # Base class for bulk downloads the browser fetches natively.
 #
-# POST .../access authenticates with the Auth-Token header and mints a
-# short-lived, path-scoped cookie. Caddy then calls #show for the download
-# itself, which accepts either that cookie or the header.
+# GET .../access provides a CSRF token for the matching POST, which mints
+# a short-lived, path-scoped cookie. Both require API credentials. Caddy
+# then calls #show for the download, which accepts the cookie or the headers.
 #
 # Subclasses declare their cookie kind and the URI they answer for, then
 # implement #download_ids and #locate_download.
@@ -12,9 +12,7 @@ class NativeDownloadAuthorizationsController < ApplicationController
   include DownloadAuthorization
   include NativeDownloadCookie
 
-  # API authentication for :create comes from the Auth-Token header, which a
-  # cross-origin form cannot forge.
-  skip_forgery_protection only: :create
+  before_action :authenticate_access_request, only: %i[new create]
 
   class_attribute :download_kind, :download_uri, instance_writer: false
 
@@ -36,20 +34,33 @@ class NativeDownloadAuthorizationsController < ApplicationController
     respond_with_download(user, ids)
   end
 
-  def create
-    user = download_header_user
-    return head :unauthorized unless user
+  def new
+    no_store
+    token = form_authenticity_token(form_options: { action: request.path, method: :post })
+    render json: { csrf_token: token }
+  end
 
+  def create
     ids = canonical_ids(download_ids)
-    download = locate_download(user, **ids)
+    download = locate_download(current_user, **ids)
     return head download unless download.is_a?(Hash)
     return head :not_found unless authorised_file_path(download[:path]).first
 
-    issue_native_download_cookie(download_kind, user: user, **ids)
+    issue_native_download_cookie(download_kind, user: current_user, **ids)
     head :no_content
   end
 
   private
+
+  # The shared API credential helper also accepts query and form parameters.
+  # Only the Angular client's explicit headers may authorise a download cookie.
+  def authenticate_access_request
+    username = request.headers['Username']
+    token = request.headers['Auth-Token']
+    return head :unauthorized if username.blank? || token.blank?
+
+    head :unauthorized unless user_auth_token_type(username, token, :general) == :valid
+  end
 
   def respond_with_download(user, ids)
     download = locate_download(user, **ids)
