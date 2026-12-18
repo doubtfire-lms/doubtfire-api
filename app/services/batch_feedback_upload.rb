@@ -45,12 +45,17 @@ class BatchFeedbackUpload
   end
 
   def self.find(id)
-    return nil unless id.to_s.match?(ID_PATTERN)
+    match = ID_PATTERN.match(id.to_s)
+    return nil unless match
 
-    path = File.join(root, id, 'upload.json')
-    return nil unless File.exist?(path)
+    upload_id = match[0]
+    path = File.join(root, upload_id, 'upload.json')
+    return nil unless File.file?(path)
 
-    new(**JSON.parse(File.read(path)).symbolize_keys)
+    metadata = JSON.parse(File.read(path), symbolize_names: true)
+    return nil unless metadata[:id] == upload_id
+
+    new(**metadata)
   end
 
   def self.remove_expired
