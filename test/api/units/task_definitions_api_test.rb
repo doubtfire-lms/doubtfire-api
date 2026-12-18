@@ -102,6 +102,26 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
     assert_equal 2, td.weighting
   end
 
+  def test_update_grade_dates_without_other_task_fields
+    unit = FactoryBot.create(:unit, task_count: 1, with_students: false, allow_flexible_dates: true)
+    task = unit.task_definitions.first
+    task.grade_due_dates.create!(target_grade: 1, start_date: unit.start_date)
+    defaults = task.attributes.slice('start_date', 'target_date', 'due_date')
+    url = "/api/units/#{unit.id}/task_definitions/#{task.id}"
+    add_auth_header_for(user: unit.main_convenor_user)
+
+    target = unit.start_date.to_date + 2.weeks
+    put_json url, { task_def: { grade_due_dates: [{ target_grade: 2, target_due_date: target }] } }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal target, task.reload.grade_target_date(2).to_date
+    assert_equal [1, 2], last_response_body['grade_due_dates'].pluck('target_grade').sort
+
+    put_json url, { task_def: { grade_due_dates: [{ target_grade: 2 }] } }
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [1], task.reload.grade_due_dates.pluck(:target_grade)
+    assert_equal defaults, task.attributes.slice('start_date', 'target_date', 'due_date')
+  end
+
   def test_post_invalid_file_tasksheet
     test_unit = FactoryBot.create(:unit, task_count: 1)
     test_task_definition_id = test_unit.task_definitions.first.id
