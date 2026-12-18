@@ -369,6 +369,80 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
     unit&.destroy
   end
 
+  def test_native_download_access_rejects_invalid_api_tokens
+    with_portfolio_download do |user, download|
+      add_auth_header_for(user: user)
+      csrf_token = download_csrf_token(download)
+      add_auth_header_for(user: user, auth_token: 'invalid-api-token')
+
+      get download[:access_path]
+      assert_equal 401, last_response.status
+      assert_nil response_cookie_line(download[:cookie_name])
+
+      post download[:access_path], {}, 'HTTP_X_CSRF_TOKEN' => csrf_token
+      assert_equal 401, last_response.status
+      assert_nil response_cookie_line(download[:cookie_name])
+    end
+  end
+
+  def test_native_download_access_rechecks_api_token_expiry_after_issuing_a_csrf_token
+    with_portfolio_download do |user, download|
+      api_token = user.generate_authentication_token!
+      add_auth_header_for(user: user, auth_token: api_token.authentication_token)
+      csrf_token = download_csrf_token(download)
+      api_token.update!(auth_token_expiry: 1.minute.ago)
+
+      post download[:access_path], {}, 'HTTP_X_CSRF_TOKEN' => csrf_token
+      assert_equal 401, last_response.status
+      assert_nil response_cookie_line(download[:cookie_name])
+    end
+  end
+
+  def test_native_download_access_denies_enrolled_students_for_all_bulk_downloads
+    unit, project, task_definition = create_student_task
+    student = project.student
+
+    native_downloads(unit, task_definition, student).each do |download|
+      write_file(download[:file_path], 'archive')
+      clear_request_headers
+      add_auth_header_for(user: student)
+      request_download_access(download)
+
+      assert_equal 403, last_response.status, download[:access_path]
+      assert_nil response_cookie_line(download[:cookie_name])
+
+      request_internal_download(download[:internal_path], download[:public_path])
+      assert_equal 403, last_response.status, download[:internal_path]
+      assert_nil last_response.headers['X-OnTrack-File']
+    end
+  ensure
+    unit&.destroy
+  end
+
+  def test_native_download_cookie_cannot_authorise_its_own_renewal
+    with_portfolio_download do |user, download|
+      add_auth_header_for(user: user)
+      csrf_token = download_csrf_token(download)
+      post download[:access_path], {}, 'HTTP_X_CSRF_TOKEN' => csrf_token
+      assert_equal 204, last_response.status
+
+      clear_auth_header
+      # Keep the Rails session cookie so the POST still passes CSRF validation.
+      name = download[:cookie_name]
+      set_cookie "#{name}=#{issued_cookie_value(name)}; Path=#{download[:public_path]}"
+
+      get download[:access_path]
+      assert_includes last_request.cookies, name
+      assert_equal 401, last_response.status
+      assert_nil response_cookie_line(name)
+
+      post download[:access_path], {}, 'HTTP_X_CSRF_TOKEN' => csrf_token
+      assert_includes last_request.cookies, name
+      assert_equal 401, last_response.status
+      assert_nil response_cookie_line(name)
+    end
+  end
+
   def test_native_download_cookies_are_scoped_to_their_own_download
     unit = FactoryBot.create(:unit, with_students: false, task_count: 1, stream_count: 0)
     user = unit.main_convenor_user
@@ -492,6 +566,16 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
   end
 
   private
+
+  def with_portfolio_download
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1, stream_count: 0)
+    user = unit.main_convenor_user
+    download = native_downloads(unit, unit.task_definitions.first, user).first
+    write_file(download[:file_path], 'archive')
+    yield user, download
+  ensure
+    unit&.destroy
+  end
 
   def download_csrf_token(download)
     get download[:access_path]
