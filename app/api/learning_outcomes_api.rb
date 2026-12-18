@@ -23,19 +23,17 @@ class LearningOutcomesApi < Grape::API
     optional :full_outcome_description, type: String, desc: 'The ILO''s full_outcome_description'
     optional :linked_outcome_ids, type: Array[Integer], desc: 'The ids of the linked outcome ids'
     requires :context_type_plural, type: String, desc: 'The context - a unit or task_definition', values: %w[units task_definitions]
+    requires :context_id, type: Integer, desc: 'The ID of the context'
   end
   post '/:context_type_plural/:context_id/outcomes' do
-    # find context model dynamically
-    context_type = params[:context_type_plural].singularize.camelize
-    context_model = context_type.classify.constantize.find(params[:context_id])
+    context_class = params[:context_type_plural] == 'units' ? Unit : TaskDefinition
+    context_model = context_class.find(params[:context_id])
 
     unless authorise? current_user, context_model, :update
       error!({ error: 'You are not authorised to create outcomes in this context.' }, 403)
     end
 
-    outcome_params = declared(params, include_missing: false).except(:linked_outcome_ids, :context_type_plural)
-    outcome_params[:context_type] = context_type
-
+    outcome_params = declared(params, include_missing: false).except(:linked_outcome_ids, :context_type_plural, :context_id)
     learning_outcome = context_model.learning_outcomes.create!(outcome_params)
     learning_outcome.update_linked_outcomes(params[:linked_outcome_ids])
 
@@ -76,9 +74,8 @@ class LearningOutcomesApi < Grape::API
     requires :context_type_plural, type: String, desc: 'The context - a unit or task_definition', values: %w[units task_definitions]
   end
   put '/:context_type_plural/:context_id/outcomes/:id' do
-    # find context model dynamically
-    context_type = params[:context_type_plural].singularize.camelize
-    context_model = context_type.classify.constantize.find(params[:context_id])
+    context_class = params[:context_type_plural] == 'units' ? Unit : TaskDefinition
+    context_model = context_class.find(params[:context_id])
 
     unless authorise? current_user, context_model, :update
       error!({ error: 'You are not authorised to update outcomes in this context.' }, 403)
@@ -129,9 +126,8 @@ class LearningOutcomesApi < Grape::API
     requires :context_type_plural, type: String, desc: 'The context - a unit or task_definition', values: %w[units task_definitions]
   end
   delete '/:context_type_plural/:context_id/outcomes/:id' do
-    # find context model dynamically
-    context_type = params[:context_type_plural].singularize.camelize
-    context_model = context_type.classify.constantize.find(params[:context_id])
+    context_class = params[:context_type_plural] == 'units' ? Unit : TaskDefinition
+    context_model = context_class.find(params[:context_id])
 
     unless authorise? current_user, context_model, :update
       error!({ error: 'You are not authorised to delete outcomes in this context.' }, 403)
@@ -167,10 +163,9 @@ class LearningOutcomesApi < Grape::API
     requires :context_type_plural, type: String, desc: 'The context - a unit or task_definition', values: %w[units task_definitions]
   end
   get '/:context_type_plural/:context_id/outcomes/csv' do
-    # find context model dynamically
     include_tlos = params[:includes_tlos] || false
-    context_type = params[:context_type_plural].singularize.camelize
-    context_model = context_type.classify.constantize.find(params[:context_id])
+    context_class = params[:context_type_plural] == 'units' ? Unit : TaskDefinition
+    context_model = context_class.find(params[:context_id])
 
     unless authorise? current_user, context_model, :update
       error!({ error: 'You are not authorised to download outcomes for this context.' }, 403)
@@ -196,9 +191,8 @@ class LearningOutcomesApi < Grape::API
     # check mime is correct before uploading
     ensure_csv!(params[:file][:tempfile])
 
-    # find context model dynamically
-    context_type = params[:context_type_plural].singularize.camelize
-    context_model = context_type.classify.constantize.find(params[:context_id])
+    context_class = params[:context_type_plural] == 'units' ? Unit : TaskDefinition
+    context_model = context_class.find(params[:context_id])
 
     unless authorise? current_user, context_model, :upload_csv
       error!({ error: 'Not authorised to upload CSV of outcomes' }, 403)
