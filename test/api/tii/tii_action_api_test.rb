@@ -140,6 +140,26 @@ class TiiActionApiTest < ActiveSupport::TestCase
     assert_equal 2, last_response_body['items'].length
   end
 
+  def test_get_paged_actions_sorts_by_type_then_id
+    add_auth_header_for(user: @convenor)
+    expected = @unit.tii_actions.where(complete: false).sort_by { |action| [action.type, action.id] }
+
+    get '/api/tii_actions', unit_id: @unit.id, page: 1, sort: 'type', direction: 'asc'
+
+    assert_equal 200, last_response.status
+    assert_equal expected.map(&:id), last_response_body['items'].pluck('id')
+  end
+
+  def test_get_paged_actions_rejects_invalid_sort_parameters
+    add_auth_header_for(user: @convenor)
+
+    get '/api/tii_actions', unit_id: @unit.id, page: 1, sort: 'type desc'
+    assert_equal 400, last_response.status
+
+    get '/api/tii_actions', unit_id: @unit.id, page: 1, direction: 'asc, id'
+    assert_equal 400, last_response.status
+  end
+
   def test_search_actions_by_displayed_resource_description
     add_auth_header_for(user: @convenor)
 

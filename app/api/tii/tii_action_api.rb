@@ -94,7 +94,9 @@ module Tii
       end
 
       if params[:page]
-        result = result.order(Arel.sql("tii_actions.#{params[:sort]} #{params[:direction]}"), 'tii_actions.id')
+        sort_column = TiiAction.arel_table[params[:sort]]
+        sort_order = params[:direction] == 'desc' ? sort_column.desc : sort_column.asc
+        result = result.order(sort_order, :id)
         present_page result, entity: Tii::Entities::TiiActionEntity
       else
         present result.order('updated_at DESC').limit(params[:limit]).offset(params[:offset]), with: Tii::Entities::TiiActionEntity
