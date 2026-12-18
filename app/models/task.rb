@@ -1866,10 +1866,10 @@ class Task < ApplicationRecord
 
   def clear_in_process
     in_process_dir = student_work_dir(:in_process, false)
-    if Dir.exist? in_process_dir
-      FileUtils.rm_rf in_process_dir
-    end
+    return unless Dir.exist?(in_process_dir)
 
+    # Let the rescue log deletion errors without failing a completed conversion.
+    FileUtils.remove_entry(in_process_dir)
   rescue StandardError => e
     logger.error "Error clearing in process directory for task #{log_details} - #{e.message}"
   end

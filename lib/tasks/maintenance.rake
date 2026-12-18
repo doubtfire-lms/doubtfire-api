@@ -4,10 +4,9 @@ require 'sidekiq/api'
 # rubocop:disable Metrics/BlockLength
 namespace :maintenance do
   def sidekiq_job_present_in_workers_or_default_queue?(&matcher)
-    Sidekiq::Workers.new.each do |_process_id, _thread_id, work|
-      payload = work['payload'].is_a?(String) ? JSON.parse(work['payload']) : work['payload']
-
-      return true if matcher.call(payload['class'], payload['args'])
+    Sidekiq::WorkSet.new.each do |_process_id, _thread_id, work|
+      job = work.job
+      return true if matcher.call(job.klass, job.args)
     end
 
     # The submission jobs checked here all run on the default queue.
@@ -18,13 +17,13 @@ namespace :maintenance do
     false
   end
 
-  def accept_submission_job_matches_task?(job_class, job_args, task_id)
-    job_class == 'AcceptSubmissionJob' && job_args.first.to_i == task_id
-  end
+  def accept_submission_job_present?(task)
+    # A module placement queues its own ID but processes files under the shared task ID.
+    task_ids = [task.id]
+    task_ids.concat(task.module_placements.ids) if task.module_source?
 
-  def accept_submission_job_present?(task_id)
     sidekiq_job_present_in_workers_or_default_queue? do |job_class, job_args|
-      accept_submission_job_matches_task?(job_class, job_args, task_id)
+      job_class == 'AcceptSubmissionJob' && task_ids.include?(job_args.first.to_i)
     end
   end
 
@@ -77,7 +76,7 @@ namespace :maintenance do
     end
   end
 
-  def mark_task_for_resubmission(task, _message)
+  def mark_task_for_resubmission(task)
     tutor = task.project.tutor_for(task.task_definition)
 
     task.trigger_transition(trigger: 'fix', by_user: tutor)
@@ -103,6 +102,27 @@ namespace :maintenance do
     Rails.logger.error "Failed to move task #{task.id} to fix and add Overseer automated comment!\n#{e.message}"
   end
 
+  def submission_pdf_problem(task, task_path)
+    # A previous submission's PDF can survive a failed conversion. The done archive
+    # is written before conversion and survives even a partially cleared folder.
+    pdf = task.final_pdf_path(ignore_portfolio_evidence: true)
+    return 'The submission PDF is missing or empty.' unless pdf && File.file?(pdf) && File.size?(pdf)
+
+    archive = task.zip_file_path_for_done_task
+    return 'The submission archive is missing or empty.' unless File.file?(archive) && File.size?(archive)
+
+    latest_input = [task.file_uploaded_at, File.mtime(archive)].compact.max
+    Dir.each_child(task_path) do |name|
+      latest_input = [latest_input, File.mtime(File.join(task_path, name))].max
+    end
+    generated_at = File.mtime(pdf)
+    if generated_at <= latest_input
+      return "The PDF (#{generated_at.iso8601(6)}) is not newer than the latest submission input (#{latest_input.iso8601(6)})."
+    end
+
+    'The submission PDF is invalid.' unless FileHelper.validate_pdf(pdf)[:valid]
+  end
+
   def clear_abandoned_submissions!
     in_process_path = FileHelper.student_work_dir(:in_process)
     return unless Dir.exist?(in_process_path)
@@ -111,7 +131,7 @@ namespace :maintenance do
     stale_before = abandoned_submission_timeout.ago
 
     Dir.foreach(in_process_path) do |entry|
-      next unless entry.match?(/^\d+$/)
+      next unless entry.match?(/\A\d+\z/)
 
       task_path = File.join(in_process_path, entry)
       next unless File.directory?(task_path)
@@ -120,17 +140,38 @@ namespace :maintenance do
       task = Task.includes(project: [:user, :unit]).find_by(id: entry.to_i)
       next if task.nil?
 
-      if accept_submission_job_present?(task.id)
-        Rails.logger.info "Skipping abandoned submission cleanup for task #{task.id} because AcceptSubmissionJob is still running or queued"
+      if task.folder_exists_in_new? || accept_submission_job_present?(task)
+        Rails.logger.info "Skipping abandoned submission cleanup for task #{task.id} because submission files or a job are still pending"
         next
       end
 
-      message = "Abandoned in-process submission detected for task #{task.log_details}. The stale in-process folder was older than #{abandoned_submission_timeout / 1.minute} minutes with no running or queued AcceptSubmissionJob, has now been cleared, and the task requires resubmission."
-      Rails.logger.error message
+      problem = submission_pdf_problem(task, task_path)
+      # Keep a new upload from starting between cleanup and the status change.
+      cleared = (task.submission_lock_target || task).with_lock do
+        next false unless File.mtime(task_path) < stale_before
 
-      mark_task_for_resubmission(task, message)
-      task.clear_in_process
+        # Remove only the folder we inspected and surface any deletion error.
+        FileUtils.remove_entry(task_path)
+        mark_task_for_resubmission(task) if problem
+        true
+      end
+      next unless cleared
+
+      unless problem
+        Rails.logger.info "Cleared stale in-process folder for task #{task.id} with a valid, up-to-date submission PDF. Task status unchanged."
+        next
+      end
+
+      message = "Abandoned in-process submission detected for task #{task.log_details}. #{problem} " \
+                "The in-process folder was older than #{abandoned_submission_timeout / 1.minute} minutes with no running or queued AcceptSubmissionJob. " \
+                'The folder has been cleared and the task requires resubmission.'
+      Rails.logger.error message
       notify_failed_submission(task, message)
+    rescue Errno::ENOENT
+      # A worker can finish between the directory scan and the freshness check.
+      next
+    rescue SystemCallError => e
+      Rails.logger.error "Failed to clean up in-process submission for task #{entry}. Will retry on the next cleanup. #{e.message}"
     end
   end
 
