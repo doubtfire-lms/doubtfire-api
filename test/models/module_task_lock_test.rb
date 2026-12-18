@@ -1,9 +1,9 @@
 require 'test_helper'
 
 class ModuleTaskLockTest < ActiveSupport::TestCase
-  def test_assessment_locks_the_shared_task_then_the_placement_before_checking_permissions
+  def test_assessment_locks_the_module_task_then_the_placement_before_checking_permissions
     shared = Task.new(id: 101)
-    placement = Task.new(shared_task: shared)
+    placement = Task.new(module_task: shared)
     steps = []
     check_role = lambda do |*_args|
       steps << :check_role

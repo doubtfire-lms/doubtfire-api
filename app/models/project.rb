@@ -63,13 +63,13 @@ class Project < ApplicationRecord
     placements = unit.task_definitions.where.not(module_task_definition_id: nil)
     return unless placements.exists? && module_progress_active?
 
-    shared_tasks = Task.joins(:project)
+    module_tasks = Task.joins(:project)
                        .where(task_definition_id: placements.select(:module_task_definition_id), projects: { user_id: user_id })
                        .index_by(&:task_definition_id)
-    placements.where(module_task_definition_id: shared_tasks.keys).find_each do |placement|
-      link_module_task!(placement, shared_tasks.fetch(placement.module_task_definition_id), queue_stats: false)
+    placements.where(module_task_definition_id: module_tasks.keys).find_each do |placement|
+      link_module_task!(placement, module_tasks.fetch(placement.module_task_definition_id), queue_stats: false)
     end
-    update_task_stats if shared_tasks.any?
+    update_task_stats if module_tasks.any?
   end
   private :initialize_module_tasks
 
@@ -352,9 +352,9 @@ class Project < ApplicationRecord
       .joins(:task_status)
       .joins('LEFT JOIN tasks group_comment_tasks ON tasks.group_submission_id IS NOT NULL ' \
              'AND group_comment_tasks.group_submission_id = tasks.group_submission_id')
-      .joins("LEFT JOIN comment_read_cursors crc ON crc.task_id = COALESCE(tasks.shared_task_id, group_comment_tasks.id, tasks.id) AND crc.user_id = #{user.id.to_i}")
+      .joins("LEFT JOIN comment_read_cursors crc ON crc.task_id = COALESCE(tasks.module_task_id, group_comment_tasks.id, tasks.id) AND crc.user_id = #{user.id.to_i}")
       .joins("LEFT JOIN task_comments ON " \
-             "task_comments.task_id = COALESCE(tasks.shared_task_id, group_comment_tasks.id, tasks.id) " \
+             "task_comments.task_id = COALESCE(tasks.module_task_id, group_comment_tasks.id, tasks.id) " \
              "AND (task_comments.attention_audience IS NULL OR task_comments.attention_audience = #{attention_audience}) " \
              "AND (task_comments.type IS NULL OR task_comments.type <> 'TaskStatusComment')")
       .joins("LEFT JOIN (#{similarity_stats}) task_similarity_stats ON task_similarity_stats.task_id = tasks.id")
@@ -376,7 +376,7 @@ class Project < ApplicationRecord
           id: r.id,
           status: TaskStatus.id_to_key(r.status_id),
           task_definition_id: r.task_definition_id,
-          shared_task_id: t.shared_task_id,
+          module_task_id: t.module_task_id,
           include_in_portfolio: r.include_in_portfolio,
           times_assessed: r.times_assessed,
           grade: r.grade,
@@ -777,11 +777,11 @@ class Project < ApplicationRecord
       current = tasks.lock.find_by(task_definition: placement)
       next current if current
 
-      previous = tasks.lock.find_by(shared_task_id: shared.id)
+      previous = tasks.lock.find_by(module_task_id: shared.id)
       previous.destroy! if previous && previous.task_definition.nil?
 
       linked = tasks.build(task_definition: placement)
-      linked.initialize_from_shared_task(shared)
+      linked.initialize_from_module_task(shared)
       linked.save!
       # The worker acquires this project lock before counting, so it sees the committed link.
       with_lock { RefreshProjectTaskStatsJob.perform_async(id) } if queue_stats

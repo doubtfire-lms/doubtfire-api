@@ -80,7 +80,7 @@ class CompetenciesApi < Grape::API
     def user_evidence(user)
       evidence = SkillEvidence.current
                               .joins('INNER JOIN tasks ON skill_evidences.task_id = CASE WHEN tasks.module_progress_frozen_at IS NULL ' \
-                                     'THEN COALESCE(tasks.shared_task_id, tasks.id) ELSE tasks.id END')
+                                     'THEN COALESCE(tasks.module_task_id, tasks.id) ELSE tasks.id END')
                               .joins('INNER JOIN projects ON projects.id = tasks.project_id')
                               .where(projects: { user_id: user.id, enrolled: true })
       if current_user != user && current_user.has_auditor_capability?
@@ -89,12 +89,12 @@ class CompetenciesApi < Grape::API
       evidence
     end
 
-    # A shared task contributes to each teaching unit, but only once to the overall total.
+    # A module task contributes to each teaching unit, but only once to the overall total.
     def evidence_counts(evidence, *dimensions)
       evidence.group(*dimensions, :skill_level_id)
               .pluck(*dimensions, :skill_level_id,
-                     Arel.sql('COUNT(DISTINCT COALESCE(tasks.shared_task_id, tasks.id))'),
-                     Arel.sql('COUNT(DISTINCT CASE WHEN skill_evidences.endorsed_at IS NOT NULL THEN COALESCE(tasks.shared_task_id, tasks.id) END)'))
+                     Arel.sql('COUNT(DISTINCT COALESCE(tasks.module_task_id, tasks.id))'),
+                     Arel.sql('COUNT(DISTINCT CASE WHEN skill_evidences.endorsed_at IS NOT NULL THEN COALESCE(tasks.module_task_id, tasks.id) END)'))
     end
 
     def evidence_count_data(level_id, submitted, endorsed)

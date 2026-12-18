@@ -240,7 +240,7 @@ class OverseerAssessment < ApplicationRecord
       submission_timestamp,
       self.id
     ]
-    return AcceptOverseerJob.perform_async(*job_args) unless task.shared_task_id? || task.module_source?
+    return AcceptOverseerJob.perform_async(*job_args) unless task.module_task_id? || task.module_source?
 
     task_definition.with_lock do
       task.reload

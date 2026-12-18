@@ -1008,8 +1008,8 @@ module FileHelper
   def move_compressed_task_to_new(task)
     # student_work_dir(:new, task) # create task dir
     task.extract_file_from_done student_work_dir(:new), '*', lambda { |_task, to_path, name|
-      if task.shared_task
-        name = name.sub(/\A#{task.shared_task_id}(?=\/|\z)/, task.id.to_s)
+      if task.module_task
+        name = name.sub(/\A#{task.module_task_id}(?=\/|\z)/, task.id.to_s)
       end
       "#{to_path}#{name}"
     }

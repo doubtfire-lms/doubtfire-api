@@ -4,12 +4,12 @@ class ModuleTaskSync
   READ_ONLY_MESSAGE = 'This learning module task belongs to a past or withdrawn enrolment.'.freeze
 
   def self.from_task!(source, submitted_at: nil)
-    return unless source.shared_task || source.module_source?
+    return unless source.module_task || source.module_source?
     return if source.historical_module_task?
 
     return if LOCAL_DEADLINE_STATUSES.include?(source.status.to_s) && source.submission_date.blank?
 
-    shared = source.shared_task || Task.find(source.id)
+    shared = source.module_task || Task.find(source.id)
     shared.with_lock do
       shared_status = LOCAL_DEADLINE_STATUSES.include?(source.status.to_s) ? TaskStatus.ready_for_feedback : source.task_status
       unless source.module_source?
@@ -43,7 +43,7 @@ class ModuleTaskSync
   end
   private_class_method :persist_progress!
 
-  # Called under the shared task lock before its evidence changes. A closed placement
+  # Called under the module task lock before its evidence changes. A closed placement
   # only needs its own copy once the shared work diverges, even if it had no claims.
   def self.capture_inactive!(shared)
     live_projects = Project.active_for_modules.where(user_id: shared.project.user_id)
@@ -68,13 +68,13 @@ class ModuleTaskSync
   end
 
   def self.resume_frozen_tasks!(tasks)
-    tasks.where.not(shared_task_id: nil).where.not(module_progress_frozen_at: nil).find_each do |task|
+    tasks.where.not(module_task_id: nil).where.not(module_progress_frozen_at: nil).find_each do |task|
       resume!(task)
     end
   end
 
   def self.resume!(task)
-    shared = task.shared_task
+    shared = task.module_task
     shared.with_lock do
       task.lock!
       next unless task.module_progress_frozen_at && task.project.module_progress_active?

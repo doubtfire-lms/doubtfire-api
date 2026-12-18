@@ -134,10 +134,10 @@ class UnitRole < ApplicationRecord
     week = summary_stats[:week_start]...summary_stats[:week_end]
     data[:weekly_engagements_count] = TaskEngagement.where(task_id: stream_tasks.select(:id), engagement_time: week).count
 
-    # Module submissions live on the shared task. Only the teaching task that was marked
+    # Module submissions live on the module task. Only the teaching task that was marked
     # records the engagement, even when another unit received the submission.
     if summary_stats[:module_stream_ids].include?(tutorial_stream.id)
-      module_tasks = stream_tasks.where.not(shared_task_id: nil)
+      module_tasks = stream_tasks.where.not(module_task_id: nil)
       module_assessments = TaskEngagement.staff_assessments.where(task_id: module_tasks.select(:id))
       data[:weekly_module_assessments] = module_assessments.where(engagement_time: week).count
       data[:total_module_assessments] = module_assessments.where(engagement_time: ...week.end).count

@@ -62,7 +62,7 @@ class TaskDefinition < ApplicationRecord
 
   before_validation :normalize_upload_requirement_keys
   before_destroy :ensure_not_used_as_prerequisite, prepend: true
-  before_destroy :preserve_shared_tasks, prepend: true
+  before_destroy :preserve_module_tasks, prepend: true
   after_destroy_commit :delete_associated_files, unless: :module_task_definition_id?
 
   after_update :move_files_on_abbreviation_change, if: :saved_change_to_abbreviation?
@@ -72,7 +72,7 @@ class TaskDefinition < ApplicationRecord
   after_update :update_overdue_tasks_aip, if: :saved_change_to_assess_in_portfolio_only?
   after_update :reset_overdue_tasks, if: :saved_change_to_due_date?
 
-  SHARED_TASK_ATTRIBUTES = %w[
+  SHARED_DEFINITION_ATTRIBUTES = %w[
     name description abbreviation upload_requirements restrict_status_updates staff_managed_task
     requires_discussion max_quality_pts assessment_enabled overseer_image_id
     plagiarism_warn_pct similarity_language use_resources_for_jplag_base_code
@@ -176,7 +176,7 @@ class TaskDefinition < ApplicationRecord
   end
 
   def update_module_placements
-    return unless saved_changes.keys.intersect?(SHARED_TASK_ATTRIBUTES)
+    return unless saved_changes.keys.intersect?(SHARED_DEFINITION_ATTRIBUTES)
 
     module_placements.find_each(&:save!)
   end
@@ -199,7 +199,7 @@ class TaskDefinition < ApplicationRecord
   end
 
   def inherit_module_task_definition
-    self.attributes = module_task_definition.attributes.slice(*SHARED_TASK_ATTRIBUTES)
+    self.attributes = module_task_definition.attributes.slice(*SHARED_DEFINITION_ATTRIBUTES)
     self.group_set = nil
     self.allow_student_skill_selection = false if will_save_change_to_upload_requirements? && upload_requirements.blank?
   end
@@ -314,7 +314,7 @@ class TaskDefinition < ApplicationRecord
     end
   end
 
-  def preserve_shared_tasks
+  def preserve_module_tasks
     return unless module_source? && tasks.exists?
 
     errors.add(:base, 'Cannot delete a learning module task with shared progress')
@@ -330,12 +330,12 @@ class TaskDefinition < ApplicationRecord
   end
 
   def module_work_pending?
-    placements = tasks.where.not(shared_task_id: nil)
-    processing = placements.includes(:shared_task).find_each.any? do |task|
+    placements = tasks.where.not(module_task_id: nil)
+    processing = placements.includes(:module_task).find_each.any? do |task|
       task.processing_pdf? || SubmissionHistory.pending?(task)
     end
 
-    processing || OverseerAssessment.pre_queued.where(task_id: placements.select(:shared_task_id)).exists?
+    processing || OverseerAssessment.pre_queued.where(task_id: placements.select(:module_task_id)).exists?
   end
 
   # Rollover copies the teaching settings while the module continues to own the content.

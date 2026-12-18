@@ -35,14 +35,14 @@ class ModuleTaskPlacement
 
   def self.with_missing_links(placements)
     definitions = TaskDefinition.arel_table
-    shared_tasks = Task.arel_table
+    module_tasks = Task.arel_table
     module_projects = Project.arel_table
     teaching_projects = module_projects.alias('teaching_projects')
-    linked_tasks = shared_tasks.alias('linked_tasks')
+    linked_tasks = module_tasks.alias('linked_tasks')
 
     existing_links = Task.from(linked_tasks)
                          .select(linked_tasks[:id])
-                         .where(linked_tasks[:shared_task_id].eq(shared_tasks[:id]))
+                         .where(linked_tasks[:module_task_id].eq(module_tasks[:id]))
                          .where(linked_tasks[:project_id].eq(teaching_projects[:id]))
                          .where(linked_tasks[:task_definition_id].eq(definitions[:id]))
 
@@ -51,7 +51,7 @@ class ModuleTaskPlacement
                                            .join_sources
     unlinked_tasks = Task.joins(:project, teaching_project_join)
                          .select(:id)
-                         .where(shared_tasks[:task_definition_id].eq(definitions[:module_task_definition_id]))
+                         .where(module_tasks[:task_definition_id].eq(definitions[:module_task_definition_id]))
                          .where(teaching_projects[:unit_id].eq(definitions[:unit_id]))
                          .where(teaching_projects[:enrolled].eq(true))
                          .where.not(existing_links.arel.exists)

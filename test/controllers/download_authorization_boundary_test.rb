@@ -214,7 +214,7 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
     comment = TaskComment.create!(task: task, user: student, recipient: unit.main_convenor_user,
                                   content_type: :image, attachment_extension: '.jpg')
     write_file(comment.attachment_path, File.binread(Rails.root.join('test_files/submissions/Deakin_Logo.jpeg')))
-    assert_equal task.shared_task_id, comment.task_id
+    assert_equal task.module_task_id, comment.task_id
 
     add_auth_header_for(user: student)
     request_internal_download(

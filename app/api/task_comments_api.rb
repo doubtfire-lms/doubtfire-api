@@ -197,7 +197,7 @@ class TaskCommentsApi < Grape::API
       error!({ error: 'This comment type cannot be deleted' }, 403)
     end
 
-    if task.shared_task_id? && key == :delete_other_comment && task_comment.user_id != project.user_id &&
+    if task.module_task_id? && key == :delete_other_comment && task_comment.user_id != project.user_id &&
        project.unit.unit_role_for(current_user)&.is_tutor?
       error!({ error: 'Tutors can only delete their own feedback' }, 403)
     end
