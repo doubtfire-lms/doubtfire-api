@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [11.0.11](///compare/v11.0.10...v11.0.11) (2026-12-18)
+
+
+### Bug Fixes
+
+* allow colons in unit names 39a288c
+
 ### [11.0.10](https://github.com/b0ink/doubtfire-deploy/compare/v11.0.9...v11.0.10) (2026-12-17)
 
 
