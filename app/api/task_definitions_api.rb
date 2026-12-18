@@ -203,11 +203,12 @@ class TaskDefinitionsApi < Grape::API
       error!({ error: 'Not authorised to create a task definition of this unit' }, 403)
     end
 
-    # strip these out so TaskDefinition#update! never sees them
-    grade_due_date_rows = params[:task_def].delete('grade_due_dates')
+    # A grade override can be the only field in the request.
+    grade_due_date_rows = params[:task_def][:grade_due_dates]
 
     task_params = ActionController::Parameters.new(params)
                                               .require(:task_def)
+                                              .except(:grade_due_dates)
                                               .permit(
                                                 :name,
                                                 :description,
