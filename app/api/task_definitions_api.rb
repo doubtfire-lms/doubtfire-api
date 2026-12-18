@@ -15,14 +15,6 @@ class TaskDefinitionsApi < Grape::API
   end
 
   helpers do
-    params :task_content_links do
-      optional :content_links, type: Array do
-        requires :context_type, type: String, values: %w[task_definition task_definition_resource], allow_blank: false
-        requires :unit_content_site_id, type: Integer, desc: 'Set to null to use the uploaded file'
-        optional :route, type: String
-      end
-    end
-
     def save_task_definition!(task_def)
       changes = params[:task_def][:content_links]
       return task_def.save! if changes.blank?
@@ -50,7 +42,6 @@ class TaskDefinitionsApi < Grape::API
   desc 'Add a new task definition to the given unit'
   params do
     requires :task_def, type: Hash do
-      use :task_content_links
       optional :tutorial_stream_abbr,     type: String,   desc: 'The abbreviation of tutorial stream'
       requires :name,                     type: String,   desc: 'The name of this task def'
       requires :description,              type: String,   desc: 'The description of this task def'
@@ -81,6 +72,11 @@ class TaskDefinitionsApi < Grape::API
       optional :use_resources_for_jplag_base_code, type: Boolean, desc: 'Include the common base code from task resources for JPlag comparisons'
       optional :lock_assessments_to_tutorial_stream, type: Boolean, desc: 'Only allow tutors in this tutorial stream to assess this task'
       optional :submission_opens_on, type: Date, desc: 'The date when the task can accept submissions'
+      optional :content_links, type: Array do
+        requires :context_type, type: String, values: %w[task_definition task_definition_resource], allow_blank: false
+        requires :unit_content_site_id, type: Integer, desc: 'Set to null to use the uploaded file'
+        optional :route, type: String
+      end
     end
   end
   post '/units/:unit_id/task_definitions/' do
@@ -157,7 +153,6 @@ class TaskDefinitionsApi < Grape::API
   params do
     requires :id, type: Integer, desc: 'The task id to edit'
     requires :task_def, type: Hash do
-      use :task_content_links
       optional :tutorial_stream_abbr,     type: String,   desc: 'The abbreviation of the tutorial stream'
       optional :name,                     type: String,   desc: 'The name of this task def'
       optional :description,              type: String,   desc: 'The description of this task def'
@@ -193,6 +188,11 @@ class TaskDefinitionsApi < Grape::API
         optional :start_date, type: Date
       end
       optional :submission_opens_on, type: Date, desc: 'The date when the task can accept submissions'
+      optional :content_links, type: Array do
+        requires :context_type, type: String, values: %w[task_definition task_definition_resource], allow_blank: false
+        requires :unit_content_site_id, type: Integer, desc: 'Set to null to use the uploaded file'
+        optional :route, type: String
+      end
     end
   end
   put '/units/:unit_id/task_definitions/:id' do
