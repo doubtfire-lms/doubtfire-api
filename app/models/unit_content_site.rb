@@ -162,19 +162,10 @@ class UnitContentSite < ApplicationRecord
   end
 
   def root_dir_options
-    return [root_dir] unless File.file?(archive_path)
-
     self.class.root_dir_options_for(archive_path)
   end
 
   def file_paths
-    # A restored unit can have the published site without its original ZIP.
-    unless File.file?(archive_path)
-      return Dir.glob('**/*', File::FNM_DOTMATCH, base: served_dir).filter_map do |relative_path|
-        "/#{relative_path}" if served_file?(relative_path)
-      end.sort
-    end
-
     root_prefix = normalized_root_dir
 
     self.class.archive_entries_for(archive_path).filter_map do |entry|
@@ -207,15 +198,8 @@ class UnitContentSite < ApplicationRecord
   end
 
   def extract_file(path)
-    unless File.file?(archive_path)
-      relative_path = path.to_s.gsub(%r{\A/+|/+\z}, '')
-      return unless served_file?(relative_path)
-
-      return { path: File.join(served_dir, relative_path), filename: File.basename(relative_path) }
-    end
-
     entry_name = archive_entry_name(path)
-    return nil if entry_name.blank?
+    return nil if entry_name.blank? || !File.exist?(archive_path)
 
     Zip::File.open(archive_path) do |zip|
       entry = zip.find_entry(entry_name)
@@ -451,10 +435,7 @@ class UnitContentSite < ApplicationRecord
   def served_file?(relative_path)
     return false if relative_path.split('/').intersect?(['.', '..'])
 
-    path = File.join(served_dir, relative_path)
-    File.file?(path) && File.realpath(path).start_with?("#{File.realpath(served_dir)}/")
-  rescue Errno::ENOENT, Errno::EACCES
-    false
+    File.file?(File.join(served_dir, relative_path))
   end
 
   def archive_entry_name(path)
