@@ -32,8 +32,9 @@ class UsersApi < Grape::API
       )
     end
 
-    sort_column = params[:sort] == 'system_role' ? 'roles.name' : "users.#{params[:sort]}"
-    users = users.order(Arel.sql("#{sort_column} #{params[:direction]}"), 'users.id')
+    sort_column = params[:sort] == 'system_role' ? Role.arel_table[:name] : User.arel_table[params[:sort]]
+    sort_order = params[:direction] == 'desc' ? sort_column.desc : sort_column.asc
+    users = users.order(sort_order, :id)
     present_page users, entity: Entities::UserEntity, key: :users
   end
 

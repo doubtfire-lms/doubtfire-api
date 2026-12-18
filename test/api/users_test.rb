@@ -91,6 +91,29 @@ class UnitsTest < ActiveSupport::TestCase
     assert_equal [tutor.id], last_response_body['users'].pluck('id')
   end
 
+  def test_get_users_sorts_by_role_name_then_id
+    surname = "Marwick#{SecureRandom.hex(4)}"
+    first_tutor = FactoryBot.create(:user, :tutor, last_name: surname)
+    admin = FactoryBot.create(:user, :admin, last_name: surname)
+    second_tutor = FactoryBot.create(:user, :tutor, last_name: surname)
+    add_auth_header_for(user: admin)
+
+    get '/api/users', query: surname, sort: 'system_role', direction: 'desc'
+
+    assert_equal 200, last_response.status
+    assert_equal [first_tutor.id, second_tutor.id, admin.id], last_response_body['users'].pluck('id')
+  end
+
+  def test_get_users_rejects_invalid_sort_parameters
+    add_auth_header_for(user: FactoryBot.create(:user, :admin))
+
+    get '/api/users', sort: 'email desc'
+    assert_equal 400, last_response.status
+
+    get '/api/users', direction: 'asc, id'
+    assert_equal 400, last_response.status
+  end
+
   def test_get_users_requires_permission
     add_auth_header_for(user: FactoryBot.create(:user, :student))
 
