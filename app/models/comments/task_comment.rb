@@ -36,7 +36,7 @@ class TaskComment < ApplicationRecord
   validate :valid_reply_to?, on: :create
 
   before_validation :set_default_attention_audience, on: :create
-  before_validation :attach_shared_task, on: :create, if: -> { task&.shared_task }
+  before_validation :attach_module_task, on: :create, if: -> { task&.module_task }
 
   # After create, mark as read by user creating
   after_create do
@@ -57,10 +57,10 @@ class TaskComment < ApplicationRecord
     task.broadcast_group_event('comment_created')
   end
 
-  def attach_shared_task
+  def attach_module_task
     @teaching_task = task
     self.commentable ||= @teaching_task
-    self.task = @teaching_task.shared_task
+    self.task = @teaching_task.module_task
   end
 
   def teaching_task
@@ -71,8 +71,8 @@ class TaskComment < ApplicationRecord
 
   # Shared comments are stored on the module task. Only count them for the teaching task that created them.
   def self.placement_join_condition(table = 'task_comments')
-    "#{table}.task_id = COALESCE(tasks.shared_task_id, tasks.id) " \
-      "AND (tasks.shared_task_id IS NULL OR (#{table}.commentable_type = 'Task' AND #{table}.commentable_id = tasks.id))"
+    "#{table}.task_id = COALESCE(tasks.module_task_id, tasks.id) " \
+      "AND (tasks.module_task_id IS NULL OR (#{table}.commentable_type = 'Task' AND #{table}.commentable_id = tasks.id))"
   end
 
   def self.for_teaching_tasks(task_scope)

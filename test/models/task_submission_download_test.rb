@@ -92,7 +92,7 @@ class TaskSubmissionDownloadTest < ActiveSupport::TestCase
     settings = { target_grade: 0, weighting: 1, start_date: Date.current, target_date: Date.current + 1.week }
     definition = ModuleTaskPlacement.add!(unit: unit, definition: source, settings: settings)
     task = project.task_for_task_definition(definition)
-    pdf_path = task.shared_task.final_pdf_path
+    pdf_path = task.module_task.final_pdf_path
     File.write(pdf_path, '%PDF-1.4 original submission')
 
     user = unit.main_convenor_user

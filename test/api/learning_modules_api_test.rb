@@ -151,7 +151,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     task = project.task_for_task_definition(placement)
     task.create_submission_and_trigger_state_change(project.student)
-    original = task.shared_task.skill_evidences.current.sole
+    original = task.module_task.skill_evidences.current.sole
     assert_equal base, original.skill_level
     assert_empty task.skill_evidences
     mapping.update!(skill_level: higher)
@@ -169,12 +169,12 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     task.create_submission_and_trigger_state_change(project.student)
     assert original.reload.superseded_at
-    assert_equal higher, task.shared_task.skill_evidences.current.sole.skill_level
+    assert_equal higher, task.module_task.skill_evidences.current.sole.skill_level
   end
 
   def test_one_module_claim_can_be_reviewed_in_another_unit_and_awarded_once
     first, second, base, higher = module_tasks_with_claim
-    shared = first.shared_task
+    shared = first.module_task
     claim = shared.skill_evidences.current.sole
     assert_equal higher, claim.skill_level
     assert_empty first.skill_evidences
@@ -216,7 +216,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
   def test_shared_skill_progress_keeps_the_teaching_task_identity_and_counts_the_award_once
     first, second, _base, higher = module_tasks_with_claim
-    shared = first.shared_task
+    shared = first.module_task
     claim = shared.skill_evidences.current.sole
     first.verify_skill_claims!(first.unit.main_convenor_user, [claim.id])
     assert second.trigger_transition(trigger: 'complete', by_user: second.unit.main_convenor_user)
@@ -257,7 +257,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     frozen_claim = first.effective_skill_evidences.current.sole
     assert_equal higher, frozen_claim.skill_level
     assert_nil frozen_claim.endorsed_at
-    shared = first.shared_task
+    shared = first.module_task
     assert shared.complete?
     award = shared.skill_evidences.current.endorsed.sole
     assert_equal base, award.skill_level
@@ -385,7 +385,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     first.unit.update!(active: true)
     BackfillModuleTasksJob.drain
     linked = first.tasks.find_by!(task_definition: placement)
-    assert_equal current.shared_task_id, linked.shared_task_id
+    assert_equal current.module_task_id, linked.module_task_id
     assert linked.complete?
   end
 
@@ -395,7 +395,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     first.apply_overseer_status!(TaskStatus.complete)
     assert first.reload.ready_for_feedback?
     assert_empty first.effective_skill_evidences.current.endorsed
-    assert first.shared_task.complete?
+    assert first.module_task.complete?
     assert second.reload.complete?
     award = second.effective_skill_evidences.current.endorsed.sole
     assert_equal base, award.skill_level
@@ -456,7 +456,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     assert first.reload.complete?
     assert second.reload.complete?
-    assert first.shared_task.complete?
+    assert first.module_task.complete?
     assert_equal base, first.effective_skill_evidences.current.endorsed.sole.skill_level
     assert_nil claim.reload.verified_by_id
     assert_nil claim.verified_at
@@ -503,7 +503,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     tutor = project.unit.main_convenor_user
     assert task.trigger_transition(trigger: 'ready_for_feedback', by_user: project.student)
     assert task.trigger_transition(trigger: 'complete', by_user: tutor)
-    award = task.shared_task.skill_evidences.current.endorsed.sole
+    award = task.module_task.skill_evidences.current.endorsed.sole
 
     add_auth_header_for(user: tutor)
     delete_json "/api/units/#{project.unit_id}/task_definitions/#{placement.id}"
@@ -603,7 +603,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal prompt, imported.effective_discussion_prompts.sole
     BackfillModuleTasksJob.drain
     linked = destination.tasks.find_by!(task_definition: imported)
-    assert_equal task.shared_task_id, linked.shared_task_id
+    assert_equal task.module_task_id, linked.module_task_id
     assert_equal TaskStatus.complete, linked.task_status
 
     row['weighting'] = '9'
@@ -844,7 +844,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     end
 
     assert_equal 1, calculations
-    assert_equal shared.map(&:id).sort, project.tasks.pluck(:shared_task_id).sort
+    assert_equal shared.map(&:id).sort, project.tasks.pluck(:module_task_id).sort
     assert_equal [TaskStatus.complete.id], project.tasks.distinct.pluck(:task_status_id)
     assert_equal shared.map(&:id).sort, shared.first.project.tasks.ids.sort
   end
@@ -880,7 +880,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 7, placement.reload.weighting
 
     BackfillModuleTasksJob.drain
-    assert_equal shared.id, project.tasks.sole.shared_task_id
+    assert_equal shared.id, project.tasks.sole.module_task_id
     assert_equal TaskStatus.complete, project.tasks.sole.task_status
 
     RefreshUnitProjectTaskStatsJob.drain
@@ -914,7 +914,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal [[active_unit.id, [placement.id], definition.id]], BackfillModuleTasksJob.jobs.pluck('args')
 
     BackfillModuleTasksJob.drain
-    assert_equal shared.id, active_project.tasks.sole.shared_task_id
+    assert_equal shared.id, active_project.tasks.sole.module_task_id
     assert_not other_project.tasks.exists?
     assert_not archived_project.tasks.exists?
     assert_not withdrawn_project.tasks.exists?
@@ -1040,7 +1040,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal false, links.fetch(second.id).fetch('required')
   end
 
-  def test_module_project_uses_shared_tasks_and_keeps_personal_dates
+  def test_module_project_uses_module_tasks_and_keeps_personal_dates
     teaching_unit = create_empty_unit
     student = FactoryBot.create(:user, :student)
     teaching_project = teaching_unit.enrol_student(student, teaching_unit.tutorials.first.campus)
@@ -1060,7 +1060,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status, last_response.body
     task = module_project.tasks.find_by!(task_definition: source)
     teaching_task = teaching_project.tasks.find_by!(task_definition: definition)
-    assert_equal task.id, teaching_task.shared_task_id
+    assert_equal task.id, teaching_task.module_task_id
     assert_equal 5.days.from_now.to_date, task.target_due_date
     assert_nil teaching_task.target_due_date
 
@@ -1112,7 +1112,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal [local.id, placement.id, placement.id], last_response_body.pluck('task_definition_id')
     assert_equal high.content, last_response_body.second.fetch('content')
 
-    # A later enrolment requires resubmission even while the shared task is in Discuss.
+    # A later enrolment requires resubmission even while the module task is in Discuss.
     other_unit = create_empty_unit
     place_module_task(other_unit, source)
     other_project = other_unit.enrol_student(project.student, nil)
@@ -1129,7 +1129,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
       project = create_teaching_project(student, target_grade: 1)
       project.task_for_task_definition(place_module_task(project.unit, source))
     end
-    shared = first.shared_task
+    shared = first.module_task
     shared.task_submissions.create!(submission_time: Time.current, source_unit: second.unit)
     earlier_comment = first.add_text_comment(first.tutor, 'Check your output')
     add_auth_header_for(user: student)
@@ -1212,7 +1212,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
         assert_equal 403, last_response.status, last_response.body
       end
     end
-    [task, task.shared_task, other].each do |record|
+    [task, task.module_task, other].each do |record|
       assert_equal TaskStatus.fix_and_resubmit, record.reload.task_status
     end
   end
@@ -1269,7 +1269,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     task = project.tasks.find_by!(task_definition: placement)
     open_task = open_project.tasks.find_by!(task_definition: open_placement)
-    shared = task.shared_task
+    shared = task.module_task
     assert_equal TaskStatus.ready_for_feedback, shared.task_status
     assert_equal TaskStatus.not_started, task.task_status
     assert_equal TaskStatus.ready_for_feedback, open_task.task_status
@@ -1330,7 +1330,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     post url, { file0: submission_pdf, accepted_tii_eula: false }
     assert_equal 201, last_response.status, last_response.body
     assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
-    assert_equal TaskStatus.ready_for_feedback, task.shared_task.task_status
+    assert_equal TaskStatus.ready_for_feedback, task.module_task.task_status
     assert_includes AcceptSubmissionJob.jobs.pluck('args'), [task.id, tutor.id, false, false]
   ensure
     FileUtils.rm_rf(task.student_work_dir(:new, false)) if task
@@ -1352,7 +1352,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
       post "/api/projects/#{task.project_id}/task_def_id/#{task.task_definition_id}/submission", { file0: submission_pdf }
 
       assert_equal 201, last_response.status, last_response.body
-      shared = task.shared_task
+      shared = task.module_task
       [task, other_task, shared].each do |placement_task|
         placement_task.reload
         assert_equal TaskStatus.ready_for_feedback, placement_task.task_status
@@ -1375,7 +1375,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     other_placement = place_module_task(other_unit, definition)
     task = project.task_for_task_definition(placement)
     other_task = other_project.tasks.find_by!(task_definition: other_placement)
-    shared = task.shared_task
+    shared = task.module_task
     peer_project = other_unit.enrol_student(FactoryBot.create(:user, :student), other_unit.tutorials.first.campus)
     peer_task = peer_project.task_for_task_definition(other_placement)
 
@@ -1428,7 +1428,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     task = late.task_for_task_definition(late_prerequisite)
     assert task.trigger_transition(trigger: 'ready_for_feedback', by_user: late.student)
     assert_equal TaskStatus.time_exceeded, task.reload.task_status
-    assert_equal TaskStatus.ready_for_feedback, task.shared_task.task_status
+    assert_equal TaskStatus.ready_for_feedback, task.module_task.task_status
 
     add_auth_header_for(user: late.student)
     put_json "/api/projects/#{late.id}/task_def_id/#{late_dependent.id}", { trigger: 'ready_for_feedback' }
@@ -1521,12 +1521,83 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     task_a = project_a.tasks.find_by!(task_definition: placement_a)
     task_b = project_b.tasks.find_by!(task_definition: placement_b)
     assert_equal task_a.id, last_response_body['id']
-    assert_equal task_a.shared_task_id, last_response_body['module_task_id']
-    assert_equal task_a.shared_task_id, task_b.shared_task_id
+    assert_equal task_a.module_task_id, last_response_body.fetch('module_task_id')
+    assert_equal task_a.module_task_id, task_b.module_task_id
 
     post_json url, {}
     assert_equal task_a.id, last_response_body['id']
-    assert_equal [task_a.shared_task_id], task_a.shared_task.project.tasks.ids
+    assert_equal [task_a.module_task_id], task_a.module_task.project.tasks.ids
+
+    get "/api/projects/#{project_b.id}"
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal task_a.module_task_id, last_response_body.fetch('tasks').sole.fetch('module_task_id')
+  end
+
+  def test_placements_only_link_directly_to_the_students_module_task
+    first, second = module_reporting_tasks
+    shared = first.module_task
+
+    first.module_task = first
+    assert_not first.valid?
+    assert first.errors.of_kind?(:module_task, 'must link directly to a learning module task')
+
+    first.module_task = second
+    assert_not first.valid?
+    assert first.errors.of_kind?(:module_task, 'must link directly to a learning module task')
+
+    shared.module_task = second
+    assert_not shared.valid?
+    assert shared.errors[:module_task].present?
+
+    first.reload
+    first.project = first.unit.enrol_student(FactoryBot.create(:user, :student), first.project.campus)
+    assert_not first.valid?
+    assert first.errors[:module_task].present?
+  end
+
+  def test_link_rejects_a_matching_definition_stored_in_a_teaching_unit
+    project = create_teaching_project
+    definition = create_module_task
+    placement = place_module_task(project.unit, definition)
+    misplaced = project.tasks.create!(task_definition: definition, task_status: TaskStatus.not_started)
+    task = project.tasks.build(task_definition: placement, module_task: misplaced, task_status: TaskStatus.not_started)
+
+    assert_not task.valid?
+    assert task.errors[:module_task].present?
+  end
+
+  def test_mirroring_updates_discussion_tracking_stats_and_broadcasts_once_after_commit
+    first, second = module_reporting_tasks
+    shared = first.module_task
+    broadcasts = []
+    record_status = ->(task, event) { broadcasts << task.id if event == 'status_changed' }
+    sync = ModuleTaskSync.method(:from_task!)
+    sync_once = lambda do |task, **options|
+      assert_equal first.id, task.id
+      sync.call(task, **options)
+    end
+
+    TaskChannel.stub(:broadcast_event, record_status) do
+      ModuleTaskSync.stub(:from_task!, sync_once) do
+        Task.transaction(requires_new: true) do
+          first.update!(task_status: TaskStatus.discuss)
+          assert_empty broadcasts
+        end
+      end
+      assert_equal [first.id, second.id, shared.id].sort, broadcasts.sort
+      assert second.reload.moved_to_discuss_at
+      assert shared.reload.moved_to_discuss_at
+      assert_equal 1.0, JSON.parse(second.project.reload.task_stats).fetch('green_pct')
+
+      broadcasts.clear
+      first.update!(times_assessed: 1)
+      assert_equal 1, second.reload.times_assessed
+      assert_empty broadcasts
+    end
+
+    first.update!(task_status: TaskStatus.working_on_it)
+    assert_nil second.reload.moved_to_discuss_at
+    assert_nil shared.reload.moved_to_discuss_at
   end
 
   def test_submission_feedback_and_comments_are_shared_but_deadlines_are_local
@@ -1542,7 +1613,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     task_a = project_a.task_for_task_definition(placement_a)
     task_b = project_b.tasks.find_by!(task_definition: placement_b)
-    assert_equal task_a.shared_task_id, task_b.shared_task_id
+    assert_equal task_a.module_task_id, task_b.module_task_id
 
     add_auth_header_for(user: student)
     put_json "/api/projects/#{project_a.id}/task_def_id/#{placement_a.id}", { trigger: 'ready_for_feedback' }
@@ -1551,15 +1622,15 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal TaskStatus.ready_for_feedback, task_b.reload.task_status
     assert_not unit_a.tasks_for_task_inbox(unit_a.main_convenor_user).where(tasks: { id: task_a.id }).exists?
     assert unit_b.tasks_for_task_inbox(unit_b.main_convenor_user).where(tasks: { id: task_b.id }).exists?
-    assert_equal 'ready_for_feedback', task_a.shared_task.reload.status.to_s
-    assert_equal 1, task_a.shared_task.task_submissions.count
-    assert_equal unit_a.id, task_a.shared_task.task_submissions.last.source_unit_id
+    assert_equal 'ready_for_feedback', task_a.module_task.reload.status.to_s
+    assert_equal 1, task_a.module_task.task_submissions.count
+    assert_equal unit_a.id, task_a.module_task.task_submissions.last.source_unit_id
     accepted_at = task_b.submission_date
 
     travel 1.minute do
       put_json "/api/projects/#{project_b.id}/task_def_id/#{placement_b.id}", { trigger: 'ready_for_feedback' }
       assert_equal 200, last_response.status, last_response.body
-      submissions = task_a.shared_task.task_submissions.order(:submission_time)
+      submissions = task_a.module_task.task_submissions.order(:submission_time)
       assert_equal [unit_a.id, unit_b.id], submissions.pluck(:source_unit_id)
       assert_equal submissions.last.submission_time, task_a.reload.submission_date
       assert_equal accepted_at, task_b.reload.submission_date
@@ -1581,8 +1652,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status, last_response.body
     assert_equal TaskStatus.complete, task_a.reload.task_status
     assert_equal TaskStatus.complete, task_b.reload.task_status
-    assert_equal 'complete', task_a.shared_task.reload.status.to_s
-    assert_equal 1, task_a.shared_task.task_submissions.where.not(assessment_time: nil).count
+    assert_equal 'complete', task_a.module_task.reload.status.to_s
+    assert_equal 1, task_a.module_task.task_submissions.where.not(assessment_time: nil).count
   end
 
   def test_tutors_cannot_delete_other_staff_feedback_on_shared_module_tasks
@@ -1632,7 +1703,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     second_placement = place_module_task(second_unit, definition)
     BackfillModuleTasksJob.drain
     task = project.task_for_task_definition(placement)
-    shared = task.shared_task
+    shared = task.module_task
     assert_equal definition, shared.task_definition
     assert_equal definition.unit, shared.project.unit
     assert_not shared.project.enrolled?
@@ -1678,7 +1749,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     BackfillModuleTasksJob.drain
     replacement = project.tasks.find_by!(task_definition: placement)
     assert_not_equal task.id, replacement.id
-    assert_equal shared.id, replacement.shared_task_id
+    assert_equal shared.id, replacement.module_task_id
     assert_equal TaskStatus.complete, replacement.task_status
     assert replacement.all_comments.exists?(id: comment.id)
   end
@@ -1748,7 +1819,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert Task.exists?(task.id)
 
     SubmissionHistory.clear_pending(task)
-    history = FactoryBot.create(:submission_history, task: task.shared_task)
+    history = FactoryBot.create(:submission_history, task: task.module_task)
     assessment = FactoryBot.create(:overseer_assessment, submission_history: history, status: :pre_queued)
     delete_json url
     assert_equal 409, last_response.status, last_response.body
@@ -1756,7 +1827,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assessment.update!(status: :passed)
     delete_json url
     assert_equal 200, last_response.status, last_response.body
-    assert Task.exists?(task.shared_task_id)
+    assert Task.exists?(task.module_task_id)
   ensure
     SubmissionHistory.clear_pending(task) if task
   end
@@ -1770,7 +1841,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     BackfillModuleTasksJob.drain
     original_task = project.task_for_task_definition(old_placement)
     original_task.update!(task_status: TaskStatus.discuss)
-    shared_task_id = original_task.shared_task_id
+    module_task_id = original_task.module_task_id
     comment = original_task.add_text_comment(student, 'Keep my module work')
 
     old_placement.delete # Simulate an old deletion that bypassed dependent: :destroy.
@@ -1779,9 +1850,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     new_task = project.tasks.find_by!(task_definition: placement)
     assert_not Task.exists?(original_task.id)
-    assert_equal shared_task_id, new_task.shared_task_id
+    assert_equal module_task_id, new_task.module_task_id
     assert_equal TaskStatus.fix_and_resubmit, new_task.task_status
-    assert_equal TaskStatus.discuss, new_task.shared_task.task_status
+    assert_equal TaskStatus.discuss, new_task.module_task.task_status
     assert new_task.all_comments.exists?(comment.id)
   end
 
@@ -1795,7 +1866,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
     project = unit.enrol_student(student, unit.tutorials.first.campus)
     task = project.tasks.find_by!(task_definition: placement)
-    assert_equal shared.id, task.shared_task_id
+    assert_equal shared.id, task.module_task_id
     assert_equal TaskStatus.complete, task.task_status
     assert_equal shared.completion_date, task.completion_date
 
@@ -1812,7 +1883,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     earlier_placement = place_module_task(original.unit, definition)
     earlier_task = original.task_for_task_definition(earlier_placement)
     earlier_task.update!(task_status: TaskStatus.feedback_exceeded)
-    assert_equal TaskStatus.feedback_exceeded, earlier_task.shared_task.reload.task_status
+    assert_equal TaskStatus.feedback_exceeded, earlier_task.module_task.reload.task_status
 
     destination = create_empty_unit
     destination.update!(mark_late_submissions_as_assess_in_portfolio: true)
@@ -1825,7 +1896,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     BackfillModuleTasksJob.new.perform(destination.id, [placement.id], definition.id)
     assert_equal TaskStatus.fix_and_resubmit, resubmitting_project.tasks.find_by!(task_definition: placement).task_status
     assert_equal TaskStatus.feedback_exceeded, earlier_task.reload.task_status
-    assert_equal TaskStatus.feedback_exceeded, earlier_task.shared_task.task_status
+    assert_equal TaskStatus.feedback_exceeded, earlier_task.module_task.task_status
     assert_equal TaskStatus.complete, completed_project.tasks.find_by!(task_definition: placement).task_status
   end
 
@@ -1851,7 +1922,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal TaskStatus.fix_and_resubmit, imported.task_status
     assert_equal TaskStatus.time_exceeded, first_task.reload.task_status
     assert_equal TaskStatus.assess_in_portfolio, second_task.reload.task_status
-    assert_equal TaskStatus.ready_for_feedback, imported.shared_task.task_status
+    assert_equal TaskStatus.ready_for_feedback, imported.module_task.task_status
     assert_equal 2, imported.submission_records.count
 
     assert imported.trigger_transition(trigger: 'ready_for_feedback', by_user: destination.student)
@@ -1871,11 +1942,11 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     imported = project.tasks.find_by!(task_definition: placement)
     assert_equal TaskStatus.fix_and_resubmit, imported.task_status
     assert_equal TaskStatus.discuss, original_task.reload.task_status
-    assert_equal TaskStatus.discuss, imported.shared_task.task_status
+    assert_equal TaskStatus.discuss, imported.module_task.task_status
 
     original_task.update!(task_status: TaskStatus.complete, completion_date: Date.current)
     assert_equal TaskStatus.complete, imported.reload.task_status
-    assert_equal TaskStatus.complete, imported.shared_task.task_status
+    assert_equal TaskStatus.complete, imported.module_task.task_status
     assert_equal original_task.completion_date, imported.completion_date
   end
 
@@ -1916,7 +1987,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_nil reopened.assessment_time
     assert_equal graded_submission.submission_time, reopened.submission_time
     assert task.trigger_transition(trigger: 'complete', by_user: tutor)
-    assert_equal TaskStatus.complete, task.shared_task.reload.task_status
+    assert_equal TaskStatus.complete, task.module_task.reload.task_status
     assert reopened.reload.assessment_time.present?
   ensure
     FileUtils.rm_f(pdf) if pdf
@@ -1926,7 +1997,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     project = create_teaching_project
     definition = create_module_task(scorm_enabled: true)
     placement = place_module_task(project.unit, definition)
-    attempt = TestAttempt.create!(task: project.task_for_task_definition(placement).shared_task)
+    attempt = TestAttempt.create!(task: project.task_for_task_definition(placement).module_task)
     staff = FactoryBot.create(:user, :convenor)
     project.unit.employ_staff(staff, Role.convenor).update!(observer_only: true)
     url = "/api/test_attempts/#{attempt.id}?project_id=#{project.id}"
@@ -2040,7 +2111,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
       assert_equal 200, last_response.status, last_response.body
       assert_equal assessment.id, last_response_body['id']
-      assert_equal task.shared_task_id, last_response_body['task_id']
+      assert_equal task.module_task_id, last_response_body['task_id']
     end
   end
 
@@ -2179,7 +2250,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal source.name, copy.reload.name
     returning = rolled.enrol_student(original.student, nil)
     linked = returning.tasks.find_by!(task_definition: copy)
-    assert_equal task.shared_task_id, linked.shared_task_id
+    assert_equal task.module_task_id, linked.module_task_id
     assert_equal TaskStatus.complete, linked.task_status
   end
 
@@ -2339,14 +2410,14 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     past, current = scorm_teaching_tasks
     staff = past.unit.main_convenor_user
     current.unit.employ_staff(staff, Role.convenor)
-    attempt = TestAttempt.create!(task: current.shared_task)
+    attempt = TestAttempt.create!(task: current.module_task)
     attempt.update!(cmi_datamodel: { 'cmi.completion_status' => 'completed', 'cmi.score.scaled' => '0.5' }.to_json, terminated: true)
     past.unit.update!(archived: true)
     url = "/api/test_attempts/#{attempt.id}"
     add_auth_header_for(user: staff)
     get "#{url}/review"
     assert_equal 200, last_response.status, last_response.body
-    [url, "#{url}?project_id=#{past.project_id}", "#{url}?project_id=#{current.shared_task.project_id}"].each do |endpoint|
+    [url, "#{url}?project_id=#{past.project_id}", "#{url}?project_id=#{current.module_task.project_id}"].each do |endpoint|
       patch endpoint, { success_status: true }
       assert_equal 403, last_response.status, last_response.body
       delete endpoint
@@ -2379,7 +2450,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
       assert_equal 403, last_response.status, last_response.body
     end
     assert_not request.reload.assessed?
-    assert_equal 0, current.shared_task.reload.scorm_extensions
+    assert_equal 0, current.module_task.reload.scorm_extensions
 
     add_auth_header_for(user: current.student)
     post_json "#{current_url}/request_scorm_extension", { comment: 'Please allow another attempt.' }
@@ -2388,7 +2459,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     add_auth_header_for(user: current.unit.main_convenor_user)
     put_json "#{current_url}/assess_scorm_extension/#{request_id}", { granted: true }
     assert_equal 200, last_response.status, last_response.body
-    assert_equal 1, current.shared_task.reload.scorm_extensions
+    assert_equal 1, current.module_task.reload.scorm_extensions
   end
 
   def test_inactive_scorm_requests_do_not_create_module_progress
@@ -2439,7 +2510,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
 
   def test_shared_overseer_run_matches_only_one_status_across_teaching_units
     first, second = module_reporting_tasks
-    history = FactoryBot.create(:submission_history, task: first.shared_task)
+    history = FactoryBot.create(:submission_history, task: first.module_task)
     FactoryBot.create(:overseer_assessment, submission_history: history, result_task_status: 'complete', status: :passed)
     first.add_status_comment(first.tutor, TaskStatus.complete)
     travel 2.minutes do
@@ -2495,10 +2566,10 @@ class LearningModulesApiTest < ActiveSupport::TestCase
       OverflowTaskClaim.create!(task: task, claimed_by_unit_role: role, created_at: 31.minutes.ago)
       task
     end
-    assert_equal first.shared_task_id, second.shared_task_id
+    assert_equal first.module_task_id, second.module_task_id
 
     feedback = travel_to(6.minutes.ago) { first.add_text_comment(tutor, 'Please explain the merge conflict.') }
-    assert_equal first.shared_task_id, feedback.task_id
+    assert_equal first.module_task_id, feedback.task_id
     second.add_text_comment(second.unit.main_convenor_user, 'Please include the commit history.')
     assert_nil second.reload.active_overflow_task_claim
 
@@ -2530,14 +2601,14 @@ class LearningModulesApiTest < ActiveSupport::TestCase
                             state: :open, moderation_type: :random_sample)
       task
     end
-    assert_equal first.shared_task_id, second.shared_task_id
+    assert_equal first.module_task_id, second.module_task_id
 
     feedback = travel_to(20.minutes.ago) { first.add_text_comment(tutor, 'Good explanation of the merge conflict.') }
-    assert_equal first.shared_task_id, feedback.task_id
+    assert_equal first.module_task_id, feedback.task_id
     RefreshModerationFeedbackTimestampsJob.new.perform
     assert_equal feedback.created_at, first.reload.last_tutor_feedback_at
     assert_nil second.reload.last_tutor_feedback_at
-    assert_nil first.shared_task.reload.last_tutor_feedback_at
+    assert_nil first.module_task.reload.last_tutor_feedback_at
 
     # An automated follow-up must only exclude the preceding status from its own unit.
     first.add_status_comment(tutor, TaskStatus.fix_and_resubmit)

@@ -4,19 +4,18 @@ class ModuleTaskSync
   READ_ONLY_MESSAGE = 'This learning module task belongs to a past or withdrawn enrolment.'.freeze
 
   def self.from_task!(source, submitted_at: nil)
-    return if Thread.current[:module_task_sync_active]
-    return unless source.shared_task || source.module_source?
+    return unless source.module_task || source.module_source?
     return if source.historical_module_task?
 
     return if LOCAL_DEADLINE_STATUSES.include?(source.status.to_s) && source.submission_date.blank?
 
-    shared = source.shared_task || Task.find(source.id)
-    with_sync_lock(shared) do
+    shared = source.module_task || Task.find(source.id)
+    shared.with_lock do
       shared_status = LOCAL_DEADLINE_STATUSES.include?(source.status.to_s) ? TaskStatus.ready_for_feedback : source.task_status
       unless source.module_source?
         shared.submission_date = source.submission_date unless awaiting_feedback_for_existing_submission?(shared, shared_status)
         shared.assign_attributes(source.slice(*PROGRESS_FIELDS).merge(task_status: shared_status))
-        shared.save!(validate: false)
+        persist_progress!(shared)
       end
 
       capture_inactive!(shared)
@@ -26,17 +25,25 @@ class ModuleTaskSync
     end
   end
 
-  # Mirrored saves must not publish the mark back or award the skills a second time.
-  def self.with_sync_lock(shared, &)
-    previous = Thread.current[:module_task_sync_active]
-    Thread.current[:module_task_sync_active] = true
-    shared.with_lock(&)
-  ensure
-    Thread.current[:module_task_sync_active] = previous
-  end
-  private_class_method :with_sync_lock
+  # Only the initiating task publishes progress and endorses skills. Keep the
+  # local effects of a status change on each freshly loaded mirror.
+  def self.persist_progress!(task)
+    return unless task.has_changes_to_save?
 
-  # Called under the shared task lock before its evidence changes. A closed placement
+    status_changed = task.will_save_change_to_task_status_id?
+    task.set_discuss_timeout_tracking if status_changed
+    changes = task.changes_to_save.transform_values(&:last)
+    written = task.update_columns(changes.merge(updated_at: Time.current)) # rubocop:disable Rails/SkipsModelValidations
+    raise ActiveRecord::RecordNotSaved.new('Could not save module progress', task) unless written
+
+    return unless status_changed
+
+    task.update_task_stats unless task.module_source?
+    ActiveRecord.after_all_transactions_commit { task.broadcast_status_change }
+  end
+  private_class_method :persist_progress!
+
+  # Called under the module task lock before its evidence changes. A closed placement
   # only needs its own copy once the shared work diverges, even if it had no claims.
   def self.capture_inactive!(shared)
     live_projects = Project.active_for_modules.where(user_id: shared.project.user_id)
@@ -61,14 +68,14 @@ class ModuleTaskSync
   end
 
   def self.resume_frozen_tasks!(tasks)
-    tasks.where.not(shared_task_id: nil).where.not(module_progress_frozen_at: nil).find_each do |task|
+    tasks.where.not(module_task_id: nil).where.not(module_progress_frozen_at: nil).find_each do |task|
       resume!(task)
     end
   end
 
   def self.resume!(task)
-    shared = task.shared_task
-    with_sync_lock(shared) do
+    shared = task.module_task
+    shared.with_lock do
       task.lock!
       next unless task.module_progress_frozen_at && task.project.module_progress_active?
 
@@ -86,7 +93,7 @@ class ModuleTaskSync
       task.task_status = status_for(task, shared.task_status)
     end
     task.assign_attributes(shared.slice(*PROGRESS_FIELDS))
-    task.save!(validate: false)
+    persist_progress!(task)
   end
   private_class_method :apply_progress!
 

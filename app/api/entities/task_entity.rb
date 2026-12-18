@@ -7,7 +7,7 @@ module Entities
     expose :id
     expose :project_id, unless: :in_project, expose_nil: false
     expose :task_definition_id
-    expose :shared_task_id, as: :module_task_id, expose_nil: false
+    expose :module_task_id, expose_nil: false
 
     expose :status
 

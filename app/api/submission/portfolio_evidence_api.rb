@@ -252,7 +252,7 @@ module Submission
       assessment = OverseerAssessment
                    .where(submission_history_id: task.related_submission_histories.select(:id))
                    .find(params[:oa_id])
-      assessment_task = task.shared_task_id.present? ? task : assessment.task
+      assessment_task = task.module_task_id.present? ? task : assessment.task
       test_submission = task.module_source? &&
                         authorise_module_test_project?(current_user, project, :reprocess_submission) &&
                         !project.module_student?(current_user)

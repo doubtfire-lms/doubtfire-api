@@ -2219,7 +2219,7 @@ class Unit < ApplicationRecord
   # Match a run once on the stored task before attributing its status comment to a teaching unit.
   # Matching independently in each unit could classify another tutor's manual change as automated.
   def overseer_status_comment_ids
-    work_ids = tasks.select('COALESCE(tasks.shared_task_id, tasks.id)')
+    work_ids = tasks.select('COALESCE(tasks.module_task_id, tasks.id)')
     assessments = OverseerAssessment.where(task_id: work_ids).where.not(result_task_status: nil)
     runs_by_task = assessments.order(:created_at, :id).pluck(:task_id, :result_task_status, :created_at).group_by(&:first)
     matches = Set.new
@@ -3070,8 +3070,8 @@ class Unit < ApplicationRecord
               joins(:task_status).
               joins("LEFT OUTER JOIN (#{tutorial_enrolment_subquery}) as sq ON sq.project_id = projects.id AND (sq.tutorial_stream_id = task_definitions.tutorial_stream_id OR sq.tutorial_stream_id IS NULL)").
               joins("LEFT JOIN unit_roles task_tutor_roles ON task_tutor_roles.id = COALESCE(sq.unit_role_id, #{main_convenor_id.to_i})").
-              joins("LEFT JOIN comment_read_cursors crc ON crc.task_id = COALESCE(tasks.shared_task_id, tasks.id) AND crc.user_id = #{user.id.to_i}").
-              joins('LEFT JOIN comment_read_cursors tutor_crc ON tutor_crc.task_id = COALESCE(tasks.shared_task_id, tasks.id) ' \
+              joins("LEFT JOIN comment_read_cursors crc ON crc.task_id = COALESCE(tasks.module_task_id, tasks.id) AND crc.user_id = #{user.id.to_i}").
+              joins('LEFT JOIN comment_read_cursors tutor_crc ON tutor_crc.task_id = COALESCE(tasks.module_task_id, tasks.id) ' \
                     'AND tutor_crc.user_id = task_tutor_roles.user_id').
               joins("LEFT JOIN task_comments ON #{staff_inbox_comment_condition('task_comments')}").
               joins("LEFT JOIN task_pins ON task_pins.task_id = tasks.id AND task_pins.user_id = #{user.id}").
@@ -3459,7 +3459,7 @@ class Unit < ApplicationRecord
   def tutor_assessment_csv
     # Module progress mirrors times_assessed, but only the teaching task that was marked records the engagement.
     local_assessments = TaskEngagement.staff_assessments.where('task_engagements.task_id = tasks.id').select('COUNT(*)')
-    total = "SUM(CASE WHEN tasks.shared_task_id IS NULL THEN tasks.times_assessed ELSE (#{local_assessments.to_sql}) END)"
+    total = "SUM(CASE WHEN tasks.module_task_id IS NULL THEN tasks.times_assessed ELSE (#{local_assessments.to_sql}) END)"
 
     CSV.generate() do |csv|
       csv << [
@@ -3470,7 +3470,7 @@ class Unit < ApplicationRecord
 
       tasks
         .joins(:task_definition, project: [{ tutorial_enrolments: { tutorial: { unit_role: :user } } }])
-        .where('tasks.shared_task_id IS NULL OR tutorials.tutorial_stream_id IS NULL OR tutorials.tutorial_stream_id = task_definitions.tutorial_stream_id')
+        .where('tasks.module_task_id IS NULL OR tutorials.tutorial_stream_id IS NULL OR tutorials.tutorial_stream_id = task_definitions.tutorial_stream_id')
         .select('users.username', 'users.first_name', 'users.last_name', "#{total} AS total")
         .group('users.username', 'users.first_name', 'users.last_name')
         .each do |r|

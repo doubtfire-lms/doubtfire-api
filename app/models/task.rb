@@ -135,16 +135,16 @@ class Task < ApplicationRecord
 
   # Delete action - before dependent association
   before_destroy :preserve_module_progress, prepend: true
-  before_destroy :delete_associated_files, unless: :shared_task
+  before_destroy :delete_associated_files, unless: :module_task
 
   # Model associations
   belongs_to :task_definition, optional: false       # Foreign key
   belongs_to :project, optional: false               # Foreign key
   belongs_to :task_status, optional: false           # Foreign key
   belongs_to :group_submission, optional: true
-  belongs_to :shared_task, class_name: 'Task', optional: true, inverse_of: :module_placements
-  has_many :module_placements, class_name: 'Task', foreign_key: :shared_task_id,
-           inverse_of: :shared_task, dependent: :restrict_with_error
+  belongs_to :module_task, class_name: 'Task', optional: true, inverse_of: :module_placements
+  has_many :module_placements, class_name: 'Task', foreign_key: :module_task_id,
+           inverse_of: :module_task, dependent: :restrict_with_error
 
   has_one :unit, through: :project
   has_one :moderated_task, dependent: :destroy
@@ -173,9 +173,9 @@ class Task < ApplicationRecord
   delegate :update_task_stats, to: :project
 
   before_save :set_discuss_timeout_tracking, if: :will_save_change_to_task_status_id?
-  before_validation :attach_shared_task, if: -> { shared_task_id.nil? && task_definition&.module_task_definition_id.present? && project.present? }
+  before_validation :attach_module_task, if: -> { module_task_id.nil? && task_definition&.module_task_definition_id.present? && project.present? }
   after_update :update_task_stats, if: -> { saved_change_to_task_status_id? && !module_source? }
-  after_update :sync_shared_task, if: :shared_task_state_changed?
+  after_update :sync_module_task, if: :module_task_state_changed?
   after_update :endorse_skill_evidence_on_completion, if: :saved_change_to_task_status_id?
   after_commit :broadcast_status_change, on: :update, if: :saved_change_to_task_status_id?
 
@@ -186,8 +186,8 @@ class Task < ApplicationRecord
 
   validate :extensions_must_end_with_due_date, if: -> { has_requested_extension? && !unit.allow_flexible_dates }
 
-  validate :shared_task_matches_source, if: :will_save_change_to_shared_task_id?
-  validate :preserve_historical_module_progress, if: :shared_task_id?
+  validate :module_task_matches_source, if: :module_task_link_changed?
+  validate :preserve_historical_module_progress, if: :module_task_id?
 
   validate :prevent_complete_if_assess_in_portfolio_only
   validate :prevent_complete_if_requires_discussion
@@ -214,7 +214,7 @@ class Task < ApplicationRecord
     shared
   end
 
-  def attach_shared_task
+  def attach_module_task
     unless project.module_progress_active?
       errors.add(:base, ModuleTaskSync::READ_ONLY_MESSAGE)
       return
@@ -222,11 +222,11 @@ class Task < ApplicationRecord
 
     shared = Task.for_module_student!(task_definition.module_task_definition, student, except_project_id: project_id)
     shared.lock! if new_record?
-    initialize_from_shared_task(shared)
+    initialize_from_module_task(shared)
   end
 
-  def initialize_from_shared_task(shared)
-    self.shared_task = shared
+  def initialize_from_module_task(shared)
+    self.module_task = shared
     return unless new_record?
 
     self.submission_date = shared.submission_date
@@ -245,20 +245,33 @@ class Task < ApplicationRecord
     end
   end
 
-  def shared_task_matches_source
-    definition = task_definition&.module_task_definition
-    return if definition && shared_task&.task_definition_id == definition.id && shared_task.student == student
+  def module_task_link_changed?
+    return true if will_save_change_to_module_task_id?
 
-    errors.add(:shared_task, 'must belong to this student and the source task definition')
+    module_task_id? && (will_save_change_to_task_definition_id? || will_save_change_to_project_id?)
   end
 
-  def shared_task_state_changed?
+  def module_task_matches_source
+    if module_task_id == id || module_task&.module_task_id? || (persisted? && module_placements.exists?)
+      errors.add(:module_task, 'must link directly to a learning module task')
+      return
+    end
+
+    definition = task_definition&.module_task_definition
+    return if definition&.module_source? && module_task&.task_definition_id == definition.id &&
+              module_task.project&.unit_id == definition.unit_id && module_task.project.user_id == project&.user_id &&
+              project.unit_id == task_definition.unit_id && !unit.learning_module?
+
+    errors.add(:module_task, 'must belong to this student and the source task definition')
+  end
+
+  def module_task_state_changed?
     module_work? && (@submitted_at_for_module_sync.present? || saved_change_to_task_status_id? || saved_change_to_submission_date? ||
       saved_change_to_completion_date? || saved_change_to_quality_pts? ||
       saved_change_to_assessment_date? || saved_change_to_times_assessed?)
   end
 
-  def sync_shared_task
+  def sync_module_task
     ModuleTaskSync.from_task!(self, submitted_at: @submitted_at_for_module_sync)
   end
 
@@ -270,15 +283,15 @@ class Task < ApplicationRecord
   end
 
   def shared_work_task
-    shared_task || self
+    module_task || self
   end
 
   def module_work?
-    shared_task_id.present? || module_source?
+    module_task_id.present? || module_source?
   end
 
   def historical_module_task?
-    shared_task_id? && (module_progress_frozen_at? || !project.module_progress_active?)
+    module_task_id? && (module_progress_frozen_at? || !project.module_progress_active?)
   end
 
   def preserve_historical_module_progress
@@ -299,7 +312,7 @@ class Task < ApplicationRecord
   end
 
   def skill_evidence_owner_id
-    module_progress_frozen_at? ? id : shared_task_id || id
+    module_progress_frozen_at? ? id : module_task_id || id
   end
 
   def related_test_attempts
@@ -311,7 +324,7 @@ class Task < ApplicationRecord
   end
 
   def prevent_complete_if_assess_in_portfolio_only
-    return if new_record? && shared_task&.task_status == TaskStatus.complete
+    return if new_record? && module_task&.task_status == TaskStatus.complete
 
     if task_definition&.assess_in_portfolio_only && task_status == TaskStatus.complete
       errors.add(:task_status, "cannot be 'complete' if task is to be assessed in portfolio only")
@@ -319,7 +332,7 @@ class Task < ApplicationRecord
   end
 
   def prevent_complete_if_requires_discussion
-    return if new_record? && shared_task&.task_status == TaskStatus.complete
+    return if new_record? && module_task&.task_status == TaskStatus.complete
 
     if task_definition&.requires_discussion && task_status == TaskStatus.complete &&
        !has_discussed_in_class_comment? && !discussion_confirmed_for_transition
@@ -329,7 +342,7 @@ class Task < ApplicationRecord
 
   def require_verified_skill_claims(target = task_status)
     return true unless [TaskStatus.discuss, TaskStatus.complete].include?(target)
-    return true if @applying_batch_feedback || @applying_overseer_status || (new_record? && shared_task_id?)
+    return true if @applying_batch_feedback || @applying_overseer_status || (new_record? && module_task_id?)
     return true unless effective_skill_evidences.current.unverified.exists?
 
     errors.add(:base, 'You must review the student-selected skills first.')
@@ -357,7 +370,7 @@ class Task < ApplicationRecord
   end
 
   def must_have_quality_pts
-    return if new_record? && shared_task && quality_pts == shared_task.quality_pts
+    return if new_record? && module_task && quality_pts == module_task.quality_pts
 
     if quality_pts.nil? || quality_pts < -1 || quality_pts > task_definition.max_quality_pts
       errors.add(:quality_pts, "must be between 0 and #{task_definition.max_quality_pts}")
@@ -377,7 +390,7 @@ class Task < ApplicationRecord
   end
 
   def all_comments
-    return shared_task.comments if shared_task
+    return module_task.comments if module_task
 
     if group_submission.nil?
       comments
@@ -388,9 +401,9 @@ class Task < ApplicationRecord
 
   # Shared feedback is visible across units, but only counts as activity where it was posted.
   def local_comments
-    return comments unless shared_task_id?
+    return comments unless module_task_id?
 
-    TaskComment.where(task_id: shared_task_id, commentable: self)
+    TaskComment.where(task_id: module_task_id, commentable: self)
   end
 
   def mark_comments_as_read(user, comments)
@@ -476,7 +489,7 @@ class Task < ApplicationRecord
   end
 
   def folder_exists_in_new?
-    if shared_task || module_source?
+    if module_task || module_source?
       queue_directories = [FileHelper.student_work_dir(:new)]
       queue_directories.concat(Dir.glob(File.join(FileHelper.student_work_dir(:in_process), 'pid_*')))
       (shared_work_task.module_placements.ids + [shared_work_task.id]).any? do |task_id|
@@ -490,7 +503,7 @@ class Task < ApplicationRecord
   end
 
   def folder_exists_in_process?
-    if shared_task
+    if module_task
       File.directory?(student_work_dir(:in_process, false))
     elsif group_task? && group_submission
       File.exist? File.join(FileHelper.student_work_dir(:in_process), group_submission.submitter_task.id.to_s)
@@ -607,10 +620,10 @@ class Task < ApplicationRecord
 
   # Add a scorm extension to the task
   def grant_scorm_extension(by_user)
-    if shared_task
-      return shared_task.with_lock do
-        shared_task.scorm_extensions = effective_scorm_extensions + task_definition.scorm_attempt_limit
-        shared_task.save!(validate: false)
+    if module_task
+      return module_task.with_lock do
+        module_task.scorm_extensions = effective_scorm_extensions + task_definition.scorm_attempt_limit
+        module_task.save!(validate: false)
       end
     end
 
@@ -852,7 +865,7 @@ class Task < ApplicationRecord
   end
 
   def related_submission_histories
-    return shared_task.submission_histories if shared_task
+    return module_task.submission_histories if module_task
 
     return submission_histories unless group_submission
 
@@ -886,7 +899,7 @@ class Task < ApplicationRecord
       return false
     end
 
-    if shared_task_id? && !role.in?(%i[tutor admin]) &&
+    if module_task_id? && !role.in?(%i[tutor admin]) &&
        [TaskStatus.ready_for_feedback, TaskStatus.assess_in_portfolio].include?(status) &&
        (opening_error = submission_not_open_error)
       errors.add(:task_status, opening_error)
@@ -929,16 +942,16 @@ class Task < ApplicationRecord
     group.create_submission self, '', group.projects.map { |proj| { project: proj, pct: 100 / group.projects.count } }
   end
 
-  def trigger_transition(trigger: '', by_user: nil, group_transition: false, quality: 1, recursive_fix: false,
-                         check_feedback: false, system_transition: false, test_submission: false)
-    if module_work? && Thread.current[:shared_task_transition_lock] != shared_work_task.id
-      return with_shared_task_transition_lock do
-        trigger_transition(trigger: trigger, by_user: by_user, group_transition: group_transition,
-                           quality: quality, recursive_fix: recursive_fix, check_feedback: check_feedback,
-                           system_transition: system_transition, test_submission: test_submission)
-      end
-    end
+  def trigger_transition(...)
+    with_module_task_lock { perform_transition(...) }
+  end
 
+  def trigger_assessment_transition(...)
+    with_assessment_lock { perform_transition(...) || raise(ActiveRecord::Rollback) }
+  end
+
+  def perform_transition(trigger: '', by_user: nil, group_transition: false, quality: 1, recursive_fix: false,
+                         check_feedback: false, system_transition: false, test_submission: false)
     #
     # Ensure that assessor is allowed to update the task in the indicated way
     #
@@ -966,7 +979,7 @@ class Task < ApplicationRecord
       return nil
     when TaskStatus.ready_for_feedback
       # A staff status change without a new submission requeues the student's existing work.
-      return reuse_existing_submission_for_feedback(by_user) if reuse_skill_submission?(role)
+      return requeue_submission(by_user) if reuse_skill_submission?(role)
 
       submit(by_user, test_submission: test_submission)
     when TaskStatus.assess_in_portfolio
@@ -1018,7 +1031,7 @@ class Task < ApplicationRecord
           end
         end
 
-        lc = shared_task ? all_comments.last : comments.last
+        lc = module_task ? all_comments.last : comments.last
         # Prevent duplicate status comments during feedback
         unless lc && lc.user == by_user && lc.comment == status.name && (lc.content_type != 'status' || lc.task_status == status)
           assess status, by_user, Time.zone.now, recursive_fix
@@ -1036,6 +1049,7 @@ class Task < ApplicationRecord
 
     true
   end
+  private :perform_transition
 
   def transition_role_for(by_user, system_transition)
     return role_for(by_user) if module_source?
@@ -1052,29 +1066,26 @@ class Task < ApplicationRecord
     ensured_group_submission.propagate_transition self, trigger, by_user, quality
   end
 
-  def with_shared_task_transition_lock
-    previous_lock = Thread.current[:shared_task_transition_lock]
-    shared_work_task.with_lock do
-      Thread.current[:shared_task_transition_lock] = shared_work_task.id
-      yield
-    ensure
-      Thread.current[:shared_task_transition_lock] = previous_lock
-    end
+  def with_module_task_lock(&)
+    return yield unless module_work?
+
+    shared_work_task.with_lock(&)
   end
+  private :with_module_task_lock
 
   # Reviews and marks must serialise with uploads through any placement.
   def with_assessment_lock(&)
-    return with_lock(&) unless shared_task_id?
+    return with_lock(&) unless module_task_id?
 
-    with_shared_task_transition_lock do
+    module_task.with_lock do
       lock!
       yield
     end
   end
 
   def shared_submission_already_assessed?
-    shared_task &&
-      shared_task.task_submissions.order(:submission_time, :id).last&.assessment_time.present? &&
+    module_task &&
+      module_task.task_submissions.order(:submission_time, :id).last&.assessment_time.present? &&
       [TaskStatus.ready_for_feedback, TaskStatus.time_exceeded, TaskStatus.assess_in_portfolio].include?(task_status)
   end
 
@@ -1082,7 +1093,7 @@ class Task < ApplicationRecord
   def apply_overseer_status!(status)
     with_assessment_lock do
       # An assessment queued before closure can finish on the shared work.
-      next shared_task.apply_overseer_status!(status) if historical_module_task?
+      next module_task.apply_overseer_status!(status) if historical_module_task?
 
       @applying_overseer_status = true
       update!(task_status: status)
@@ -1097,7 +1108,7 @@ class Task < ApplicationRecord
       status_changed = task_status != status
       if status_changed
         @applying_batch_feedback = true
-        changed = trigger_transition(trigger: status.status_key.to_s, by_user: by_user, quality: quality)
+        changed = perform_transition(trigger: status.status_key.to_s, by_user: by_user, quality: quality)
         unless changed && task_status == status
           raise errors.full_messages.to_sentence.presence || "Unable to update task status to '#{status.name}'."
         end
@@ -1114,13 +1125,15 @@ class Task < ApplicationRecord
   end
 
   def reuse_existing_submission_for_feedback(by_user)
-    if shared_task && Thread.current[:shared_task_transition_lock] != shared_task_id
-      return with_shared_task_transition_lock do
-        reload
-        reuse_existing_submission_for_feedback(by_user)
-      end
-    end
+    return requeue_submission(by_user) unless module_task
 
+    module_task.with_lock do
+      reload
+      requeue_submission(by_user)
+    end
+  end
+
+  def requeue_submission(by_user)
     related_tasks = group_submission ? group_submission.tasks.to_a : [self]
     eligible = related_tasks.all? do |task|
       role = task.role_for(by_user)
@@ -1132,7 +1145,7 @@ class Task < ApplicationRecord
     return nil unless eligible
 
     Task.transaction do
-      if shared_task
+      if module_task
         previous_submission = submission_records.order(:submission_time, :id).last
         if previous_submission.nil? || previous_submission.assessment_time.present?
           submission_records.create!(
@@ -1150,6 +1163,7 @@ class Task < ApplicationRecord
 
     true
   end
+  private :requeue_submission
 
   def has_discussed_in_class_comment?
     all_comments.where(content_type: 'discussed_in_class').exists?
@@ -1317,7 +1331,7 @@ class Task < ApplicationRecord
       # Create or update the submission depending on whether one was made
       if submission.nil?
         submission_attributes[:submission_time] = assess_date
-        submission_attributes[:source_unit] = unit if shared_task
+        submission_attributes[:source_unit] = unit if module_task
         submission = submission_records.create!(submission_attributes)
       else
         # we have an existing submission
@@ -1328,7 +1342,7 @@ class Task < ApplicationRecord
         else
           # it was assessed... so lets create a new assessment
           submission_attributes[:submission_time] = submission.submission_time
-          submission_attributes[:source_unit] = submission.source_unit if shared_task
+          submission_attributes[:source_unit] = submission.source_unit if module_task
           submission = submission_records.create!(submission_attributes)
         end
       end
@@ -1364,7 +1378,7 @@ class Task < ApplicationRecord
     add_status_comment(by_user, TaskStatus.ready_for_feedback)
 
     # If it is submitted before the due date, or student has already made a submission before the due date
-    if shared_task
+    if module_task
       self.task_status = ModuleTaskSync.submission_status_for(self) unless ready_for_feedback?
       add_status_comment(tutor, task_status) unless ready_for_feedback?
     elsif feedback_available?(submission_date)
@@ -1422,7 +1436,7 @@ class Task < ApplicationRecord
         raise SkillEvidence::InvalidClaim, 'The checklist does not match the current submission. Review the latest skills and try again.'
       end
 
-      ModuleTaskSync.capture_inactive!(shared_task) if shared_task
+      ModuleTaskSync.capture_inactive!(module_task) if module_task
       verified_at = Time.current
       pending.each do |claim|
         claim.update!(verified_by: reviewer, verified_at: verified_at) unless claim.verified_by_id && claim.verified_at
@@ -1446,7 +1460,7 @@ class Task < ApplicationRecord
     snapshot = mappings.transform_values { |level| { skill_level: level } }.merge(claims)
 
     SkillEvidence.transaction do
-      ModuleTaskSync.capture_inactive!(shared_task) if shared_task
+      ModuleTaskSync.capture_inactive!(module_task) if module_task
       evidence_rows = effective_skill_evidences
       previous = evidence_rows.where(superseded_at: nil).to_a
       previous_claims = previous.select { |row| row.archived_at.nil? && row.justification.present? }.index_by(&:skill_level_id)
@@ -1455,7 +1469,7 @@ class Task < ApplicationRecord
 
       previous.each { |evidence| evidence.update!(superseded_at: submitted_at) }
       # Resubmitting while awaiting feedback can leave the status unchanged.
-      if claims.any? || previous_claims.any? || (shared_task_id? && (snapshot.any? || previous.any?))
+      if claims.any? || previous_claims.any? || (module_task_id? && (snapshot.any? || previous.any?))
         ActiveRecord.after_all_transactions_commit { broadcast_group_event('skill_claims_changed') }
       end
       next if snapshot.empty?
@@ -1476,8 +1490,7 @@ class Task < ApplicationRecord
   end
 
   def endorse_skill_evidence_on_completion
-    # The initiating mark owns the award. Mirrored status updates share its rows.
-    return if Thread.current[:module_task_sync_active] || task_status_id != TaskStatus.complete.id
+    return unless task_status_id == TaskStatus.complete.id
 
     # Overseer changes the status without updating the date of the last manual mark.
     endorsed_at = @applying_overseer_status ? Time.current : (assessment_date || Time.current)
@@ -1492,7 +1505,7 @@ class Task < ApplicationRecord
     @submitted_at_for_module_sync = submit_date
     save!
     TaskEngagement.create!(task: self, engagement_time: Time.zone.now, engagement: task_status.name)
-    return submission_records.create!(submission_time: submit_date, source_unit: unit) if shared_task
+    return submission_records.create!(submission_time: submit_date, source_unit: unit) if module_task
 
     submission = submission_records.order(:submission_time).reverse_order.first
     if submission&.submission_time && submit_date < submission.submission_time + 1.hour && submission.assessor.nil?
@@ -1568,7 +1581,7 @@ class Task < ApplicationRecord
 
   # Group members share comments, unread counts and the submission PDF
   def broadcast_group_event(event)
-    tasks = if shared_task || module_source?
+    tasks = if module_task || module_source?
               [shared_work_task, *shared_work_task.module_placements]
             elsif group_task? && group_submission
               group_submission.tasks
@@ -1897,8 +1910,8 @@ class Task < ApplicationRecord
     # Zip new submission and store in done files (will remove from_dir) - ensure trailing /
     from_dir = File.join(source_folder, id.to_s) + "/"
     if Dir.exist?(from_dir)
-      # Keep the shared task busy while compression removes the queued files.
-      FileUtils.mkdir_p(in_process_dir) if shared_task || module_source?
+      # Keep the module task busy while compression removes the queued files.
+      FileUtils.mkdir_p(in_process_dir) if module_task || module_source?
       # save new files in done folder
       unless compress_new_to_done(task_dir: from_dir)
         logger.error "Error processing task #{log_details} - failed to compress new files"
@@ -2244,13 +2257,11 @@ class Task < ApplicationRecord
   #
   # The student has uploaded new work...
   #
-  def create_submission_and_trigger_state_change(user, propagate = true, contributions = nil, trigger = 'ready_for_feedback', initial_task = nil,
-                                                 test_submission: false)
-    if module_work? && Thread.current[:shared_task_transition_lock] != shared_work_task.id
-      return with_shared_task_transition_lock do
-        create_submission_and_trigger_state_change(user, propagate, contributions, trigger, initial_task, test_submission: test_submission)
-      end
-    end
+  def create_submission_and_trigger_state_change(...)
+    with_module_task_lock { perform_submission(...) }
+  end
+
+  def perform_submission(user, propagate = true, contributions = nil, trigger = 'ready_for_feedback', initial_task = nil, test_submission: false)
     raise SkillEvidence::InvalidClaim, ModuleTaskSync::READ_ONLY_MESSAGE if historical_module_task?
 
     if group_task? && propagate
@@ -2279,7 +2290,7 @@ class Task < ApplicationRecord
         end
 
         # The upload already visits each group member, so do not propagate the transition again.
-        transitioned = trigger_transition(trigger: trigger, by_user: user, group_transition: group_task?, test_submission: test_submission)
+        transitioned = perform_transition(trigger: trigger, by_user: user, group_transition: group_task?, test_submission: test_submission)
         if !transitioned && !test_submission && student_skill_task?
           raise SkillEvidence::InvalidClaim, 'This task does not allow a new submission.'
         end
@@ -2291,6 +2302,7 @@ class Task < ApplicationRecord
       save!
     end
   end
+  private :perform_submission
 
   def invalidate_submission_similarities
     task_ids = [id]
@@ -2320,7 +2332,7 @@ class Task < ApplicationRecord
     end
 
     submission_lock_target.with_lock do
-    lock_module_placement_for_submission!(current_user, ui) if shared_task
+    lock_module_placement_for_submission!(current_user, ui) if module_task
 
     if trigger == 'reupload_evidence' && (!submitted_status? || (file_uploaded_at.nil? && !has_pdf))
       ui.error!({ 'error' => 'There is no submitted work to replace.' }, 409)
@@ -2387,7 +2399,7 @@ class Task < ApplicationRecord
 
     # Record the student's comment before the status change, in the same transaction as the submission.
     yield if block_given?
-    create_submission_and_trigger_state_change(current_user, true, contributions, trigger, test_submission: test_submission)
+    perform_submission(current_user, true, contributions, trigger, test_submission: test_submission)
 
     #
     # Create student submission folder (<tmpdir>/doubtfire/new/<id>)
@@ -2433,7 +2445,7 @@ class Task < ApplicationRecord
     logger.info "Submission accepted! Status for task #{id} is now #{trigger}"
 
     # Trigger processing of new submission - async
-    if shared_task || module_source?
+    if module_task || module_source?
       ActiveRecord.after_all_transactions_commit do
         AcceptSubmissionJob.perform_async(id, current_user.id, accepted_tii_eula, test_submission)
       end
@@ -2444,7 +2456,7 @@ class Task < ApplicationRecord
   end
 
   def submission_lock_target
-    shared_task || (group_task? ? group : self)
+    module_task || (group_task? ? group : self)
   end
 
   def lock_module_placement_for_submission!(current_user, ui)
@@ -2572,7 +2584,7 @@ class Task < ApplicationRecord
   end
 
   def archive_submission
-    FileUtils.rm_f(final_pdf_path) if !shared_task && has_pdf
+    FileUtils.rm_f(final_pdf_path) if !module_task && has_pdf
   end
 
   def overseer_enabled?
@@ -2601,7 +2613,7 @@ class Task < ApplicationRecord
   def endorse_base_skills!(endorsed_at, skill_ids: nil)
     if @applying_batch_feedback && !effective_skill_evidences.exists?
       # Only use today's module mappings if the batch mark is the first record of work.
-      return if shared_task_id? && !saved_change_to_submission_date?(from: nil)
+      return if module_task_id? && !saved_change_to_submission_date?(from: nil)
 
       record_skill_evidence!(submission_date)
     end

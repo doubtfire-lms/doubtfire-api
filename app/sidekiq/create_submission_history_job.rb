@@ -17,7 +17,7 @@ class CreateSubmissionHistoryJob
     assessment = OverseerAssessment.create_for(history, test_submission, task: task)
     return if assessment.nil?
 
-    module_assessment = task.shared_task_id? || task.module_source?
+    module_assessment = task.module_task_id? || task.module_source?
     assessment.update!(student_notified_at: Time.current) if test_submission
     result = assessment.send_to_overseer(test_submission: test_submission, task: task)
     assessment.update!(status: :failed) if module_assessment && result.is_a?(Hash) && result[:error].present?

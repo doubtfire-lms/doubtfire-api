@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_15_054211) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
   create_table "activity_types", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "abbreviation", null: false
@@ -1003,12 +1003,12 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_15_054211) do
     t.datetime "moved_to_discuss_at"
     t.datetime "notified_discuss_warning_at"
     t.datetime "notified_discuss_expiry_at"
-    t.bigint "shared_task_id"
+    t.bigint "module_task_id"
     t.datetime "module_progress_frozen_at"
     t.index ["group_submission_id"], name: "index_tasks_on_group_submission_id"
+    t.index ["module_task_id", "project_id"], name: "index_tasks_on_module_task_id_and_project_id", unique: true
     t.index ["project_id", "task_definition_id"], name: "tasks_uniq_proj_task_def", unique: true
     t.index ["project_id"], name: "index_tasks_on_project_id"
-    t.index ["shared_task_id", "project_id"], name: "index_tasks_on_shared_task_id_and_project_id", unique: true
     t.index ["task_definition_id"], name: "index_tasks_on_task_definition_id"
     t.index ["task_status_id", "moved_to_discuss_at"], name: "index_tasks_on_task_status_id_and_moved_to_discuss_at"
     t.index ["task_status_id", "notified_discuss_expiry_at"], name: "index_tasks_on_task_status_id_and_notified_discuss_expiry_at"

@@ -8,7 +8,7 @@ module ScormHelpers
       error!({ error: 'Open this task in a teaching unit to manage the knowledge check.' }, 403)
     end
 
-    # Check access before creating a placement or its shared task.
+    # Check access before creating a placement or its module task.
     task = project.tasks.find_or_initialize_by(task_definition: definition)
     unless authorise?(current_user, task, action, task.method(:specific_permission_hash))
       error!({ error: 'Not authorised to perform this knowledge check action' }, 403)
