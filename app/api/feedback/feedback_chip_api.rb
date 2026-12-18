@@ -17,8 +17,8 @@ module Feedback
       requires :context_id, type: Integer, desc: 'The ID of the context'
     end
     get '/:context_type_plural/:context_id/feedback_chips' do
-      context_type = params[:context_type_plural].singularize.camelize
-      context_model = context_type.classify.constantize.find(params[:context_id])
+      context_class = params[:context_type_plural] == 'units' ? Unit : TaskDefinition
+      context_model = context_class.find(params[:context_id])
 
       unless authorise? current_user, context_model, :get_feedback_chips
         error!({ error: 'You are not authorised to view feedback chips in this context.' }, 403)
@@ -152,19 +152,19 @@ module Feedback
 
     desc 'Download the feedback chips for a specific outcome' # change to specific context rather than outcome
     params do
-      requires :id, type: Integer, desc: 'The ID of the context'
+      requires :id, type: Integer, desc: 'The ID of the learning outcome'
       requires :context_type_plural, type: String, desc: 'The context - a unit or task_definition', values: %w[units task_definitions]
+      requires :context_id, type: Integer, desc: 'The ID of the context'
     end
     get '/:context_type_plural/:context_id/outcomes/:id/feedback_chips/csv' do
-      # find context model dynamically
-      context_type = params[:context_type_plural].singularize.camelize
-      context_model = context_type.classify.constantize.find(params[:context_id])
-      learning_outcome = LearningOutcome.find(params[:id])
+      context_class = params[:context_type_plural] == 'units' ? Unit : TaskDefinition
+      context_model = context_class.find(params[:context_id])
 
       unless authorise? current_user, context_model, :create_feedback_chips
         error!({ error: 'You are not authorised to download feedback chips in this context.' }, 403)
       end
 
+      learning_outcome = context_model.learning_outcomes.find(params[:id])
       title = learning_outcome.abbreviation
 
       content_type 'application/octet-stream'
@@ -182,8 +182,8 @@ module Feedback
     end
     get '/:context_type_plural/:context_id/feedback_chips/csv' do
       include_tlos = params[:includes_tlos] || false
-      context_type = params[:context_type_plural].singularize.camelize
-      context_model = context_type.classify.constantize.find(params[:context_id])
+      context_class = params[:context_type_plural] == 'units' ? Unit : TaskDefinition
+      context_model = context_class.find(params[:context_id])
 
       unless authorise? current_user, context_model, :create_feedback_chips
         error!({ error: 'You are not authorised to download feedback chips in this context.' }, 403)
@@ -210,10 +210,8 @@ module Feedback
       # check mime is correct before uploading
       ensure_csv!(params[:file][:tempfile])
 
-      context_type = params[:context_type_plural].singularize.camelize
-      context_model = context_type.classify.constantize.find(params[:context_id])
-
-      # find context model dynamically
+      context_class = params[:context_type_plural] == 'units' ? Unit : TaskDefinition
+      context_model = context_class.find(params[:context_id])
       learning_outcome = context_model.learning_outcomes.find(params[:id])
 
       unless authorise? current_user, learning_outcome, :upload_csv
@@ -234,8 +232,9 @@ module Feedback
       # check mime is correct before uploading
       ensure_csv!(params[:file][:tempfile])
 
-      context_type = params[:context_type_plural].singularize.camelize
-      context_model = context_type.classify.constantize.find(params[:context_id])
+      context_class = params[:context_type_plural] == 'units' ? Unit : TaskDefinition
+      context_model = context_class.find(params[:context_id])
+      context_type = context_class.name
 
       unless authorise? current_user, context_model, :create_feedback_chips
         error!({ error: "Not authorised to upload CSV of feedback chips for #{context_type}" }, 403)

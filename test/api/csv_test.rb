@@ -1285,6 +1285,13 @@ class CsvTest < ActiveSupport::TestCase
         unchanged_models: [ulos[1], tlos, other_ulos, other_tlos, glo].flatten
       },
       {
+        url: "/api/task_definitions/#{td.id}/outcomes/#{tlos[0].id}/feedback_chips/csv",
+        context: 'Direct - TLO1',
+        changed_models: [tlos[0]],
+        expected_count: 2,
+        unchanged_models: [ulos, tlos[1], other_ulos, other_tlos, glo].flatten
+      },
+      {
         # To Unit
         url: "/api/units/#{unit.id}/feedback_chips/csv",
         context: 'Unit - all',
@@ -1362,19 +1369,23 @@ class CsvTest < ActiveSupport::TestCase
       add_auth_header_for(user: user)
       to_test.each do |test|
         url = test[:url]
-        post url, file: upload_file_csv('test_files/feedback/unit_feedback_chip.csv')
-        assert_equal 403, last_response.status, "#{user.role.name} - #{url} - #{last_response.status}"
+        assert_no_difference 'Feedback::FeedbackChip.count' do
+          post url, file: upload_file_csv('test_files/feedback/unit_feedback_chip.csv')
+          assert_equal 403, last_response.status, "#{user.role.name} - #{url} - #{last_response.status}"
+        end
       end
     end
   end
 
-  def test_upload_global_feedback_chips
+  def test_global_feedback_chip_csv_access
     # Create things that could be updated
     glo = FactoryBot.create(:learning_outcome, abbreviation: 'GGG1', context_type: nil, context_id: nil)
     unit = FactoryBot.create(:unit, code: 'UNIT1', student_count: 1, inactive_student_count: 0, unenrolled_student_count: 0, part_enrolled_student_count: 0, task_count: 0, outcome_count: 0)
     ulo = FactoryBot.create(:learning_outcome, context_type: 'Unit', context_id: unit.id, abbreviation: 'ULO1')
     td = FactoryBot.create(:task_definition, unit: unit, abbreviation: 'P1', outcome_count: 0)
     tlo = FactoryBot.create(:learning_outcome, context_type: 'TaskDefinition', context_id: td.id, abbreviation: 'TLO1')
+    other_outcome = FactoryBot.create(:learning_outcome, context: unit, abbreviation: 'ULO2')
+    FactoryBot.create(:feedback_group_chip, learning_outcome_id: other_outcome.id)
 
     admin = FactoryBot.create(:user, :admin)
     tutor = FactoryBot.create(:user, :tutor)
@@ -1438,6 +1449,12 @@ class CsvTest < ActiveSupport::TestCase
           assert_equal 0, unchanged_model.feedback_chips.count, "Changes to #{context} affected #{unchanged_model.abbreviation}"
         end
 
+        get url
+        assert_equal 200, last_response.status
+        rows = CSV.parse(last_response.body, headers: true)
+        assert_equal expected_count, rows['learning_outcome_abbreviation'].count(glo.abbreviation)
+        assert(rows.all? { |row| row['unit_code'].blank? && row['task_abbreviation'].blank? })
+
         changed_models.each do |model|
           model.reload
           model.feedback_chips.destroy_all
@@ -1445,6 +1462,20 @@ class CsvTest < ActiveSupport::TestCase
 
         # Make sure we have deleted all new chips
         assert_equal total_chip_count, Feedback::FeedbackChip.count, "Chips not destroyed in - #{context}"
+      end
+    end
+
+    users_cant.each do |user|
+      add_auth_header_for(user: user)
+      to_test.each do |test|
+        url = test[:url]
+        get url
+        assert_equal 403, last_response.status, user.role.name
+
+        assert_no_difference 'Feedback::FeedbackChip.count' do
+          post url, file: upload_file_csv('test_files/feedback/unit_feedback_chip.csv')
+          assert_equal 403, last_response.status, user.role.name
+        end
       end
     end
   end
@@ -1507,7 +1538,7 @@ class CsvTest < ActiveSupport::TestCase
       add_auth_header_for(user: user)
       to_test.each do |test|
         url = test[:url]
-        post url, file: upload_file_csv('test_files/feedback/unit_feedback_chip.csv')
+        get url
         assert_equal 403, last_response.status, "#{user.role.name} - #{url} - #{last_response.status}"
       end
     end
