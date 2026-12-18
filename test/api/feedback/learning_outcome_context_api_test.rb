@@ -55,11 +55,11 @@ class LearningOutcomeContextApiTest < ActiveSupport::TestCase
 
     assert_no_difference 'LearningOutcome.count' do
       post_json path, abbreviation: 'LO1', short_description: 'Explain recursion'
-      assert_equal 400, last_response.status
+      assert_equal 404, last_response.status
     end
 
     get "#{path}/#{unit.learning_outcomes.first.id}/feedback_chips/csv"
-    assert_equal 400, last_response.status
+    assert_equal 404, last_response.status
   end
 
   def test_feedback_chip_csv_requires_an_outcome_in_the_requested_context
