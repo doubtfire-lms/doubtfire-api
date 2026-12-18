@@ -21,6 +21,8 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
   end
 
   setup do
+    @original_forgery_protection = NativeDownloadAuthorizationsController.allow_forgery_protection
+    NativeDownloadAuthorizationsController.allow_forgery_protection = true
     @original_caddy_secret = Doubtfire::Application.config.caddy_download_auth_secret
     @original_student_work_dir = Doubtfire::Application.config.student_work_dir
     @original_archive_dir = Doubtfire::Application.config.archive_dir
@@ -34,6 +36,7 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
   end
 
   teardown do
+    NativeDownloadAuthorizationsController.allow_forgery_protection = @original_forgery_protection
     Doubtfire::Application.config.caddy_download_auth_secret = @original_caddy_secret
     Doubtfire::Application.config.student_work_dir = @original_student_work_dir
     Doubtfire::Application.config.archive_dir = @original_archive_dir
@@ -317,6 +320,55 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
     assert_equal stylesheet, last_response.body
   end
 
+  def test_native_download_access_requires_a_csrf_token_for_the_same_path_and_session
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1, stream_count: 0)
+    user = unit.main_convenor_user
+    portfolio, files = native_downloads(unit, unit.task_definitions.first, user)
+    write_file(portfolio[:file_path], 'archive')
+    add_auth_header_for(user: user)
+
+    post portfolio[:access_path]
+    assert_equal 422, last_response.status
+    assert_nil response_cookie_line(portfolio[:cookie_name])
+
+    wrong_path_token = download_csrf_token(files)
+    post portfolio[:access_path], {}, 'HTTP_X_CSRF_TOKEN' => wrong_path_token
+    assert_equal 422, last_response.status
+    assert_nil response_cookie_line(portfolio[:cookie_name])
+
+    token = download_csrf_token(portfolio)
+    post portfolio[:access_path], {}, 'HTTP_X_CSRF_TOKEN' => token, 'HTTP_ORIGIN' => 'https://other.example'
+    assert_equal 422, last_response.status
+    assert_nil response_cookie_line(portfolio[:cookie_name])
+
+    clear_cookies
+    post portfolio[:access_path], {}, 'HTTP_X_CSRF_TOKEN' => token
+    assert_equal 422, last_response.status
+    assert_nil response_cookie_line(portfolio[:cookie_name])
+  ensure
+    unit&.destroy
+  end
+
+  def test_native_download_access_rejects_credentials_in_query_and_form_parameters
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1, stream_count: 0)
+    user = unit.main_convenor_user
+    download = native_downloads(unit, unit.task_definitions.first, user).first
+    write_file(download[:file_path], 'archive')
+    credentials = { username: user.username, auth_token: auth_token(user) }
+
+    get download[:access_path], credentials
+    assert_equal 401, last_response.status
+
+    add_auth_header_for(user: user)
+    token = download_csrf_token(download)
+    clear_auth_header
+    post download[:access_path], credentials, 'HTTP_X_CSRF_TOKEN' => token
+    assert_equal 401, last_response.status
+    assert_nil response_cookie_line(download[:cookie_name])
+  ensure
+    unit&.destroy
+  end
+
   def test_native_download_cookies_are_scoped_to_their_own_download
     unit = FactoryBot.create(:unit, with_students: false, task_count: 1, stream_count: 0)
     user = unit.main_convenor_user
@@ -328,7 +380,7 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
       clear_cookies
       clear_request_headers
       add_auth_header_for(user: user)
-      post download[:access_path]
+      request_download_access(download)
 
       assert_equal 204, last_response.status, "failed to issue #{download[:cookie_name]}"
       set_cookie = response_cookie_line(download[:cookie_name])
@@ -372,7 +424,7 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
     write_file(other_download[:file_path], 'archive')
 
     add_auth_header_for(user: user)
-    post download[:access_path]
+    request_download_access(download)
     encrypted_cookie = issued_cookie_value(download[:cookie_name])
     clear_auth_header
 
@@ -395,7 +447,7 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
       clear_cookies
       clear_request_headers
       add_auth_header_for(user: user)
-      post download[:access_path]
+      request_download_access(download)
 
       encrypted_cookie = issued_cookie_value(download[:cookie_name])
       clear_auth_header
@@ -424,7 +476,7 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
     write_file(download[:file_path], 'archive')
 
     add_auth_header_for(user: user)
-    post download[:access_path]
+    request_download_access(download)
     encrypted_cookie = issued_cookie_value(download[:cookie_name])
     clear_auth_header
 
@@ -440,6 +492,18 @@ class DownloadAuthorizationBoundaryTest < ActiveSupport::TestCase
   end
 
   private
+
+  def download_csrf_token(download)
+    get download[:access_path]
+    assert_equal 200, last_response.status
+    assert_includes last_response.headers['Cache-Control'], 'no-store'
+    assert_nil response_cookie_line(download[:cookie_name])
+    JSON.parse(last_response.body).fetch('csrf_token')
+  end
+
+  def request_download_access(download)
+    post download[:access_path], {}, 'HTTP_X_CSRF_TOKEN' => download_csrf_token(download)
+  end
 
   def request_internal_download(endpoint, original_uri, secret: CADDY_SECRET)
     header 'X-OnTrack-Download-Auth', secret
