@@ -12,7 +12,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_submission_upload_rejects_students_before_opening_without_approved_access
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.active_projects.first
     td = unit.task_definitions.first
     td.update!(submission_opens_on: Date.current + 7.days,
@@ -48,7 +48,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_submission_upload_allows_students_with_approved_early_access
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.active_projects.first
     td = unit.task_definitions.first
     td.update!(submission_opens_on: Date.current + 7.days,
@@ -68,7 +68,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_submission_upload_allows_staff_before_opening_without_approval
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.active_projects.first
     td = unit.task_definitions.first
     td.update!(submission_opens_on: Date.current + 7.days,
@@ -88,7 +88,7 @@ class TasksApiTest < ActiveSupport::TestCase
 
   def test_submission_upload_allows_students_when_opening_date_has_arrived_or_is_unset
     [nil, Date.current, Date.current - 1.day].each do |opens_on|
-      unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+      unit = FactoryBot.create(:unit, :single_student, task_count: 1)
       project = unit.active_projects.first
       td = unit.task_definitions.first
       td.update!(submission_opens_on: opens_on,
@@ -107,7 +107,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_staff_can_request_feedback_using_existing_submission
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     task_definition = unit.task_definitions.first
     task_definition.update!(upload_requirements: [{ 'key' => 'file0', 'name' => 'Work', 'type' => 'document' }])
     project = unit.active_projects.first
@@ -184,7 +184,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_submission_details_report_the_original_archive_independently_of_the_pdf
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.active_projects.first
     definition = unit.task_definitions.first
     path = "/api/projects/#{project.id}/task_def_id/#{definition.id}/submission_details"
@@ -610,7 +610,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_can_submit_ipynb
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     td = TaskDefinition.create!({
                                   unit_id: unit.id,
                                   tutorial_stream: unit.tutorial_streams.first,
@@ -644,14 +644,16 @@ class TasksApiTest < ActiveSupport::TestCase
     assert_equal 201, last_response.status, last_response_body
 
     task = project.task_for_task_definition(td)
-    task.convert_submission_to_pdf(log_to_stdout: false)
-    assert File.exist? task.final_pdf_path
+    assert task.convert_submission_to_pdf(log_to_stdout: false)
+    assert task.ready_for_feedback?
+    assert task.has_done_file?
+    assert_includes PDF::Reader.new(task.final_pdf_path).pages.last.text, 'BMI:'
 
     unit.destroy
   end
 
   def test_invalid_latex_in_ipynb
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     td = TaskDefinition.create!({
                                   unit_id: unit.id,
                                   tutorial_stream: unit.tutorial_streams.first,
@@ -685,14 +687,14 @@ class TasksApiTest < ActiveSupport::TestCase
     assert_equal 201, last_response.status, last_response_body
 
     task = project.task_for_task_definition(td)
-    task.convert_submission_to_pdf(log_to_stdout: true)
-    assert File.exist? task.final_pdf_path
+    assert task.convert_submission_to_pdf(log_to_stdout: true)
+    assert FileHelper.validate_pdf(task.final_pdf_path)[:valid]
 
     unit.destroy
   end
 
   def test_download_task_pdf
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     td = TaskDefinition.create!({
                                   unit_id: unit.id,
                                   tutorial_stream: unit.tutorial_streams.first,
@@ -959,7 +961,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_check_in_comment
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     td = TaskDefinition.create!({
                                   unit_id: unit.id,
                                   tutorial_stream: unit.tutorial_streams.first,
@@ -1007,7 +1009,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_requires_discussion_blocks_complete_until_discussed_comment_added
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     td = TaskDefinition.create!({
                                   unit_id: unit.id,
                                   tutorial_stream: unit.tutorial_streams.first,
@@ -1065,7 +1067,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_complete_with_discussed_only_keeps_comment_when_transition_succeeds
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     td = TaskDefinition.create!({
                                   unit_id: unit.id,
                                   tutorial_stream: unit.tutorial_streams.first,
@@ -1400,7 +1402,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_student_cannot_grade_own_task
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     td = TaskDefinition.create!({
                                   unit_id: unit.id,
                                   tutorial_stream: unit.tutorial_streams.first,

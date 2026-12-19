@@ -56,6 +56,15 @@ FactoryBot.define do
       staff_count                 { 1 }
     end
 
+    trait :single_student do
+      transient do
+        student_count               { 1 }
+        unenrolled_student_count    { 0 }
+        part_enrolled_student_count { 0 }
+        inactive_student_count      { 0 }
+      end
+    end
+
     name            { Faker::Lorem.unique.words(number: 2).join(' ') }
     description     { Faker::Lorem.sentence }
     teaching_period { nil }

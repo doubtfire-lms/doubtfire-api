@@ -26,7 +26,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_unit_main_convenor_can_post_tutorials
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -69,7 +69,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_unit_admin_can_post_tutorials
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -118,7 +118,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_string_meeting_time
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.second
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -161,7 +161,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_incorrect_auth_token
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -201,7 +201,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_empty_auth_token
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -244,7 +244,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_string_unit_id
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -285,7 +285,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_string_tutor_id
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -326,7 +326,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_existing_values
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -387,7 +387,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_empty_unit_id
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -428,7 +428,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_empty_tutor_id
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -469,7 +469,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_empty_abbreviation
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -509,7 +509,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_empty_meeting_location
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -550,7 +550,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_empty_meeting_day
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -591,7 +591,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_empty_meeting_time
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -632,7 +632,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_tutor_cannot_post_tutorials
     # Create dummy attributes for a tutorial to post
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -676,7 +676,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_student_cannot_post_tutorials
     # Create dummy attributes for a tutorial to post
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit(with_student: true)
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -718,11 +718,11 @@ class TutorialsTest < ActiveSupport::TestCase
   # Testing for successful PUT operations
   def test_admin_can_put_tutorials
     # Create a dummy tutorial
-    tutorial_old = FactoryBot.create(:tutorial)
+    tutorial_old = create_tutorial_unit.tutorials.first
 
     # Create dummy attributes for a new tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -765,11 +765,11 @@ class TutorialsTest < ActiveSupport::TestCase
 
   def test_put_tutorials_with_empty_abbreviation
     # Create a dummy tutorial
-    tutorial_old = FactoryBot.create(:tutorial)
+    tutorial_old = create_tutorial_unit.tutorials.first
 
     # Create dummy attributes for a new tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -812,11 +812,11 @@ class TutorialsTest < ActiveSupport::TestCase
 
   def test_tutorials_put_empty_meeting_location
     # Create a dummy tutorial
-    tutorial_old = FactoryBot.create(:tutorial)
+    tutorial_old = create_tutorial_unit.tutorials.first
 
     # Create dummy attributes for a new tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -859,11 +859,11 @@ class TutorialsTest < ActiveSupport::TestCase
 
   def test_put_tutorials_with_empty_meeting_day
     # Create a dummy tutorial
-    tutorial_old = FactoryBot.create(:tutorial)
+    tutorial_old = create_tutorial_unit.tutorials.first
 
     # Create dummy attributes for a new tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -906,11 +906,11 @@ class TutorialsTest < ActiveSupport::TestCase
 
   def test_tutorials_put_empty_meeting_time
     # Create a dummy tutorial
-    tutorial_old = FactoryBot.create(:tutorial)
+    tutorial_old = create_tutorial_unit.tutorials.first
 
     # Create dummy attributes for a new tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -954,11 +954,11 @@ class TutorialsTest < ActiveSupport::TestCase
   # Testing for PUT failures
   def test_put_tutorials_with_empty_auth_token
     # Create a dummy tutorial
-    tutorial_old = FactoryBot.create(:tutorial)
+    tutorial_old = create_tutorial_unit.tutorials.first
 
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -993,11 +993,11 @@ class TutorialsTest < ActiveSupport::TestCase
 
   def test_put_tutorials_with_incorrect_auth_token
     # Create a dummy tutorial
-    tutorial_old = FactoryBot.create(:tutorial)
+    tutorial_old = create_tutorial_unit.tutorials.first
 
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -1029,11 +1029,11 @@ class TutorialsTest < ActiveSupport::TestCase
 
   def test_main_convenor_cannot_replace_tutorials
     # Create a dummy tutorial
-    tutorial_old = FactoryBot.create(:tutorial)
+    tutorial_old = create_tutorial_unit.tutorials.first
 
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -1065,11 +1065,11 @@ class TutorialsTest < ActiveSupport::TestCase
 
   def test_tutor_cannot_replace_tutorial
     # Create a dummy tutorial
-    tutorial_old = FactoryBot.create(:tutorial)
+    tutorial_old = create_tutorial_unit.tutorials.first
 
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -1107,11 +1107,11 @@ class TutorialsTest < ActiveSupport::TestCase
 
   def test_student_cannot_replace_tutorials
     # Create a dummy tutorial
-    tutorial_old = FactoryBot.create(:tutorial)
+    tutorial_old = create_tutorial_unit.tutorials.first
 
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit(with_student: true)
     tutor = unit.tutors.first
     tutorial_stream = FactoryBot.create(:tutorial_stream, unit: unit)
 
@@ -1150,13 +1150,8 @@ class TutorialsTest < ActiveSupport::TestCase
   # Testing for successful DELETEs
   def test_admin_delete_tutorial
     # Create a dummy tutorial
-    tutorial = FactoryBot.create(:tutorial)
+    tutorial = create_tutorial_unit.tutorials.first
     unit = tutorial.unit
-
-    # Ensure there are no enrolments to enable tutorial to be deleted...
-    tutorial.tutorial_enrolments.each do |tutorial_enrolment|
-      tutorial_enrolment.delete
-    end
 
     # Number of tutorials before DELETE
     number_of_tutorials = Tutorial.all.length
@@ -1184,13 +1179,8 @@ class TutorialsTest < ActiveSupport::TestCase
 
   def test_convenor_delete_tutorial
     # Create a dummy tutorial
-    tutorial = FactoryBot.create(:tutorial)
+    tutorial = create_tutorial_unit.tutorials.first
     unit = tutorial.unit
-
-    # Ensure there are no enrolments to enable tutorial to be deleted...
-    tutorial.tutorial_enrolments.each do |tutorial_enrolment|
-      tutorial_enrolment.delete
-    end
 
     # Number of tutorials before DELETE
     number_of_tutorials = Tutorial.all.length
@@ -1212,7 +1202,7 @@ class TutorialsTest < ActiveSupport::TestCase
   end
 
   def test_cannot_delete_tutorial_with_groups
-    unit = FactoryBot.create(:unit, with_students: false)
+    unit = create_tutorial_unit
     tutorial = unit.tutorials.first
     group_set = FactoryBot.create(:group_set, unit: unit)
     FactoryBot.create(:group, group_set: group_set, tutorial: tutorial)
@@ -1226,7 +1216,7 @@ class TutorialsTest < ActiveSupport::TestCase
   end
 
   def test_cannot_delete_tutorial_with_active_enrolments
-    unit = FactoryBot.create(:unit, student_count: 1, unenrolled_student_count: 0, part_enrolled_student_count: 0, inactive_student_count: 0)
+    unit = create_tutorial_unit(with_student: true)
     tutorial = unit.tutorials.first
 
     add_auth_header_for(user: unit.main_convenor_user)
@@ -1238,7 +1228,7 @@ class TutorialsTest < ActiveSupport::TestCase
   end
 
   def test_cannot_delete_tutorial_with_active_enrolments_and_groups
-    unit = FactoryBot.create(:unit, student_count: 1, unenrolled_student_count: 0, part_enrolled_student_count: 0, inactive_student_count: 0)
+    unit = create_tutorial_unit(with_student: true)
     tutorial = unit.tutorials.first
     group_set = FactoryBot.create(:group_set, unit: unit)
     FactoryBot.create(:group, group_set: group_set, tutorial: tutorial)
@@ -1254,13 +1244,8 @@ class TutorialsTest < ActiveSupport::TestCase
   # Testing for DELELTE failures
   def test_tutor_cannot_delete_tutorial
     # Create a dummy tutorial
-    tutorial = FactoryBot.create(:tutorial)
+    tutorial = create_tutorial_unit.tutorials.first
     unit = tutorial.unit
-
-    # Ensure there are no enrolments to enable tutorial to be deleted...
-    tutorial.tutorial_enrolments.each do |tutorial_enrolment|
-      tutorial_enrolment.delete
-    end
 
     # Number of tutorials before DELETE
     number_of_tutorials = Tutorial.all.length
@@ -1309,7 +1294,7 @@ class TutorialsTest < ActiveSupport::TestCase
 
   def test_delete_tutorials_with_empty_auth_token
     # Create a dummy tutorial
-    tutorial = FactoryBot.create(:tutorial)
+    tutorial = create_tutorial_unit.tutorials.first
 
     # Number of tutorials before DELETE
     number_of_tutorials = Tutorial.all.length
@@ -1335,7 +1320,7 @@ class TutorialsTest < ActiveSupport::TestCase
 
   def test_delete_tutorials_with_incorrect_auth_token
     # Create a dummy tutorial
-    tutorial = FactoryBot.create(:tutorial)
+    tutorial = create_tutorial_unit.tutorials.first
 
     # Add username and auth_token to Header
     add_auth_header_for(username: 'aadmin', auth_token: 'incorrect_auth_token')
@@ -1357,8 +1342,8 @@ class TutorialsTest < ActiveSupport::TestCase
   end
 
   def test_student_cannot_delete_tutorial
-    # Tutorial to delete
-    tutorial = FactoryBot.create(:tutorial)
+    # The student belongs to the unit, but the tutorial being deleted has no enrolments.
+    tutorial = FactoryBot.create(:tutorial, unit: create_tutorial_unit(with_student: true))
 
     # Number of tutorials before deletion
     number_of_tutorials = Tutorial.count
@@ -1383,7 +1368,7 @@ class TutorialsTest < ActiveSupport::TestCase
   end
 
   def test_student_change_tutorial
-    unit = FactoryBot.create :unit, student_count: 1, unenrolled_student_count: 0, part_enrolled_student_count: 0, tutorials: 2, inactive_student_count: 0
+    unit = create_tutorial_unit(with_student: true, tutorials: 2)
 
     project = unit.projects.first
 
@@ -1417,7 +1402,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_no_tutorial_stream
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
 
     tutorial = {
@@ -1456,7 +1441,7 @@ class TutorialsTest < ActiveSupport::TestCase
   def test_post_tutorial_with_invalid_tutorial_stream
     # Create dummy attributes for the tutorial
     campus = FactoryBot.create(:campus)
-    unit = FactoryBot.create(:unit)
+    unit = create_tutorial_unit
     tutor = unit.tutors.first
 
     tutorial = {
@@ -1490,5 +1475,11 @@ class TutorialsTest < ActiveSupport::TestCase
 
     # Check if there is no new tutorial
     assert_equal Tutorial.all.length, number_of_tutorials
+  end
+
+  private
+
+  def create_tutorial_unit(with_student: false, tutorials: 1)
+    FactoryBot.create(:unit, :single_student, with_students: with_student, tutorials: tutorials, task_count: 0, outcome_count: 0)
   end
 end

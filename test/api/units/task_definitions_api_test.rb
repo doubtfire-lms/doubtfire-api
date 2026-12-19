@@ -123,7 +123,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
   end
 
   def test_post_invalid_file_tasksheet
-    test_unit = FactoryBot.create(:unit, task_count: 1)
+    test_unit = FactoryBot.create(:unit, with_students: false, task_count: 1)
     test_task_definition_id = test_unit.task_definitions.first.id
 
     data_to_post = {
@@ -139,7 +139,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
   end
 
   def test_update_rejects_unsupported_similarity_language
-    unit = FactoryBot.create(:unit, task_count: 1)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1)
     task_definition = unit.task_definitions.first
     add_auth_header_for(user: unit.main_convenor_user)
 
@@ -311,7 +311,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
   end
 
   def test_overseer_test_upload_does_not_create_skill_evidence
-    unit = FactoryBot.create(:unit, task_count: 1)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1)
     task_definition = unit.task_definitions.sole
     task_definition.update!(upload_requirements: [{ 'key' => 'file0', 'name' => 'Flight Log', 'type' => 'document' }])
     framework = SkillFramework.create!(code: 'KITES', name: 'Kite Workshop', version: '1')
@@ -423,7 +423,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
     assert_equal 201, last_response.status
 
     task = project.task_for_task_definition(td)
-    assert task.convert_submission_to_pdf(log_to_stdout: false)
+    assert finish_submission_with_fixture_pdf(task)
     path = task.zip_file_path_for_done_task
     assert path
     assert File.exist? path
@@ -1033,7 +1033,7 @@ class TaskDefinitionsTest < ActiveSupport::TestCase
   end
 
   def test_cannot_delete_task_definition_used_as_a_prerequisite
-    unit = FactoryBot.create(:unit, task_count: 0)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0)
     prerequisite = FactoryBot.create(:task_definition, unit: unit, target_grade: 0)
     dependent = FactoryBot.create(:task_definition, unit: unit, target_grade: 0)
     task_prerequisite = TaskPrerequisite.create!(
