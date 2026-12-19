@@ -644,23 +644,7 @@ class TaskTest < ActiveSupport::TestCase
 
   def test_pdf_validation_on_submit
     unit = FactoryBot.create(:unit, :single_student, task_count: 0)
-    td = TaskDefinition.new({
-                              unit_id: unit.id,
-                              tutorial_stream: unit.tutorial_streams.first,
-                              name: 'PDF Test Task',
-                              description: 'Test task',
-                              weighting: 4,
-                              target_grade: 0,
-                              start_date: unit.start_date + 1.week,
-                              target_date: unit.start_date + 2.weeks,
-                              abbreviation: 'PDFTestTask',
-                              restrict_status_updates: false,
-                              upload_requirements: [{ "key" => 'file0', "name" => 'A pdf file', "type" => 'document' }],
-                              plagiarism_warn_pct: 0.8,
-                              is_graded: false,
-                              max_quality_pts: 0
-                            })
-    td.save!
+    td = create_pdf_task_definition(unit)
 
     data_to_post = {
       trigger: 'ready_for_feedback'
@@ -850,28 +834,7 @@ class TaskTest < ActiveSupport::TestCase
 
   def test_pdf_creation_fails_on_invalid_pdf
     unit = FactoryBot.create(:unit, :single_student, task_count: 0)
-    td = TaskDefinition.new({
-                              unit_id: unit.id,
-                              tutorial_stream: unit.tutorial_streams.first,
-                              name: 'PDF Test Task',
-                              description: 'Test task',
-                              weighting: 4,
-                              target_grade: 0,
-                              start_date: unit.start_date + 1.week,
-                              target_date: unit.start_date + 2.weeks,
-                              abbreviation: 'PDFTestTask',
-                              restrict_status_updates: false,
-                              upload_requirements: [{ "key" => 'file0', "name" => 'A pdf file', "type" => 'code' }],
-                              plagiarism_warn_pct: 0.8,
-                              is_graded: false,
-                              max_quality_pts: 0
-                            })
-    td.save!
-
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
+    td = create_pdf_task_definition(unit, upload_type: 'code')
     project = unit.active_projects.first
 
     task = project.task_for_task_definition(td)
@@ -897,30 +860,8 @@ class TaskTest < ActiveSupport::TestCase
 
   def test_pax_crash_does_not_stop_pdf_creation
     unit = FactoryBot.create(:unit, :single_student, task_count: 0)
-    td = TaskDefinition.new({
-                              unit_id: unit.id,
-                              tutorial_stream: unit.tutorial_streams.first,
-                              name: 'PDF Test Task',
-                              description: 'Test task',
-                              weighting: 4,
-                              target_grade: 0,
-                              start_date: unit.start_date + 1.week,
-                              target_date: unit.start_date + 2.weeks,
-                              abbreviation: 'PDFTestTask',
-                              restrict_status_updates: false,
-                              upload_requirements: [{ "key" => 'file0', "name" => 'A pdf file', "type" => 'document' }],
-                              plagiarism_warn_pct: 0.8,
-                              is_graded: false,
-                              max_quality_pts: 0
-                            })
-    td.save!
-
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
-    # submit an encrypted (but valid) PDF file and ensure it's rejected immediately
-    data_to_post = with_file('test_files/submissions/valid.pdf', 'application/json', data_to_post)
+    td = create_pdf_task_definition(unit)
+    data_to_post = with_file('test_files/submissions/valid.pdf', 'application/json', trigger: 'ready_for_feedback')
 
     project = unit.active_projects.first
 
@@ -1230,24 +1171,11 @@ class TaskTest < ActiveSupport::TestCase
 
   def test_portfolio_evidence_path
     unit = FactoryBot.create(:unit, :single_student, task_count: 0)
-    td = TaskDefinition.new({
-                              unit_id: unit.id,
-                              tutorial_stream: unit.tutorial_streams.first,
-                              name: 'Test task',
-                              description: 'Code task',
-                              weighting: 4,
-                              target_grade: 0,
-                              start_date: unit.start_date + 1.week,
-                              target_date: unit.start_date + 2.weeks,
-                              abbreviation: 'ABBR',
-                              restrict_status_updates: false,
-                              upload_requirements: [{ "key" => 'file0', "name" => 'Some Code', "type" => 'code' }],
-                              plagiarism_warn_pct: 0.8,
-                              is_graded: false,
-                              max_quality_pts: 0
-                            })
-    td.save!
-
+    td = FactoryBot.create(
+      :task_definition, :single_file_submission,
+      unit: unit,
+      name: 'Test task', abbreviation: 'ABBR', upload_name: 'Some Code'
+    )
     project = unit.active_projects.first
     add_auth_header_for user: unit.main_convenor_user
 
@@ -1737,5 +1665,16 @@ class TaskTest < ActiveSupport::TestCase
     assert_equal TaskStatus.fix_and_resubmit, task2.task_status, "Dependent task should have automatically moved to Fix and Resubmit"
     assert_equal TaskStatus.complete, task3.task_status, "Task not Ready for Feedback should not be affected"
     assert_equal TaskStatus.ready_for_feedback, task4.task_status # Task 4 has no prerequsite links
+  end
+
+  private
+
+  def create_pdf_task_definition(unit, upload_type: 'document')
+    FactoryBot.create(
+      :task_definition, :single_file_submission,
+      unit: unit,
+      name: 'PDF Test Task', description: 'Test task', abbreviation: 'PDFTestTask',
+      upload_type: upload_type, upload_name: 'A pdf file'
+    )
   end
 end

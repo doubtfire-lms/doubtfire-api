@@ -19,6 +19,22 @@ FactoryBot.define do
       outcome_count { 2 }
     end
 
+    trait :single_file_submission do
+      transient do
+        outcome_count { 0 }
+        upload_type   { 'code' }
+        upload_name   { 'Submitted code' }
+      end
+
+      description         { 'Code task' }
+      weighting           { 4 }
+      target_grade        { 0 }
+      start_date          { unit.start_date + 1.week }
+      target_date         { unit.start_date + 2.weeks }
+      plagiarism_warn_pct { 0.8 }
+      upload_requirements { [{ 'key' => 'file0', 'name' => upload_name, 'type' => upload_type }] }
+    end
+
     after(:create) do |td, eval|
       outcomes = create_list(:learning_outcome, eval.outcome_count, context_type: 'TaskDefinition', context_id: td.id)
 
