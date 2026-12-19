@@ -231,46 +231,8 @@ module Admin
         error!({ error: 'Not authorised to view the tutorial timetable' }, 403)
       end
 
-      now = Time.current
-      week_start = (params[:week_start] || Date.current).beginning_of_week
-
-      tutorials = Tutorial.joins(unit: :teaching_period)
-                          .where(units: { active: true })
-                          .where('teaching_periods.start_date <= :now AND teaching_periods.end_date >= :now', now: now)
-                          .includes(:campus, unit: :teaching_period, unit_role: :user)
-
-      timetable = tutorials.map do |tutorial|
-        timezone = tutorial.campus&.timezone.present? ? ActiveSupport::TimeZone[tutorial.campus.timezone] : Time.zone
-        wday = Date::DAYNAMES.index { |day| day[0, 3].casecmp?(tutorial.meeting_day.to_s.strip[0, 3]) }
-
-        # Meeting times are free text in the campus's zone, so some may not parse
-        start_at = begin
-          timezone.parse("#{week_start + ((wday - 1) % 7)} #{tutorial.meeting_time}") if wday && tutorial.meeting_time.present?
-        rescue ArgumentError
-          nil
-        end
-
-        {
-          id: tutorial.id,
-          unitId: tutorial.unit_id,
-          unitCode: tutorial.unit.code,
-          unitName: tutorial.unit.name,
-          teachingPeriod: "#{tutorial.unit.teaching_period.period} #{tutorial.unit.teaching_period.year}",
-          abbreviation: tutorial.abbreviation,
-          meetingDay: tutorial.meeting_day,
-          meetingTime: tutorial.meeting_time,
-          meetingLocation: tutorial.meeting_location,
-          durationMinutes: tutorial.duration_minutes,
-          campus: tutorial.campus&.abbreviation,
-          campusName: tutorial.campus&.name,
-          timezone: timezone.tzinfo.name,
-          tutorName: tutorial.unit_role&.user&.name,
-          startAt: start_at&.iso8601,
-          endAt: start_at && (start_at + tutorial.duration_minutes.minutes).iso8601
-        }
-      end
-
-      present timetable, with: Grape::Presenters::Presenter
+      timetable = TutorialTimetable.new(week_start: params[:week_start])
+      present timetable.entries, with: Grape::Presenters::Presenter
     end
   end
 end

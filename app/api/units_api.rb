@@ -48,7 +48,7 @@ class UnitsApi < Grape::API
       { learning_outcomes: :linked_outcomes },
       { unit_content_links: :unit_content_site },
       { tutorial_streams: :activity_type },
-      { tutorials: [{ unit_role: :user }, :tutorial_stream] },
+      { tutorials: [{ unit_role: :user }, :tutorial_stream, { room: { building_floor: :building } }] },
       :group_sets,
       :groups
     ).find(params[:id])
