@@ -3,6 +3,9 @@ require 'grape'
 class TutorialSessionsApi < Grape::API
   helpers AuthenticationHelpers
   helpers AuthorisationHelpers
+  helpers Locations::PlanImageHelpers
+
+  finally { apply_plan_cache_control }
 
   before do
     authenticated?
@@ -23,6 +26,15 @@ class TutorialSessionsApi < Grape::API
 
     def outside_window!
       error!({ error: 'This tutorial is outside its scheduled access window.' }, 409)
+    end
+
+    def session_layout
+      session = session_for(:view_tutorial_session)
+      outside_window! unless session.tutor_accessible?
+      tutor = session.tutorial_session_participants.tutor.find_by(user: current_user)
+      error!({ error: 'Join the session to view its room plan.' }, 403) unless tutor&.current_visit
+
+      session.room&.room_layouts&.find_by(id: session.room_layout_id) if session.room_layout_id
     end
   end
 
@@ -64,6 +76,43 @@ class TutorialSessionsApi < Grape::API
   end
   get '/tutorial_sessions/:id' do
     present session_for(:view_tutorial_session), with: Entities::TutorialSessionEntity
+  end
+
+  desc 'Get the room plan referenced by the session, or return 204 if unavailable'
+  params do
+    requires :id, type: Integer
+  end
+  get '/tutorial_sessions/:id/layout' do
+    layout = session_layout
+    if layout
+      present layout, with: Entities::RoomLayoutEntity, session_layout: true
+    else
+      status 204
+      body false
+    end
+  end
+
+  desc 'Download the session room image'
+  params do
+    requires :id, type: Integer
+  end
+  get '/tutorial_sessions/:id/layout/image' do
+    layout = session_layout
+    error!({ error: 'Plan image unavailable.' }, 404) unless layout&.source == 'image'
+
+    send_plan_image(layout.image_file_key)
+  end
+
+  desc 'Download a layer of the session floor plan'
+  params do
+    requires :id, :layer_id, type: Integer
+  end
+  get '/tutorial_sessions/:id/layout/layers/:layer_id/image' do
+    layout = session_layout
+    error!({ error: 'Plan image unavailable.' }, 404) unless layout&.source == 'floor'
+
+    layer = layout.room.building_floor.floor_plan_layers.find(params[:layer_id])
+    send_plan_image(layer.file_key, revalidate: true)
   end
 
   desc 'Open or close your personal queue in a tutorial session'
