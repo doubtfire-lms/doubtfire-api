@@ -116,8 +116,12 @@ class DeakinConfigTest < ActiveSupport::TestCase
     tp = FactoryBot.create(:teaching_period, period: 'T2', year: 2020)
     unit = FactoryBot.create(:unit, code: 'SIT999', name: 'Test Sync', teaching_period: tp, with_students: false, stream_count: 0, tutorials: 0)
 
-    unit.sync_enrolments
+    # Exercise the real retry policy without waiting between WebMock responses.
+    delays = []
+    settings = Doubtfire::Application.config.institution_settings
+    settings.stub(:sleep, ->(seconds) { delays << seconds }) { unit.sync_enrolments }
 
+    assert_equal [5, 5, 5, 10, 5, 10], delays
     assert_requested enrolment_stub, times: 3
     assert_requested timetable_stub, times: 3
     assert_requested timetable_activity_stub, times: 3

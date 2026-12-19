@@ -189,8 +189,8 @@ jobs:
       - name: Select test files for shard
         run: |
           # tmp/ is root-owned by earlier docker volume mounts
-          find test -name '*_test.rb' | sort \
-            | awk -v shard=${{ matrix.shard }} -v total=${{ strategy.job-total }} 'NR % total == shard' \
+          docker run --rm --entrypoint ruby doubtfire-api-development:local \
+            script/test_shard.rb ${{ matrix.shard }} ${{ strategy.job-total }} \
             > .shard-files.txt
           echo "Shard ${{ matrix.shard }} runs $(wc -l < .shard-files.txt) files:"
           cat .shard-files.txt

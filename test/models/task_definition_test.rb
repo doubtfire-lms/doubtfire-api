@@ -9,7 +9,7 @@ class TaskDefinitionTest < ActiveSupport::TestCase
   end
 
   def test_validation_ignores_orphaned_prerequisite_records
-    unit = FactoryBot.create(:unit, task_count: 0)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0)
     prerequisite = FactoryBot.create(:task_definition, unit: unit, target_grade: 0)
     dependent = FactoryBot.create(:task_definition, unit: unit, target_grade: 0)
     TaskPrerequisite.create!(
@@ -24,7 +24,7 @@ class TaskDefinitionTest < ActiveSupport::TestCase
   end
 
   def test_similarity_language_accepts_supported_languages_and_rejects_commands
-    task_definition = FactoryBot.create(:unit, task_count: 1).task_definitions.first
+    task_definition = FactoryBot.create(:unit, with_students: false, task_count: 1).task_definitions.first
 
     [nil, 'java', 'python3', 'ipynb'].each do |language|
       task_definition.similarity_language = language
@@ -40,7 +40,7 @@ class TaskDefinitionTest < ActiveSupport::TestCase
   end
 
   def test_jplag_rejects_an_invalid_stored_language_before_running_commands
-    unit = FactoryBot.create(:unit, task_count: 1)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1)
     task_definition = unit.task_definitions.first
     task_definition.similarity_language = 'java; touch /tmp/injected'
     task_definition.plagiarism_warn_pct = 50
@@ -51,7 +51,7 @@ class TaskDefinitionTest < ActiveSupport::TestCase
   end
 
   def test_jplag_converts_notebook_code_cells_to_python
-    unit = FactoryBot.create(:unit, task_count: 0)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0)
 
     Dir.mktmpdir('jplag-notebooks') do |work_dir|
       notebook = File.join(work_dir, 'submissions', 'student', 'colab.ipynb')
@@ -74,7 +74,7 @@ class TaskDefinitionTest < ActiveSupport::TestCase
   end
 
   def test_jplag_skips_invalid_notebooks_without_failing_others
-    unit = FactoryBot.create(:unit, task_count: 0)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0)
 
     Dir.mktmpdir('jplag-notebooks') do |work_dir|
       valid = File.join(work_dir, 'submissions', 'a', 'work.ipynb')
@@ -91,7 +91,7 @@ class TaskDefinitionTest < ActiveSupport::TestCase
   end
 
   def test_jplag_notebook_conversion_fails_when_nothing_converts
-    unit = FactoryBot.create(:unit, task_count: 0)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0)
 
     Dir.mktmpdir('jplag-notebooks') do |work_dir|
       notebook = File.join(work_dir, 'submissions', 'a', 'work.ipynb')
@@ -103,7 +103,7 @@ class TaskDefinitionTest < ActiveSupport::TestCase
   end
 
   def test_jplag_base_code_zip_cannot_escape_its_directory
-    unit = FactoryBot.create(:unit, task_count: 1)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1)
     task_definition = unit.task_definitions.first
     task_definition.assign_attributes(similarity_language: 'java', plagiarism_warn_pct: 50,
                                       use_resources_for_jplag_base_code: true)
@@ -126,7 +126,7 @@ class TaskDefinitionTest < ActiveSupport::TestCase
   end
 
   def test_jplag_base_code_zip_cannot_follow_an_existing_symlink
-    unit = FactoryBot.create(:unit, task_count: 1)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1)
     task_definition = unit.task_definitions.first
     task_definition.assign_attributes(similarity_language: 'java', plagiarism_warn_pct: 50,
                                       use_resources_for_jplag_base_code: true)
