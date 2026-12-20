@@ -77,7 +77,7 @@ namespace :maintenance do
   end
 
   def mark_task_for_resubmission(task)
-    tutor = task.project.tutor_for(task.task_definition)
+    tutor = task.tutor || task.unit.main_convenor&.user
 
     task.trigger_transition(trigger: 'fix', by_user: tutor)
     task.add_text_comment(
@@ -149,6 +149,11 @@ namespace :maintenance do
       # Keep a new upload from starting between cleanup and the status change.
       cleared = (task.submission_lock_target || task).with_lock do
         next false unless File.mtime(task_path) < stale_before
+
+        # The shared module stores the files, but staff and notifications belong to a teaching unit.
+        if problem && task.module_source?
+          task = StudentLearningModules.new(task.student).comment_task(task) || task
+        end
 
         # Remove only the folder we inspected and surface any deletion error.
         FileUtils.remove_entry(task_path)

@@ -93,6 +93,13 @@ class MaintenanceSubmissionCleanupTest < ActiveSupport::TestCase
     assert_resubmission_requested
   end
 
+  def test_main_convenor_requests_resubmission_when_the_tutor_is_missing
+    @task.project.stub(:tutor_for, nil) { mark_task_for_resubmission(@task) }
+
+    assert @task.reload.fix_and_resubmit?
+    assert @task.comments.exists?(content_type: 'text', user: @task.unit.main_convenor_user)
+  end
+
   def test_leaves_the_task_alone_if_a_worker_finishes_during_the_scan
     FileUtils.rm(@pdf)
     finished_workers = lambda do
@@ -135,11 +142,7 @@ class MaintenanceSubmissionCleanupTest < ActiveSupport::TestCase
   end
 
   def test_a_queued_placement_protects_the_shared_module_folder
-    unit = Unit.create!(learning_module: true, active: false, name: 'Astronomy', code: 'AST', description: 'Astronomy')
-    source = unit.task_definitions.create!(name: 'Orbits', abbreviation: 'ORB1', upload_requirements: [])
-    settings = { target_grade: 0, weighting: 1, start_date: Date.current, target_date: Date.current + 1.week }
-    definition = ModuleTaskPlacement.add!(unit: @task.unit, definition: source, settings: settings)
-    placement = @task.project.task_for_task_definition(definition)
+    placement = create_module_placement
     folder = placement.student_work_dir(:in_process)
     FileUtils.touch(folder, mtime: 15.minutes.ago.to_time)
     job = Struct.new(:klass, :args).new('AcceptSubmissionJob', [placement.id])
@@ -149,7 +152,31 @@ class MaintenanceSubmissionCleanupTest < ActiveSupport::TestCase
     assert Dir.exist?(folder)
   end
 
+  def test_failed_module_submission_uses_the_teaching_unit_convenor_without_a_tutorial
+    placement = create_module_placement
+    folder = placement.student_work_dir(:in_process)
+    FileUtils.touch(folder, mtime: 15.minutes.ago.to_time)
+    assert_nil placement.module_task.tutor
+    assert_nil placement.project.tutorial_for(placement.task_definition)
+
+    run_submission_cleanup
+
+    assert_not Dir.exist?(folder)
+    assert placement.reload.fix_and_resubmit?
+    assert placement.module_task.fix_and_resubmit?
+    assert placement.all_comments.exists?(content_type: 'text', user: placement.unit.main_convenor_user)
+    assert Notification.exists?(task: placement, kind: 'pdf_generation_failed')
+  end
+
   private
+
+  def create_module_placement
+    unit = Unit.create!(learning_module: true, active: false, name: 'Astronomy', code: 'AST', description: 'Astronomy')
+    source = unit.task_definitions.create!(name: 'Orbits', abbreviation: 'ORB1', upload_requirements: [])
+    settings = { target_grade: 0, weighting: 1, start_date: Date.current, target_date: Date.current + 1.week }
+    definition = ModuleTaskPlacement.add!(unit: @task.unit, definition: source, settings: settings)
+    @task.project.task_for_task_definition(definition)
+  end
 
   def run_submission_cleanup(workers: [], queue: [])
     Sidekiq::WorkSet.stub(:new, workers) do
