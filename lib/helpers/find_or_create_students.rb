@@ -13,12 +13,8 @@ def find_or_create_student(username)
       email: "#{username}@doubtfire.com",
       username: username
     }
-    unless AuthenticationHelpers.aaf_auth?
-      profile[:password] = 'password'
-      profile[:password_confirmation] = 'password'
-    end
-    user_created = User.create!(profile)
-    @user_cache[username] = user_created if using_cache
+    user_created = DatabasePopulator.create_user!(profile)
+    @user_cache[username] = user_created
   else
     user_created = User.find_by(username: username)
   end

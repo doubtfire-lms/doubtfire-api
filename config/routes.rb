@@ -5,11 +5,16 @@ Doubtfire::Application.routes.draw do
   get 'api/submission/unit/:id/task_definitions/:task_def_id/download_submissions', to: 'task_downloads#index'
   get 'api/submission/unit/:id/task_definitions/:task_def_id/student_pdfs', to: 'task_submission_pdfs#index'
   get 'api/units/:id/all_resources', to: 'lecture_resource_downloads#index'
-  post 'api/submission/unit/:id/portfolio/access', to: 'portfolio_download_authorizations#create'
-  post 'api/submission/unit/:id/task_definitions/:task_def_id/download_submissions/access',
-       to: 'task_submission_files_download_authorizations#create'
-  post 'api/submission/unit/:id/task_definitions/:task_def_id/student_pdfs/access',
-       to: 'task_submission_pdfs_download_authorizations#create'
+  scope 'api/submission/unit/:id' do
+    get 'portfolio/access', to: 'portfolio_download_authorizations#new'
+    post 'portfolio/access', to: 'portfolio_download_authorizations#create'
+    scope 'task_definitions/:task_def_id' do
+      get 'download_submissions/access', to: 'task_submission_files_download_authorizations#new'
+      post 'download_submissions/access', to: 'task_submission_files_download_authorizations#create'
+      get 'student_pdfs/access', to: 'task_submission_pdfs_download_authorizations#new'
+      post 'student_pdfs/access', to: 'task_submission_pdfs_download_authorizations#create'
+    end
+  end
   get 'api/units/:unit_id/content/sites/:site_id/files', to: 'unit_content_download_authorizations#serve'
   get 'api/units/:unit_id/content/sites/:site_id/files/*route',
       to: 'unit_content_download_authorizations#serve',
