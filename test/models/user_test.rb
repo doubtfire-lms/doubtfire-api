@@ -22,6 +22,7 @@ class UserTest < ActiveSupport::TestCase
   def test_user_is_valid
     user = FactoryBot.create(:user)
     assert user.valid?
+    assert user.reload.authenticate?('password')
   end
 
   def test_invalid_without_first_name

@@ -13,7 +13,7 @@ class StaffNotesApiTest < ActiveSupport::TestCase
   end
 
   def test_tutor_can_get_staff_notes
-    unit = FactoryBot.create(:unit, code: 'COS10001')
+    unit = FactoryBot.create(:unit, code: 'COS10001', with_students: false, task_count: 0)
 
     student = FactoryBot.create(:user, :student)
     student_project = unit.enrol_student(student, nil)
@@ -52,7 +52,7 @@ class StaffNotesApiTest < ActiveSupport::TestCase
   end
 
   def test_admin_without_unit_role_can_get_staff_notes
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0)
     student = FactoryBot.create(:user, :student)
     student_project = unit.enrol_student(student, nil)
     tutor = FactoryBot.create(:user, :tutor)
@@ -72,7 +72,7 @@ class StaffNotesApiTest < ActiveSupport::TestCase
   end
 
   def test_tutor_can_create_staff_notes
-    unit = FactoryBot.create(:unit, code: 'COS10001')
+    unit = FactoryBot.create(:unit, code: 'COS10001', with_students: false, task_count: 0)
 
     student = FactoryBot.create(:user, :student)
     student_project = unit.enrol_student(student, nil)
@@ -114,7 +114,7 @@ class StaffNotesApiTest < ActiveSupport::TestCase
   end
 
   def test_tutor_can_post_and_view_image_attachment_but_student_cannot
-    unit = FactoryBot.create(:unit, code: 'COS10001')
+    unit = FactoryBot.create(:unit, code: 'COS10001', with_students: false, task_count: 0)
     student = FactoryBot.create(:user, :student)
     project = unit.enrol_student(student, nil)
     tutor = FactoryBot.create(:user, :tutor)
@@ -150,7 +150,7 @@ class StaffNotesApiTest < ActiveSupport::TestCase
   end
 
   def test_tutor_can_post_pdf_and_invalid_attachment_is_rejected
-    unit = FactoryBot.create(:unit, code: 'COS10001')
+    unit = FactoryBot.create(:unit, code: 'COS10001', with_students: false, task_count: 0)
     student = FactoryBot.create(:user, :student)
     project = unit.enrol_student(student, nil)
     tutor = FactoryBot.create(:user, :tutor)
@@ -249,7 +249,7 @@ class StaffNotesApiTest < ActiveSupport::TestCase
   end
 
   def test_tutor_can_edit_staff_notes
-    unit = FactoryBot.create(:unit, code: 'COS10001')
+    unit = FactoryBot.create(:unit, code: 'COS10001', with_students: false, task_count: 0)
 
     student = FactoryBot.create(:user, :student)
     student_project = unit.enrol_student(student, nil)
@@ -290,7 +290,7 @@ class StaffNotesApiTest < ActiveSupport::TestCase
   end
 
   def test_student_cant_get_staff_notes
-    unit = FactoryBot.create(:unit, code: 'COS10001')
+    unit = FactoryBot.create(:unit, code: 'COS10001', with_students: false, task_count: 0)
 
     student = FactoryBot.create(:user, :student)
     student_project = unit.enrol_student(student, nil)
@@ -335,7 +335,7 @@ class StaffNotesApiTest < ActiveSupport::TestCase
   end
 
   def test_tutor_can_delete_own_staff_notes
-    unit = FactoryBot.create(:unit, code: 'COS10001')
+    unit = FactoryBot.create(:unit, code: 'COS10001', with_students: false, task_count: 0)
 
     student = FactoryBot.create(:user, :student)
     student_project = unit.enrol_student(student, nil)
@@ -358,7 +358,7 @@ class StaffNotesApiTest < ActiveSupport::TestCase
   end
 
   def test_tutor_cant_delete_other_staff_notes
-    unit = FactoryBot.create(:unit, code: 'COS10001')
+    unit = FactoryBot.create(:unit, code: 'COS10001', with_students: false, task_count: 0)
 
     student = FactoryBot.create(:user, :student)
     student_project = unit.enrol_student(student, nil)
@@ -383,7 +383,7 @@ class StaffNotesApiTest < ActiveSupport::TestCase
   end
 
   def test_project_staff_note_count
-    unit = FactoryBot.create(:unit, code: 'COS10001')
+    unit = FactoryBot.create(:unit, code: 'COS10001', with_students: false, task_count: 0)
 
     student = FactoryBot.create(:user, :student)
     student_project = unit.enrol_student(student, nil)

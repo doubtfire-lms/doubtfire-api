@@ -7,7 +7,7 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
   include TestHelpers::TestFileHelper
 
   def setup
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.active_projects.first
     @tutor = unit.main_convenor_user
     @definition = unit.task_definitions.first
