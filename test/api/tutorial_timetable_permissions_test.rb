@@ -17,6 +17,7 @@ class TutorialTimetablePermissionsTest < ActiveSupport::TestCase
     project = FactoryBot.create(:project, unit: @unit)
     campus_tutorial = FactoryBot.create(:tutorial, unit: @unit, campus: project.campus)
     other_campus = FactoryBot.create(:campus, abbreviation: 'OTHER')
+    project.tutorial_enrolments.create!(tutorial: campus_tutorial)
     FactoryBot.create(:tutorial, unit: @unit, campus: other_campus)
     FactoryBot.create(:tutorial, unit: create_unit, campus: project.campus)
     add_auth_header_for(user: project.user)
@@ -24,7 +25,13 @@ class TutorialTimetablePermissionsTest < ActiveSupport::TestCase
     get project_timetable_path(project)
 
     assert_equal 200, last_response.status, last_response.body
-    assert_equal [@tutorial.id, campus_tutorial.id].sort, last_response_body.pluck('id').sort
+    enrolments = last_response_body.to_h { |entry| [entry.fetch('id'), entry.fetch('isEnrolled')] }
+    assert_equal({ @tutorial.id => false, campus_tutorial.id => true }, enrolments)
+
+    add_auth_header_for(user: @tutor)
+    get project_timetable_path(project)
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal [campus_tutorial.id], last_response_body.select { |entry| entry.fetch('isEnrolled') }.pluck('id')
   end
 
   def test_student_cannot_read_another_students_project_timetable_in_the_same_unit
@@ -55,6 +62,7 @@ class TutorialTimetablePermissionsTest < ActiveSupport::TestCase
     get timetable_path(@unit)
 
     assert_equal 200, last_response.status, last_response.body
+    assert_not last_response_body.any? { |entry| entry.key?('isEnrolled') }
     allocations = last_response_body.to_h { |entry| [entry.fetch('id'), entry.fetch('isAssignedToMe')] }
     assert_equal({ @tutorial.id => true, other_tutorial.id => false }, allocations)
 

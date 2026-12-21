@@ -71,11 +71,12 @@ class TutorialTimetable
   private
 
   def project_tutorials
+    @enrolled_ids = @project.tutorial_enrolments.pluck(:tutorial_id)
     tutorials = @unit.tutorials
     return tutorials unless @project.campus_id
 
     tutorials.where(campus_id: [nil, @project.campus_id])
-             .or(tutorials.where(id: @project.tutorial_enrolments.select(:tutorial_id)))
+             .or(tutorials.where(id: @enrolled_ids))
   end
 
   def entry(tutorial, student_counts)
@@ -99,6 +100,7 @@ class TutorialTimetable
       startAt: schedule.starts_at&.iso8601,
       endAt: schedule.ends_at&.iso8601
     }
+    data[:isEnrolled] = @enrolled_ids.include?(tutorial.id) if @project
     return data unless @viewer
 
     data.merge(
