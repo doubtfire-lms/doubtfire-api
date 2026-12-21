@@ -36,13 +36,15 @@ class CommentTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status, last_response_body
     assert_equal 3, last_response_body.length, last_response_body.inspect
 
-    keys = %w[id comment has_attachment type is_new reply_to_id author recipient created_at recipient_read_time]
+    keys = %w[id comment has_attachment type source is_new reply_to_id author recipient created_at recipient_read_time]
     keys_test = %w[id comment reply_to_id]
 
     last_response_body.each do |resp|
       assert_json_limit_keys_to_exactly keys, resp
       comment = TaskComment.find(resp['id'])
       assert_json_matches_model comment, resp, keys_test
+      assert_equal 'manual', resp['source']
+      assert_equal false, resp.dig('author', 'is_system')
       assert resp['is_new'], resp.inspect
     end
 
@@ -51,9 +53,6 @@ class CommentTest < ActiveSupport::TestCase
 
     assert_equal 200, last_response.status, last_response_body
     assert_equal 3, last_response_body.length, last_response_body.inspect
-
-    keys = %w[id comment has_attachment type is_new reply_to_id author recipient created_at recipient_read_time]
-    keys_test = %w[id comment reply_to_id]
 
     last_response_body.each do |resp|
       assert_json_limit_keys_to_exactly keys, resp
