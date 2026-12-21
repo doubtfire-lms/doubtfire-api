@@ -136,7 +136,67 @@ class TutorialSessionsApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status
     post "#{path}/leave"
     assert_equal 403, last_response.status
+    get "#{path}/allocations"
+    assert_equal 403, last_response.status
+    patch "#{path}/tables/1", { access: 'closed', previous_access: 'open' }
+    assert_equal 403, last_response.status
+    put "#{path}/allocations/1", { table_id: 1 }
+    assert_equal 403, last_response.status
+    delete "#{path}/allocations/1", { table_id: 1 }
+    assert_equal 403, last_response.status
     assert_plan_access(path, 403)
+  end
+
+  def test_preparation_allows_allocations_and_detects_conflicting_edits
+    travel_to @start - 15.minutes
+    add_auth_header_for(user: @tutor)
+    path = join_session
+    session = @tutorial.tutorial_sessions.sole
+    first = session.tutorial_session_tables.create!(label: '1', x: 0.2, y: 0.5)
+    second = session.tutorial_session_tables.create!(label: '2', x: 0.8, y: 0.5)
+    project = FactoryBot.create(:project, unit: @tutorial.unit)
+    @tutorial.tutorial_enrolments.create!(project: project)
+    other = FactoryBot.create(:project, unit: @tutorial.unit)
+    allocation = "#{path}/allocations/#{project.id}"
+
+    patch "#{path}/tables/#{first.id}", { access: 'assigned_only', previous_access: 'open' }
+    assert_equal 204, last_response.status
+    patch "#{path}/tables/#{first.id}", { access: 'closed', previous_access: 'open' }
+    assert_equal 409, last_response.status
+    put "#{path}/allocations/#{other.id}", { table_id: first.id }
+    assert_equal 404, last_response.status
+    put allocation, { table_id: first.id }
+    assert_equal 204, last_response.status
+    get "#{path}/allocations"
+    assert_equal 200, last_response.status
+    student = last_response_body.sole
+    assert_equal project.id, student.fetch('project_id')
+    assert_equal first.id, student.fetch('table_id')
+    assert_nil student.fetch('current_table_id')
+    assert_nil session.reload.started_at
+    assert_empty session.tutorial_session_participants.student
+
+    put allocation, { table_id: second.id }
+    assert_equal 409, last_response.status
+    put allocation, { table_id: second.id, previous_table_id: first.id }
+    assert_equal 204, last_response.status
+    delete allocation, { table_id: first.id }
+    assert_equal 409, last_response.status
+    delete allocation, { table_id: second.id }
+    assert_equal 204, last_response.status
+    assert_empty session.tutorial_session_table_allocations
+  end
+
+  def test_allocations_require_a_current_tutor_visit_and_session_window
+    path = join_session
+    post "#{path}/leave"
+    get "#{path}/allocations"
+    assert_equal 409, last_response.status
+    join_session
+    travel_to @start + 2.hours
+    add_auth_header_for(user: @tutor)
+    get "#{path}/allocations"
+    assert_equal 409, last_response.status
   end
 
   def test_reads_preserve_attendance_and_rejoining_starts_a_new_visit_with_a_closed_queue

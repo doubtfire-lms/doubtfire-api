@@ -38,6 +38,15 @@ class TutorialSessionsApi < Grape::API
       end
     end
 
+    def allocation_project!(session, expected_table_id)
+      project = session.enrolled_projects.find(params[:project_id])
+      allocation = session.tutorial_session_table_allocations.find_by(project: project)
+      if allocation&.tutorial_session_table_id != expected_table_id
+        error!({ error: 'This allocation has changed. Check the updated table and try again.' }, 409)
+      end
+      project
+    end
+
     def session_layout
       session = session_for(:view_tutorial_session)
       outside_window! unless session.tutor_accessible?
@@ -123,6 +132,76 @@ class TutorialSessionsApi < Grape::API
 
     layer = layout.room.building_floor.floor_plan_layers.find(params[:layer_id])
     send_plan_image(layer.file_key, revalidate: true)
+  end
+
+  desc 'List enrolled students, their allocations and current tables'
+  params do
+    requires :id, type: Integer
+  end
+  get '/tutorial_sessions/:id/allocations' do
+    session = session_for(:manage_tutorial_session)
+    with_present_tutor(session) do
+      allocations = session.tutorial_session_table_allocations.pluck(:project_id, :tutorial_session_table_id).to_h
+      students = session.tutorial_session_participants.student.joins(:tutorial_session_participant_visits)
+                        .merge(TutorialSessionParticipantVisit.current)
+      visits = students.joins(:tutorial_session_table_visits).merge(TutorialSessionTableVisit.current)
+                       .pluck(:user_id, :tutorial_session_table_id).to_h
+      session.enrolled_projects.preload(:user).order(:id).map do |project|
+        {
+          project_id: project.id, name: project.user.name, student_id: project.user.student_id,
+          table_id: allocations[project.id], current_table_id: visits[project.user_id]
+        }
+      end
+    end
+  end
+
+  desc 'Change table access for new check-ins'
+  params do
+    requires :id, :table_id, type: Integer
+    requires :access, :previous_access, type: String, values: TutorialSessionTable.accesses.keys
+  end
+  patch '/tutorial_sessions/:id/tables/:table_id' do
+    session = session_for(:manage_tutorial_session)
+    with_present_tutor(session) do
+      table = session.tutorial_session_tables.find(params[:table_id])
+      if table.access != params[:previous_access]
+        error!({ error: 'Table access has changed. Check the updated access and try again.' }, 409)
+      end
+
+      table.update!(access: params[:access])
+    end
+    status 204
+    body false
+  end
+
+  desc 'Allocate a student or move their allocation from the specified previous table'
+  params do
+    requires :id, :project_id, :table_id, type: Integer
+    optional :previous_table_id, type: Integer
+  end
+  put '/tutorial_sessions/:id/allocations/:project_id' do
+    session = session_for(:manage_tutorial_session)
+    with_present_tutor(session) do
+      project = allocation_project!(session, params[:previous_table_id])
+      table = session.tutorial_session_tables.find(params[:table_id])
+      session.allocate_table!(project: project, table: table, allocated_by: current_user)
+    end
+    status 204
+    body false
+  end
+
+  desc 'Remove a student allocation from the specified table'
+  params do
+    requires :id, :project_id, :table_id, type: Integer
+  end
+  delete '/tutorial_sessions/:id/allocations/:project_id' do
+    session = session_for(:manage_tutorial_session)
+    with_present_tutor(session) do
+      project = allocation_project!(session, params[:table_id])
+      session.remove_table_allocation!(project: project, removed_by: current_user)
+    end
+    status 204
+    body false
   end
 
   desc 'Start the tutorial for everyone in the room'

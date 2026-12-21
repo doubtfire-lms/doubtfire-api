@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_21_074523) do
   create_table "activity_types", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "abbreviation", null: false
@@ -1257,6 +1257,19 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
     t.datetime "updated_at", null: false
     t.index ["tutorial_session_id", "user_id"], name: "idx_on_tutorial_session_id_user_id_43aebadb15", unique: true
     t.index ["user_id"], name: "index_tutorial_session_participants_on_user_id"
+  end
+
+  create_table "tutorial_session_table_allocations", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "tutorial_session_id", null: false
+    t.bigint "tutorial_session_table_id", null: false
+    t.bigint "project_id", null: false
+    t.bigint "allocated_by_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["allocated_by_id"], name: "index_tutorial_session_table_allocations_on_allocated_by_id"
+    t.index ["project_id"], name: "index_tutorial_session_table_allocations_on_project_id"
+    t.index ["tutorial_session_id", "project_id"], name: "index_table_allocations_on_session_and_project", unique: true
+    t.index ["tutorial_session_table_id"], name: "idx_on_tutorial_session_table_id_948bfd1033"
   end
 
   create_table "tutorial_session_table_visits", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|

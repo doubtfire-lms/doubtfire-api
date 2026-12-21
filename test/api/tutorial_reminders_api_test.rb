@@ -14,7 +14,7 @@ class TutorialRemindersApiTest < ActiveSupport::TestCase
     @tutor = FactoryBot.create(:user, :tutor)
     @role = @unit.employ_staff(@tutor, Role.tutor)
     @tutorial = FactoryBot.create(:tutorial, unit: @unit, unit_role: @role, campus: nil,
-                                            meeting_day: 'Monday', meeting_time: '10:00', duration_minutes: 60)
+                                             meeting_day: 'Monday', meeting_time: '10:00', duration_minutes: 60)
     @project = FactoryBot.create(:project, unit: @unit)
     @project.tutorial_enrolments.create!(tutorial: @tutorial)
   end
