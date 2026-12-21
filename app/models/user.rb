@@ -15,6 +15,22 @@ class String
 end
 
 class User < ApplicationRecord
+  SYSTEM_USERNAME = 'ontrack-system'.freeze
+
+  scope :people, -> { where.not(username: SYSTEM_USERNAME) }
+
+  def self.system
+    eager_load(:role).find_by!(username: SYSTEM_USERNAME, roles: { name: 'System' })
+  end
+
+  def system?
+    self[:username] == SYSTEM_USERNAME && role&.name == 'System'
+  end
+
+  def readonly?
+    username_in_database == SYSTEM_USERNAME || super
+  end
+
   has_many :course_enrolments, dependent: :destroy
   has_many :courses, through: :course_enrolments
   include AuthenticationHelpers
@@ -86,6 +102,8 @@ class User < ApplicationRecord
   # Authenticates a user against a piece of data
   #
   def authenticate?(data)
+    return false if system?
+
     if aaf_auth?
       valid_jwt?(data)
     elsif ldap_auth?
@@ -159,6 +177,8 @@ class User < ApplicationRecord
   # Returns authentication of the user
   #
   def token_for_text?(a_token, token_type)
+    return if system?
+
     tokens_to_check = self.auth_tokens
     tokens_to_check = tokens_to_check.where(token_type: token_type) if token_type.present?
 
@@ -232,6 +252,10 @@ class User < ApplicationRecord
 
   def can_change_to_role?
     new_role = self.role
+    if new_role&.name == 'System'
+      errors.add(:role, 'is reserved for the system account') unless new_record? && system?
+      return
+    end
 
     fail_if_in_unit_role = [Role.tutor, Role.convenor] if new_role == Role.student
     fail_if_in_unit_role = [Role.convenor] if new_role == Role.tutor
@@ -252,7 +276,7 @@ class User < ApplicationRecord
   end
 
   def has_student_capability?
-    true
+    !system?
   end
 
   def has_tutor_capability?
@@ -544,7 +568,7 @@ class User < ApplicationRecord
           attribute
         end
       end
-      User.order('id').each do |user|
+      User.people.order('id').each do |user|
         values = user.attributes.select { |attribute| exportables.include? attribute }.map do |key, value|
           # pass in a blank encrypted_password and the role name instead of just role_id
           if key == 'encrypted_password'
@@ -613,6 +637,11 @@ class User < ApplicationRecord
 
         new_role = Role.with_name(role)
         username = username.downcase # ensure that find by username uses lowercase
+
+        if username == SYSTEM_USERNAME
+          errors << { row: row, message: 'The system account is reserved' }
+          next
+        end
 
         if new_role.nil?
           errors << { row: row, message: "Unable to find role #{new_role}" }

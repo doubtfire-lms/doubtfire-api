@@ -30,6 +30,8 @@ class Notification < ApplicationRecord
   COMMUNICATION_KINDS = %w[communication_email].freeze
   TASK_DEADLINE_KINDS = %w[task_start_now task_due_soon task_overdue].freeze
   FEEDBACK_WARNING_KINDS = %w[feedback_warning].freeze
+  # The submission job or the discussion comment already raises a dedicated alert.
+  STATUS_SOURCES_WITH_ALERTS = %w[pdf_generation_failed submission_timeout overseer_failed discuss_expired].freeze
 
   belongs_to :recipient, class_name: 'User', inverse_of: :received_notifications
   belongs_to :unit
@@ -69,6 +71,12 @@ class Notification < ApplicationRecord
 
       if kind == 'task_status_changed'
         resolve_for(recipient: recipient, task: recipient_task, kinds: kind)
+        next if STATUS_SOURCES_WITH_ALERTS.include?(comment.source)
+        # An abandoned run only has a dedicated alert if Overseer had already posted a report.
+        if comment.source == 'overseer_timeout'
+          run = comment.task.overseer_assessments.order(created_at: :desc, id: :desc).first
+          next if run && run.notifications.unread.exists?(recipient: recipient, task: recipient_task, kind: 'overseer_failed')
+        end
       elsif kind == 'discuss_expired'
         resolve_for(recipient: recipient, task: recipient_task, kinds: 'discuss_warning')
       end
@@ -111,7 +119,7 @@ class Notification < ApplicationRecord
         unit: recipient_task.unit,
         project: recipient_task.project,
         task: recipient_task,
-        actor: teaching_task.tutor,
+        actor: User.system,
         kind: 'overseer_failed',
         overseer_assessment: assessment,
         deduplication_key: "overseer-assessment:#{assessment.id}:failed",
@@ -129,7 +137,7 @@ class Notification < ApplicationRecord
         unit: recipient_task.unit,
         project: recipient_task.project,
         task: recipient_task,
-        actor: task.project.tutor_for(task.task_definition),
+        actor: User.system,
         kind: 'pdf_generation_failed',
         deduplication_key: "pdf-generation:#{task.id}:#{version}:failed"
       )
@@ -217,6 +225,7 @@ class Notification < ApplicationRecord
     kind = attributes.fetch(:kind)
     deduplication_key = attributes.fetch(:deduplication_key)
     return unless unit.active
+    return if recipient.system?
     return if withdrawn_student?(attributes[:project], recipient)
 
     settings = NotificationSetting.for(recipient)
@@ -470,7 +479,7 @@ class Notification < ApplicationRecord
       'task_status_changed'
     when DiscussTimeoutComment
       comment.content_type == DiscussTimeoutComment.expired ? 'discuss_expired' : 'discuss_warning'
-    when AssessmentComment
+    when AssessmentComment, SystemComment
       nil
     else
       # Automated bookkeeping comments - plan changes, check-ins, discussed-in-class,

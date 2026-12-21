@@ -364,60 +364,49 @@ class Unit < ApplicationRecord
     expiry_at = task.discuss_timeout_expiry_at(discuss_timeout_expire_days, teaching_breaks: teaching_breaks)
     return 0 if expiry_at.to_date >= last_teaching_date
 
-    actor = task.project.tutor_for(task.task_definition) || main_convenor&.user
-    return 0 if actor.blank?
-
     elapsed_days = task.discuss_timeout_elapsed_days(now_time, teaching_breaks: teaching_breaks)
     if now_time.in_time_zone(expiry_at.time_zone).to_date > expiry_at.to_date
-      expire_discuss_timeout_task(task, actor)
+      expire_discuss_timeout_task(task)
     elsif elapsed_days >= discuss_timeout_warning_days
-      warn_discuss_timeout_task(task, actor, teaching_breaks: teaching_breaks)
+      warn_discuss_timeout_task(task, teaching_breaks: teaching_breaks)
     else
       0
     end
   end
 
-  def warn_discuss_timeout_task(task, actor, teaching_breaks: nil)
+  def warn_discuss_timeout_task(task, teaching_breaks: nil)
     return 0 if task.notified_discuss_warning_at.present?
 
     expiry_date = discuss_timeout_expiry_date(task, teaching_breaks: teaching_breaks)
     created_comment = false
     Task.transaction do
-      comment = task.add_discuss_timeout_comment(
-        actor,
-        DiscussTimeoutComment.warning,
-        "You must discuss this task with your tutor on or before #{formatted_discuss_timeout_date(expiry_date)}. If it has not been discussed by then, it will move to Fix and Resubmit, and you will need to resubmit your work."
-      )
+      comment = task.add_discuss_timeout_comment(DiscussTimeoutComment.warning, deadline: formatted_discuss_timeout_date(expiry_date))
       raise ActiveRecord::Rollback if comment.blank?
 
       task.update!(notified_discuss_warning_at: Time.zone.now)
-      queue_discuss_timeout_email(task, actor, :approaching, expiry_date)
+      queue_discuss_timeout_email(task, :approaching, expiry_date)
       created_comment = true
     end
 
     created_comment ? 1 : 0
   end
 
-  def expire_discuss_timeout_task(task, actor)
+  def expire_discuss_timeout_task(task)
     return 0 if task.notified_discuss_expiry_at.present?
 
     created_comment = false
     Task.transaction do
       task.update!(notified_discuss_expiry_at: Time.zone.now)
-      unless task.trigger_transition(trigger: 'fix', by_user: actor, system_transition: true)
+      unless task.trigger_transition(trigger: 'fix', by_user: User.system, source: :discuss_expired)
         raise ActiveRecord::Rollback
       end
 
-      comment = task.add_discuss_timeout_comment(
-        actor,
-        DiscussTimeoutComment.expired,
-        "This task moved to Fix and Resubmit because it was not discussed by the deadline. Review any feedback and resubmit it when you are ready."
-      )
+      comment = task.add_discuss_timeout_comment(DiscussTimeoutComment.expired)
       unless comment
         raise ActiveRecord::Rollback
       end
 
-      queue_discuss_timeout_email(task, actor, :missed)
+      queue_discuss_timeout_email(task, :missed)
       created_comment = true
     end
 
@@ -435,13 +424,17 @@ class Unit < ApplicationRecord
     "#{result} #{date.year}"
   end
 
-  def queue_discuss_timeout_email(task, actor, type, expiry_date = nil)
+  def queue_discuss_timeout_email(task, type, expiry_date = nil)
     return unless task.project.enrolled
+
+    # The mailer needs a real reply address, independent of the comment author.
+    sender = task.tutor || main_convenor&.user
+    return unless sender
 
     kind = type == :approaching ? 'discuss_warning' : 'discuss_expired'
     return unless NotificationSetting.for(task.project.student).delivers?(self, kind, :email)
 
-    SendDiscussTimeoutEmailJob.perform_async(task.id, actor.id, type.to_s, expiry_date&.iso8601)
+    SendDiscussTimeoutEmailJob.perform_async(task.id, sender.id, type.to_s, expiry_date&.iso8601)
   end
 
   def detailed_name
@@ -2215,18 +2208,20 @@ class Unit < ApplicationRecord
   OVERSEER_MAX_QUEUE_WAIT = 24.hours
   LATE_SUBMISSION_WINDOW = 5.seconds
   STAFF_CORRECTION_WINDOW = 1.minute
+  # These paths update the status directly, bypassing the engagement created by Task#assess or Task#engage.
+  DIRECT_STATUS_SOURCES = %w[overseer overseer_passed overseer_failed deadline_updated extension_auto_granted assessment_policy_updated].freeze
 
   # Match a run once on the stored task before attributing its status comment to a teaching unit.
   # Matching independently in each unit could classify another tutor's manual change as automated.
-  def overseer_status_comment_ids
-    work_ids = tasks.select('COALESCE(tasks.module_task_id, tasks.id)')
+  def legacy_overseer_status_comment_ids(legacy_tasks)
+    work_ids = legacy_tasks.select('COALESCE(tasks.module_task_id, tasks.id)')
     assessments = OverseerAssessment.where(task_id: work_ids).where.not(result_task_status: nil)
     runs_by_task = assessments.order(:created_at, :id).pluck(:task_id, :result_task_status, :created_at).group_by(&:first)
     matches = Set.new
     return matches if runs_by_task.empty?
 
     staff_comments = TaskStatusComment.joins(task: :project)
-                                     .where(task_id: assessments.select(:task_id))
+                                     .where(task_id: assessments.select(:task_id), source: nil)
                                      .where.not(task_status_id: nil)
                                      .where('task_comments.user_id <> projects.user_id')
                                      .order(:created_at, :id)
@@ -2244,40 +2239,63 @@ class Unit < ApplicationRecord
     end
     matches
   end
-  private :overseer_status_comment_ids
+  private :legacy_overseer_status_comment_ids
 
-  # Heuristic: staff status comments near an automated comment, matching an overseer run's result, or set by a late submission count as automated.
-  def status_comment_counts_by_source
-    student_ids = projects.pluck(:user_id).to_set
-    markers = TaskComment.for_teaching_tasks(tasks)
+  # Only status comments written before source tracking need the old estimates.
+  def legacy_status_evidence(task_ids)
+    return [{}, Set.new] if task_ids.empty?
+
+    legacy_tasks = tasks.where(id: task_ids)
+    markers = TaskComment.for_teaching_tasks(legacy_tasks)
+                         .where(source: nil)
                          .where("task_comments.comment LIKE '**Automated comment%' OR task_comments.content_type = ?", DiscussTimeoutComment.expired)
                          .pluck('tasks.id', :created_at)
                          .group_by(&:first)
+    [markers, legacy_overseer_status_comment_ids(legacy_tasks)]
+  end
+  private :legacy_status_evidence
 
-    comments = TaskStatusComment.for_teaching_tasks(tasks)
-                                .where.not(task_status_id: nil)
-                                .order(:created_at, :id)
-                                .pluck(:id, 'tasks.id', :user_id, :task_status_id, :created_at)
-                                .group_by { |row| row[1] }
+  def status_comment_counts_by_source
+    system_id = User.system.id
+    student_ids = projects.pluck(:user_id).to_set
+    comments = TaskComment.for_teaching_tasks(tasks)
+                          .where(type: %w[TaskStatusComment SystemComment])
+                          .order(:created_at, :id)
+                          .pluck(:id, 'tasks.id', :user_id, :task_status_id, :created_at, :source)
+                          .group_by { |row| row[1] }
 
+    legacy_ids = comments.filter_map { |task_id, rows| task_id if rows.any? { |row| row.last.nil? } }
+    markers, overseer_comment_ids = legacy_status_evidence(legacy_ids)
     ready_id = TaskStatus.ready_for_feedback.id
     late_status_ids = [TaskStatus.time_exceeded.id, TaskStatus.assess_in_portfolio.id]
-    overseer_comment_ids = overseer_status_comment_ids
-
     counts = Hash.new { |hash, key| hash[key] = Hash.new(0) }
 
     comments.each do |task_id, rows|
-      submission_times = rows.filter_map { |_, _, _, status_id, time| time if status_id == ready_id }
+      submission_times = rows.filter_map { |_, _, _, status_id, time, source| time if source.nil? && status_id == ready_id }
       marker_times = markers.fetch(task_id, []).map(&:last)
-      events = rows.map do |id, _, user_id, status_id, created_at|
+      events = []
+      rows.each do |id, _, user_id, status_id, created_at, source|
+        # A failed Overseer run can leave a message without changing the status.
+        unless status_id
+          events.last[:bounced] = true if source == 'overseer_failed' && events.last&.dig(:status_id) == ready_id
+          next
+        end
+
         student = student_ids.include?(user_id)
-        automated = !student && (
-          overseer_comment_ids.include?(id) ||
-          marker_times.any? { |time| (time - created_at).abs <= AUTOMATED_STATUS_WINDOW } ||
-          (late_status_ids.include?(status_id) &&
-            submission_times.any? { |time| created_at.between?(time, time + LATE_SUBMISSION_WINDOW) })
-        )
-        { status_id: status_id, created_at: created_at, automated: automated, staff_manual: !student && !automated }
+        automated = user_id == system_id
+        if automated && DIRECT_STATUS_SOURCES.include?(source)
+          counts[task_id]["#{TaskStatus.id_to_key(status_id)}_direct"] += 1
+        elsif source == 'late_submission' && events.last&.dig(:status_id) == ready_id
+          # A late upload records an engagement only for the resulting overdue status.
+          counts[task_id]['ready_for_feedback_direct'] += 1
+        end
+        if source.nil? && !student
+          automated = overseer_comment_ids.include?(id) ||
+                      marker_times.any? { |time| (time - created_at).abs <= AUTOMATED_STATUS_WINDOW } ||
+                      (late_status_ids.include?(status_id) &&
+                        submission_times.any? { |time| created_at.between?(time, time + LATE_SUBMISSION_WINDOW) })
+        end
+        events << { status_id: status_id, created_at: created_at, automated: automated, staff_manual: !student && !automated, legacy: source.nil? }
       end
 
       count_status_events(counts[task_id], events, marker_times, ready_id)
@@ -2298,14 +2316,16 @@ class Unit < ApplicationRecord
       next unless event[:status_id] == ready_id
 
       following = events[index + 1]
-      # Failed overseer tests without a status change still leave an automated comment before the next status.
-      bounced = following&.dig(:automated) ||
-                marker_times.any? { |time| time >= event[:created_at] && (following.nil? || time <= following[:created_at]) }
+      bounced = event[:bounced] || following&.dig(:automated)
+      if event[:legacy]
+        bounced ||= marker_times.any? { |time| time >= event[:created_at] && (following.nil? || time <= following[:created_at]) }
+      end
       task_counts[bounced ? 'ready_for_feedback_auto_bounced' : 'ready_for_feedback_reached_tutor'] += 1
     end
   end
 
   def times_tasks_have_been_assessed
+    totals = %w[complete need_help fix_and_resubmit redo discuss demonstrate ready_for_feedback]
     status_keys = (2..15).map { |id| TaskStatus.id_to_key(id).to_s }
     source_columns = status_keys.flat_map { |key| ["#{key}_manual", "#{key}_automated"] } +
                      %w[ready_for_feedback_auto_bounced ready_for_feedback_reached_tutor]
@@ -2322,13 +2342,7 @@ class Unit < ApplicationRecord
         'Enrolled',
         'Task Definition',
         'Task ID',
-        'complete',
-        'need_help',
-        'fix_and_resubmit',
-        'redo',
-        'discuss',
-        'demonstrate',
-        'ready_for_feedback',
+        *totals,
         'discussed_in_class',
         *source_columns
       ]
@@ -2359,6 +2373,7 @@ class Unit < ApplicationRecord
       )
       .group("tasks.id, task_definitions.abbreviation, tutorials.id, users.id, projects.enrolled")
       .each do |row|
+        counts = source_counts[row["task_id"]]
         csv << [
           row["tutorial_abbreviation"],
           row["unit_role_id"].present? ? UnitRole.find(row["unit_role_id"]).user.name : "",
@@ -2368,15 +2383,9 @@ class Unit < ApplicationRecord
           row["enrolled"],
           row["task_abbr"],
           row["task_id"],
-          row["complete_count"],
-          row["need_help_count"],
-          row["fix_and_resubmit_count"],
-          row["redo_count"],
-          row["discuss_count"],
-          row["demonstrate_count"],
-          row["ready_for_feedback_count"],
+          *totals.map { |key| row["#{key}_count"].to_i + counts["#{key}_direct"] },
           row["discussed_in_class_count"],
-          *source_columns.map { |column| source_counts.dig(row["task_id"], column) || 0 }
+          *source_columns.map { |column| counts[column] }
         ]
       end
     end
@@ -4752,9 +4761,10 @@ class Unit < ApplicationRecord
 
     # If the mark_late_submissions_as_assess_in_portfolio was enabled, move all Time & Feedback exceeded tasks to Assess in Portfolio
     overdue_statuses = [TaskStatus.time_exceeded.id]
+    system_user = User.system
 
     tasks.where(task_status_id: overdue_statuses).find_each do |task|
-      task.add_status_comment(main_convenor.user, TaskStatus.assess_in_portfolio)
+      task.add_status_comment(system_user, TaskStatus.assess_in_portfolio, source: :assessment_policy_updated)
       task.update(task_status_id: TaskStatus.assess_in_portfolio.id)
     end
   end

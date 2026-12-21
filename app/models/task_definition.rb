@@ -448,9 +448,10 @@ class TaskDefinition < ApplicationRecord
     return unless saved_change_to_assess_in_portfolio_only? && assess_in_portfolio_only?
 
     overdue_statuses = [TaskStatus.time_exceeded.id]
+    system_user = User.system
 
     tasks.where(task_status_id: overdue_statuses).find_each do |task|
-      task.add_status_comment(unit.main_convenor.user, TaskStatus.assess_in_portfolio)
+      task.add_status_comment(system_user, TaskStatus.assess_in_portfolio, source: :assessment_policy_updated)
       task.update(task_status_id: TaskStatus.assess_in_portfolio.id)
     end
   end
@@ -464,8 +465,9 @@ class TaskDefinition < ApplicationRecord
                        .where('submission_date > ?', original_due_date)
                        .where(task_status: [TaskStatus.time_exceeded, TaskStatus.assess_in_portfolio])
 
+    system_user = User.system
     late_submissions.each do |task|
-      task.add_status_comment(unit.main_convenor.user, TaskStatus.ready_for_feedback)
+      task.add_status_comment(system_user, TaskStatus.ready_for_feedback, source: :deadline_updated)
       task.update(task_status_id: TaskStatus.ready_for_feedback.id)
     end
   end

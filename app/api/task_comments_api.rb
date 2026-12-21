@@ -184,6 +184,8 @@ class TaskCommentsApi < Grape::API
     # Comments that don't reveal a delete button
     protected_comment_types = [
       AssessmentComment,
+      DiscussTimeoutComment,
+      SystemComment,
       ExtensionComment,
       SubmissionComment,
       ScormComment,

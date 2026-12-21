@@ -564,7 +564,7 @@ class Task < ApplicationRecord
       if role_for(user) == :tutor
         extension.assess_extension user, true, true
       else
-        extension.assess_extension unit.main_convenor_user, true, true
+        extension.assess_extension User.system, true, true
       end
     end
 
@@ -591,7 +591,7 @@ class Task < ApplicationRecord
       # Was the task previously assessed as time exceeded? ... with the extension should this change?
       if self.task_status == TaskStatus.time_exceeded && submitted_before_due?
         update(task_status: TaskStatus.ready_for_feedback)
-        add_status_comment(by_user, self.task_status)
+        add_status_comment(by_user, self.task_status, source: by_user.system? ? :extension_auto_granted : :manual)
       end
 
       return true
@@ -951,10 +951,11 @@ class Task < ApplicationRecord
   end
 
   def perform_transition(trigger: '', by_user: nil, group_transition: false, quality: 1, recursive_fix: false,
-                         check_feedback: false, system_transition: false, test_submission: false)
+                         check_feedback: false, source: :manual, test_submission: false)
     #
     # Ensure that assessor is allowed to update the task in the indicated way
     #
+    system_transition = by_user&.system?
     role = transition_role_for(by_user, system_transition)
 
     return nil if role.nil?
@@ -985,7 +986,7 @@ class Task < ApplicationRecord
     when TaskStatus.assess_in_portfolio
       assess_in_portfolio(by_user, student_transition: student_transition, test_submission: test_submission)
     when TaskStatus.not_started, TaskStatus.need_help, TaskStatus.working_on_it
-      add_status_comment(by_user, status)
+      add_status_comment(by_user, status, source: source)
       engage status
     else
       if assessment_transition_allowed?(by_user, role, status)
@@ -1037,7 +1038,7 @@ class Task < ApplicationRecord
           assess status, by_user, Time.zone.now, recursive_fix
 
           # Add a status comment for new assessments - only recorded on submitter's task in groups
-          add_status_comment(by_user, status)
+          add_status_comment(by_user, status, source: source)
         end
       else
         return nil
@@ -1045,7 +1046,7 @@ class Task < ApplicationRecord
     end
 
     # if this is a status change of a group task -- and not already doing group update
-    propagate_group_transition(trigger, by_user, quality) unless group_transition
+    propagate_group_transition(trigger, by_user, quality, source) unless group_transition
 
     true
   end
@@ -1054,16 +1055,16 @@ class Task < ApplicationRecord
   def transition_role_for(by_user, system_transition)
     return role_for(by_user) if module_source?
 
-    system_transition && by_user.present? ? :tutor : role_for(by_user)
+    system_transition ? :tutor : role_for(by_user)
   end
 
-  def propagate_group_transition(trigger, by_user, quality)
+  def propagate_group_transition(trigger, by_user, quality, source)
     return unless group_task?
 
     logger.debug "Group task transition for #{group_submission} set to status #{trigger} (id=#{id})"
     return if [TaskStatus.working_on_it, TaskStatus.need_help].include?(task_status)
 
-    ensured_group_submission.propagate_transition self, trigger, by_user, quality
+    ensured_group_submission.propagate_transition(self, trigger, by_user, quality, source)
   end
 
   def with_module_task_lock(&)
@@ -1312,10 +1313,11 @@ class Task < ApplicationRecord
           next unless task.task_status == TaskStatus.ready_for_feedback
           # Since we are calling this assess method again, we recursively check for more dependent tasks that need to be updated
           task.assess(TaskStatus.fix_and_resubmit, assessor, assess_date, recursive_fix)
-          task.add_status_comment(assessor, TaskStatus.fix_and_resubmit)
+          task.add_status_comment(assessor, TaskStatus.fix_and_resubmit, source: :recursive_fix)
           task.add_text_comment(
             assessor,
-            "**Automated comment**: A prerequisite task was updated to Fix and Resubmit, so this task was updated as well. You may need to review and update the prerequisite before resubmitting.",
+            I18n.t!('task_comments.recursive_fix', prerequisite: task_definition.abbreviation),
+            source: :recursive_fix,
             attention_audience: :student
           )
         end
@@ -1380,16 +1382,17 @@ class Task < ApplicationRecord
     # If it is submitted before the due date, or student has already made a submission before the due date
     if module_task
       self.task_status = ModuleTaskSync.submission_status_for(self) unless ready_for_feedback?
-      add_status_comment(tutor, task_status) unless ready_for_feedback?
+      add_status_comment(User.system, task_status, source: :late_submission) unless ready_for_feedback?
     elsif feedback_available?(submission_date)
       self.task_status = TaskStatus.ready_for_feedback
     else
+      system_user = User.system
       if unit.mark_late_submissions_as_assess_in_portfolio || task_definition.assess_in_portfolio_only
-        assess TaskStatus.assess_in_portfolio, by_user
+        assess TaskStatus.assess_in_portfolio, system_user
       else
-        assess TaskStatus.time_exceeded, by_user
+        assess TaskStatus.time_exceeded, system_user
       end
-      add_status_comment(project.tutor_for(task_definition), self.task_status)
+      add_status_comment(system_user, task_status, source: :late_submission)
       grade_task(-1) if task_definition.is_graded? && self.grade.nil?
     end
 
@@ -1530,7 +1533,11 @@ class Task < ApplicationRecord
     task_definition.weighting.to_f
   end
 
-  def add_text_comment(user, text, reply_to_id = nil, attention_audience: nil)
+  def add_system_comment(source, message: nil)
+    add_text_comment(User.system, message || I18n.t!("system_comments.#{source}"), source: source, attention_audience: :student)
+  end
+
+  def add_text_comment(user, text, reply_to_id = nil, attention_audience: nil, source: :manual)
     text = text.strip
     return nil if user.nil? || text.nil? || text.empty?
 
@@ -1541,7 +1548,8 @@ class Task < ApplicationRecord
 
     ensured_group_submission if group_task? && group
 
-    comment = TaskComment.create
+    comment = user.system? ? SystemComment.new : TaskComment.new
+    comment.source = source
     comment.task = self
     comment.user = user
     comment.comment = text
@@ -1561,10 +1569,10 @@ class Task < ApplicationRecord
     ensured_group_submission.submitted_by? self.project # return true if submitted by this project
   end
 
-  def add_status_comment(current_user, status)
+  def add_status_comment(current_user, status, source: :manual)
     return nil unless individual_task_or_submitter_of_group_task? # only record status comments on submitter task
 
-    comment = TaskStatusComment.create
+    comment = TaskStatusComment.new(source: source)
     comment.task = self
     comment.user = current_user
     comment.comment = status.name
@@ -1608,13 +1616,14 @@ class Task < ApplicationRecord
     discussed
   end
 
-  def add_discuss_timeout_comment(current_user, content_type, text)
+  def add_discuss_timeout_comment(content_type, **options)
     return nil unless individual_task_or_submitter_of_group_task?
 
-    comment = DiscussTimeoutComment.create
+    source = content_type == DiscussTimeoutComment.warning ? :discuss_warning : :discuss_expired
+    comment = DiscussTimeoutComment.new(source: source)
     comment.task = self
-    comment.user = current_user
-    comment.comment = text
+    comment.user = User.system
+    comment.comment = I18n.t!("system_comments.#{source}", **options)
     comment.content_type = content_type
     comment.recipient = project.student
     comment.save!
@@ -2207,17 +2216,8 @@ class Task < ApplicationRecord
       return true
     rescue => e
       SubmissionHistory.clear_document_previews(self)
-      trigger_transition trigger: 'fix', by_user: project.tutor_for(task_definition)
-      comment = if e.is_a?(ImageProcessingError)
-                  "**Automated Comment**: #{e.message}"
-                else
-                  "**Automated Comment**: Something went wrong with your submission. Check that code files do not contain invalid characters, documents are valid PDF or DOCX files, images are valid, and zip files are valid, then resubmit this task."
-                end
-      add_text_comment(
-        project.tutor_for(task_definition),
-        comment,
-        attention_audience: :student
-      )
+      trigger_transition(trigger: 'fix', by_user: User.system, source: :pdf_generation_failed)
+      add_system_comment(:pdf_generation_failed, message: e.is_a?(ImageProcessingError) ? e.message : nil)
       raise e
     ensure
       # A worker shutdown must leave the folder in place for maintenance.

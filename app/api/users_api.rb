@@ -22,7 +22,7 @@ class UsersApi < Grape::API
       error!({ error: 'Cannot list users - not authorised' }, 403)
     end
 
-    users = User.eager_load(:role)
+    users = User.people.eager_load(:role)
     params[:query].to_s.split.each do |term|
       users = users.where(
         'users.first_name LIKE :term OR users.last_name LIKE :term OR users.nickname LIKE :term ' \
@@ -40,7 +40,7 @@ class UsersApi < Grape::API
 
   desc 'Get user'
   get '/users/:id', requirements: { id: /[0-9]*/ } do
-    user = User.eager_load(:role).find(params[:id])
+    user = User.people.eager_load(:role).find(params[:id])
     unless (user.id == current_user.id) || (authorise? current_user, User, :get_user)
       error!({ error: "Cannot find User with id #{params[:id]}" }, 403)
     end
@@ -57,7 +57,7 @@ class UsersApi < Grape::API
       error!({ error: 'Cannot view user unit memberships - not authorised' }, 403)
     end
 
-    user = User.find(params[:id])
+    user = User.people.find(params[:id])
     memberships = user.unit_roles.includes(:role, unit: :teaching_period).map do |unit_role|
       unit = unit_role.unit
       {
@@ -140,7 +140,7 @@ class UsersApi < Grape::API
     # (i.e., user wants to update their own data) or if update_user token
     if change_self || (authorise? current_user, User, :update_user)
 
-      user = User.eager_load(:role).find(params[:id])
+      user = User.people.eager_load(:role).find(params[:id])
 
       if params[:user].key?(:observe_all_units) && (change_self || !current_user.has_admin_capability?)
         if params[:user][:observe_all_units] != user.observe_all_units?

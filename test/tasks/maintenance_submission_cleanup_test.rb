@@ -62,7 +62,7 @@ class MaintenanceSubmissionCleanupTest < ActiveSupport::TestCase
     assert Dir.exist?(folder)
     run_cleanup
     assert placement.reload.fix_and_resubmit?
-    assert placement.local_comments.exists?(content_type: 'text', user: placement.unit.main_convenor_user)
+    assert placement.local_comments.exists?(content_type: 'text', user: User.system, source: 'submission_timeout')
   end
 
   private

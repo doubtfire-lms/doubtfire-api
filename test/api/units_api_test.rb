@@ -51,13 +51,14 @@ class UnitsApiTest < ActiveSupport::TestCase
 
   # Test POST for creating new unit
   def test_units_post_other_main_convenor
+    convenor = FactoryBot.create(:user, :convenor)
     data_to_post = {
       unit: {
         name: 'Intro to Social Skills',
         code: 'JRRW40003',
         start_date: '2016-05-14',
         end_date: '2017-05-14',
-        main_convenor_user_id: 2
+        main_convenor_user_id: convenor.id
       }
     }
     expected_unit = data_to_post[:unit]
@@ -82,7 +83,7 @@ class UnitsApiTest < ActiveSupport::TestCase
     assert_equal unit_count + 1, Unit.all.count
     assert_equal expected_unit[:name], Unit.last.name
 
-    assert_equal 2, Unit.last.main_convenor_user.id
+    assert_equal convenor.id, Unit.last.main_convenor_user.id
   end
 
   # Test POST for creating new unit - but with student main convenor

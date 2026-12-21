@@ -75,6 +75,7 @@ class Project < ApplicationRecord
 
   # Don't create project if one already exists for user_id in this unit_id
   validates :user_id, uniqueness: { scope: :unit_id }
+  validate(if: :will_save_change_to_user_id?) { errors.add(:user, 'cannot enrol the system account') if user&.system? }
   validate :unit_accepts_enrolments
 
   def self.for_module_student!(unit, student)
@@ -623,12 +624,13 @@ class Project < ApplicationRecord
   end
 
   def revert_overdue_tasks
+    system_user = User.system
     tasks.each do |task|
       next if task.submission_date.blank?
 
       if task.submitted_before_due? && (task.task_status == TaskStatus.assess_in_portfolio || task.task_status == TaskStatus.time_exceeded)
         task.update!(task_status: TaskStatus.ready_for_feedback)
-        task.add_status_comment(unit.main_convenor.user, TaskStatus.ready_for_feedback)
+        task.add_status_comment(system_user, TaskStatus.ready_for_feedback, source: :deadline_updated)
       end
     end
   end

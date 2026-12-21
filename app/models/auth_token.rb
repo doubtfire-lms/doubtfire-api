@@ -6,6 +6,7 @@ class AuthToken < ApplicationRecord
   encrypts :authentication_token
 
   validates :authentication_token, presence: true
+  validate(if: :will_save_change_to_user_id?) { errors.add(:user, 'cannot sign in') if user&.system? }
   validate :ensure_token_unique_for_user, on: :create
 
   enum :token_type, {

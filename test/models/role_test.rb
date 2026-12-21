@@ -3,9 +3,16 @@ require "test_helper"
 class ProjectModelTest < ActiveSupport::TestCase
   include TestHelpers::TestFileHelper
 
-  # Test that there are 5 roles
-  def test_five_roles
-    assert_equal 5, Role.count
+  def test_system_role_is_internal_only
+    assert_equal 6, Role.count
+    assert_equal Role.system, User.system.role
+    assert_nil Role.with_name('System')
+    assert_not_includes Role.teaching_staff_ids, Role.system.id
+    assert_not User.system.has_student_capability?
+    assert_not User.system.has_tutor_capability?
+    assert_not User.system.authenticate?('password')
+    assert_raises(ActiveRecord::RecordInvalid) { User.system.generate_authentication_token! }
+    assert_raises(ActiveRecord::ReadOnlyRecord) { User.system.destroy! }
   end
 
   # Test the student role

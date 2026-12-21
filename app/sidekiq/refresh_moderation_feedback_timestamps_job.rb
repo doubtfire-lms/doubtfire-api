@@ -8,8 +8,7 @@ class RefreshModerationFeedbackTimestampsJob
   BATCH_SIZE = 500
   FEEDBACK_CONTENT_TYPES = %w[status discussed_in_class text].freeze
   AUTOMATED_MARKER = '**automated comment**:'
-  # Automated comments after a status comment should be filtered out (Overseer test result, corrupt submission)
-  # Except for when its been updated due to a prerequisite fix
+  # Legacy automation used the tutor's identity. New system comments have their own author.
   AUTOMATED_STATUS_FOLLOW_UPS = [
     '**automated comment**: some tests did not pass',
     '**automated comment**: something went wrong with your submission',
@@ -55,7 +54,7 @@ class RefreshModerationFeedbackTimestampsJob
       .joins("INNER JOIN tasks ON #{TaskComment.placement_join_condition}")
       .where(tasks: { id: task_ids })
       .order('tasks.id', :created_at, :id)
-      .pluck('tasks.id', :user_id, :content_type, :task_status_id, :created_at, :comment)
+      .pluck('tasks.id', :user_id, :content_type, :task_status_id, :created_at, :comment, :source)
       .group_by(&:first)
   end
 
@@ -78,16 +77,15 @@ class RefreshModerationFeedbackTimestampsJob
   # comments are sorted by created_at ascending
   def latest_feedback_time(comments, tutor_id, time_exceeded_id)
     (comments.length - 1).downto(0) do |idx|
-      _, user_id, content_type, task_status_id, created_at, text = comments[idx]
+      _, user_id, content_type, task_status_id, created_at, text, source = comments[idx]
       next unless user_id == tutor_id && FEEDBACK_CONTENT_TYPES.include?(content_type)
-      next if text&.downcase&.include?(AUTOMATED_MARKER)
+      next if source.nil? && text&.downcase&.include?(AUTOMATED_MARKER)
+      next if content_type == 'status' && task_status_id == time_exceeded_id
 
-      if content_type == 'status'
-        next if task_status_id == time_exceeded_id
-
-        _, _, next_type, _, _, next_text = comments[idx + 1]
+      if source.nil? && content_type == 'status'
+        _, _, next_type, _, _, next_text, next_source = comments[idx + 1]
         next_text = next_text&.downcase
-        next if next_type == 'text' && next_text && AUTOMATED_STATUS_FOLLOW_UPS.any? { |m| next_text.include?(m) }
+        next if next_source.nil? && next_type == 'text' && next_text && AUTOMATED_STATUS_FOLLOW_UPS.any? { |m| next_text.include?(m) }
       end
 
       return created_at

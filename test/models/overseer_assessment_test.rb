@@ -1,7 +1,7 @@
 require 'test_helper'
 
 class OverseerAssessmentTest < ActiveSupport::TestCase
-  def test_module_assessment_comments_use_the_submitting_units_main_convenor
+  def test_module_assessment_comments_use_system_even_without_a_tutor
     unit = Unit.create!(name: 'Git basics', code: 'GIT', description: 'Git basics', learning_module: true, active: false)
     definition = unit.task_definitions.create!(name: 'Intro to Git', abbreviation: 'GIT1', upload_requirements: [])
     student = FactoryBot.create(:user, :student)
@@ -9,14 +9,9 @@ class OverseerAssessmentTest < ActiveSupport::TestCase
     assessment = create_assessment(task: task, status: :pre_queued, age: 0.seconds)
 
     assert_nil task.tutor
-    assert_nil assessment.add_assessment_comment('Tests in progress')
-
-    convenor = FactoryBot.create(:user, :convenor)
-    unit.employ_staff(convenor, Role.convenor)
-    assessment.reload
-
     comment = assessment.add_assessment_comment('Tests in progress')
-    assert_equal convenor, comment.user
+    assert_equal User.system, comment.user
+    assert_equal 'overseer', comment.source
     assert_equal task, comment.task
     assert_equal student, comment.recipient
     assessment.update_assessment_comment('Tests complete')
@@ -61,7 +56,7 @@ class OverseerAssessmentTest < ActiveSupport::TestCase
 
   def test_excludes_already_notified_assessment
     assessment = create_failed_assessment
-    assessment.update_column(:student_notified_at, Time.current)
+    assessment.update!(student_notified_at: Time.current)
 
     pending_ids = OverseerAssessment.awaiting_student_failure_notification.pluck(:id)
 
@@ -89,19 +84,21 @@ class OverseerAssessmentTest < ActiveSupport::TestCase
         submission_timestamp: submission_timestamp
       ),
       status: status,
+      created_at: age.ago,
+      updated_at: age.ago,
       submission_timestamp: submission_timestamp
     )
-    assessment.update_columns(created_at: age.ago, updated_at: age.ago)
 
     if create_comment
-      comment = AssessmentComment.create!(
+      AssessmentComment.create!(
         task: task,
-        user: task.project.tutor_for(task.task_definition),
+        user: User.system,
+        source: :overseer,
+        created_at: age.ago,
         recipient: task.project.student,
         comment: 'Automated tests failed',
         commentable: assessment
       )
-      comment.update_columns(created_at: age.ago)
     end
 
     assessment

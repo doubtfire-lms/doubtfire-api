@@ -92,7 +92,7 @@ namespace :db do
     generate_user_roles
     generate_task_statuses
 
-    if User.count == 0
+    if User.people.none?
       puts "Creating admin user"
       username = :aadmin
       profile = {
@@ -115,6 +115,19 @@ namespace :db do
       end
 
       user = User.create!(profile)
+    end
+
+    role = Role.find_or_create_by!(name: 'System') do |record|
+      record.description = 'Internal author for automatic task updates.'
+    end
+    User.find_or_create_by!(username: User::SYSTEM_USERNAME, role: role, email: 'system@ontrack.invalid') do |system|
+      system.first_name = 'OnTrack'
+      system.last_name = 'System'
+      system.nickname = 'SYSTEM'
+      system.has_run_first_time_setup = true
+      system.receive_task_notifications = false
+      system.receive_feedback_notifications = false
+      system.receive_portfolio_notifications = false
     end
   end
 end

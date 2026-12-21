@@ -453,6 +453,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assessment = run_module_overseer_step(first, step, pass: true)
     assert assessment.passed?
     assert_equal 'complete', assessment.result_task_status
+    assert first.local_comments.exists?(user: User.system, source: 'overseer_passed', task_status_id: TaskStatus.complete.id)
 
     assert first.reload.complete?
     assert second.reload.complete?
@@ -485,6 +486,7 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assessment = run_module_overseer_step(first, step, pass: false)
     assert assessment.failed?
     assert_equal 'discuss', assessment.result_task_status
+    assert_equal %w[TaskStatusComment SystemComment], first.local_comments.where(user: User.system, source: 'overseer_failed').order(:id).pluck(:type)
     assert_equal TaskStatus.discuss, second.reload.task_status
     assert_empty second.effective_skill_evidences.current.endorsed
     assert_equal 1, second.effective_skill_evidences.current.unverified.count
@@ -2397,7 +2399,8 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     patch "#{url}?project_id=#{current.project_id}", completion
     assert_equal 200, last_response.status, last_response.body
     assert_predicate attempt.reload, :terminated?
-    assert_equal current.tutor || current.student, attempt.scorm_comment.user
+    assert_equal User.system, attempt.scorm_comment.user
+    assert_equal 'scorm_result', attempt.scorm_comment.source
     get past_url
     assert_equal 200, last_response.status, last_response.body
     assert_equal [attempt.id], last_response_body.pluck('id')
@@ -2508,20 +2511,32 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_equal 1, CSV.parse(second.unit.tutor_assessment_csv, headers: true).first.fetch('Total Tasks Assessed').to_f
   end
 
-  def test_shared_overseer_run_matches_only_one_status_across_teaching_units
+  def test_shared_legacy_overseer_run_matches_only_one_status_across_teaching_units
     first, second = module_reporting_tasks
     history = FactoryBot.create(:submission_history, task: first.module_task)
     FactoryBot.create(:overseer_assessment, submission_history: history, result_task_status: 'complete', status: :passed)
-    first.add_status_comment(first.tutor, TaskStatus.complete)
+    first.add_status_comment(first.tutor, TaskStatus.complete, source: nil)
     travel 2.minutes do
-      second.add_status_comment(second.tutor, TaskStatus.complete)
-      first.add_status_comment(first.tutor, TaskStatus.fix_and_resubmit)
-      first.add_text_comment(first.tutor, '**Automated comment**: Some tests did not pass.')
+      second.add_status_comment(second.tutor, TaskStatus.complete, source: nil)
+      first.add_status_comment(first.tutor, TaskStatus.fix_and_resubmit, source: nil)
+      first.add_text_comment(first.tutor, '**Automated comment**: Some tests did not pass.', source: nil)
     end
 
     columns = %w[complete_automated complete_manual fix_and_resubmit_automated]
     assert_equal %w[1 0 1], CSV.parse(first.unit.times_tasks_have_been_assessed, headers: true).first.values_at(*columns)
     assert_equal %w[0 1 0], CSV.parse(second.unit.times_tasks_have_been_assessed, headers: true).first.values_at(*columns)
+  end
+
+  def test_shared_automatic_status_counts_only_in_the_teaching_unit_that_recorded_it
+    first, second = module_reporting_tasks
+    first.add_status_comment(User.system, TaskStatus.complete, source: :overseer_passed)
+    second.add_status_comment(second.tutor, TaskStatus.complete)
+    first.add_status_comment(User.system, TaskStatus.fix_and_resubmit, source: :overseer_failed)
+    first.add_system_comment(:overseer_failed)
+
+    columns = %w[complete_automated complete_manual fix_and_resubmit_automated fix_and_resubmit]
+    assert_equal %w[1 0 1 1], CSV.parse(first.unit.times_tasks_have_been_assessed, headers: true).first.values_at(*columns)
+    assert_equal %w[0 1 0 0], CSV.parse(second.unit.times_tasks_have_been_assessed, headers: true).first.values_at(*columns)
   end
 
   def test_weekly_summaries_attribute_shared_feedback_to_its_teaching_unit
@@ -2610,10 +2625,12 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assert_nil second.reload.last_tutor_feedback_at
     assert_nil first.module_task.reload.last_tutor_feedback_at
 
-    # An automated follow-up must only exclude the preceding status from its own unit.
-    first.add_status_comment(tutor, TaskStatus.fix_and_resubmit)
+    # Only historical changes from this teaching unit need the follow-up check.
+    first.add_status_comment(tutor, TaskStatus.fix_and_resubmit, source: nil)
     status = second.add_status_comment(tutor, TaskStatus.complete)
-    first.add_text_comment(tutor, '**Automated comment**: Some tests did not pass.')
+    first.add_text_comment(tutor, '**Automated comment**: Some tests did not pass.', source: nil)
+    first.add_status_comment(User.system, TaskStatus.fix_and_resubmit, source: :overseer_failed)
+    first.add_system_comment(:overseer_failed)
     RefreshModerationFeedbackTimestampsJob.new.perform
     assert_equal feedback.created_at, first.reload.last_tutor_feedback_at
     assert_equal status.created_at, second.reload.last_tutor_feedback_at

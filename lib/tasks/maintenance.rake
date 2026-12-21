@@ -77,27 +77,15 @@ namespace :maintenance do
   end
 
   def mark_task_for_resubmission(task, _message)
-    tutor = task.project.tutor_for(task.task_definition) || task.unit.main_convenor&.user
-
-    task.trigger_transition(trigger: 'fix', by_user: tutor)
-    task.add_text_comment(
-      tutor,
-      "**Automated Comment**: Something went wrong while processing your submission. Please resubmit the task.",
-      attention_audience: :student
-    )
+    task.trigger_transition(trigger: 'fix', by_user: User.system, source: :submission_timeout)
+    task.add_system_comment(:submission_timeout)
   rescue StandardError => e
     Rails.logger.error "Failed to move task #{task.id} to fix and add automated comment!\n#{e.message}"
   end
 
   def mark_task_for_overseer_resubmission(task)
-    tutor = task.project.tutor_for(task.task_definition)
-
-    task.trigger_transition(trigger: 'fix', by_user: tutor)
-    task.add_text_comment(
-      tutor,
-      "**Automated Comment**: Something went wrong while running the automated tests for this submission. Please resubmit the task.",
-      attention_audience: :student
-    )
+    task.trigger_transition(trigger: 'fix', by_user: User.system, source: :overseer_timeout)
+    task.add_system_comment(:overseer_timeout)
   rescue StandardError => e
     Rails.logger.error "Failed to move task #{task.id} to fix and add Overseer automated comment!\n#{e.message}"
   end
@@ -170,6 +158,10 @@ namespace :maintenance do
       message = "Abandoned OverseerAssessment detected for task #{task.log_details}. Assessment #{assessment.id} remained pre_queued for more than #{abandoned_assessment_timeout / 1.minute} minutes with no running or queued AcceptOverseerJob and has been marked failed."
       Rails.logger.error message
 
+      if task.module_source?
+        task = StudentLearningModules.new(task.student).comment_task(task) || task
+        assessment.teaching_task = task
+      end
       assessment.update!(status: :failed)
       mark_task_for_overseer_resubmission(task)
 

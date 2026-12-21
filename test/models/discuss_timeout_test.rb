@@ -252,5 +252,9 @@ class DiscussTimeoutTest < ActiveSupport::TestCase
     assert_equal TaskStatus.fix_and_resubmit, status_comment.task_status
     assert_equal DiscussTimeoutComment.expired, expiry_comment.content_type
     assert_includes expiry_comment.comment, 'because it was not discussed by the deadline'
+    assert_equal [User.system, User.system], [status_comment.user, expiry_comment.user]
+    assert_equal %w[discuss_expired discuss_expired], [status_comment.source, expiry_comment.source]
+    assert_equal User.system, task.task_submissions.last.assessor
+    assert_equal ['discuss_expired'], Notification.where(task: task, recipient: project.student).unread.pluck(:kind)
   end
 end

@@ -53,6 +53,8 @@ module UserIdentity
   # DF_ENFORCE_LOGIN_ID_MATCH says it must not be used. Also logs a changed email, which may need a
   # manual username change.
   def blocked?(user, login_id:, email:, source:)
+    return true if user.system?
+
     if mismatch?(user, login_id)
       log_identity_event('login_id_mismatch', user, login_id: login_id, email: email, source: source)
       return Doubtfire::Application.config.enforce_login_id_match

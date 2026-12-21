@@ -50,7 +50,7 @@ class DatabasePopulator
     end
     @scale = scale_data[scale]
 
-    return if User.count > 1
+    return if User.people.count > 1
 
     echo_line "-> Scale is set to #{scale}"
 
