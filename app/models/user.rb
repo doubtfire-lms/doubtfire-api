@@ -477,11 +477,17 @@ class User < ApplicationRecord
   end
 
   def name
-    fn = first_name.split.first
-    # fn = nickname
+    nick = nickname.to_s.strip
+    first = first_name.to_s.split.first.to_s
+
+    # "-" is a placeholder for a blank name.
+    # Prefer the nickname, fall back to the first name, and if both are
+    # placeholders show just the surname.
+    #
+    fn = [nick, first].find { |n| n.present? && n != '-' }
     sn = last_name
 
-    fn = "#{fn[0..11]}..." if fn.length > 15
+    fn = "#{fn[0..11]}..." if fn && fn.length > 15
 
     sn = "#{sn[0..11]}..." if sn.length > 15
 
