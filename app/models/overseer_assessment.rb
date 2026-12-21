@@ -127,25 +127,17 @@ class OverseerAssessment < ApplicationRecord
     @teaching_task || task
   end
 
-  def comment_author
-    submitting_task = teaching_task
-    submitting_task.tutor || submitting_task.unit.main_convenor&.user
-  end
-
   def add_assessment_comment(text = 'Automated Assessment Started')
     task = teaching_task
     text = text.strip
     return nil if text.blank?
 
-    author = comment_author
-    return nil if author.nil?
-
     # Need to ensure all group members have a task...
     task.ensured_group_submission if task.group_task? && task.group
 
-    comment = AssessmentComment.create
+    comment = AssessmentComment.new(source: :overseer)
     comment.task = task
-    comment.user = author
+    comment.user = User.system
     comment.comment = text
     comment.recipient = task.student
     comment.commentable = self
@@ -162,7 +154,6 @@ class OverseerAssessment < ApplicationRecord
 
     # Don't add if there is already a task assessment comment for this task
     if assessment_comment.present?
-      # In case the main tutor changes
       assessment_comment.comment = text
       assessment_comment.save!
 
@@ -305,7 +296,7 @@ class OverseerAssessment < ApplicationRecord
       end
 
       if task.ready_for_feedback? && new_status.present?
-        task.add_status_comment(task.task_definition.unit.main_convenor.user, new_status)
+        task.add_status_comment(User.system, new_status, source: :overseer)
         task.update task_status: new_status
       end
     else

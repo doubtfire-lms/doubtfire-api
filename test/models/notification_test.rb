@@ -29,6 +29,19 @@ class NotificationTest < ActiveSupport::TestCase
     assert_not Notification.exists?(task_comment: comment)
   end
 
+  def test_pdf_failure_creates_just_the_dedicated_alert
+    @task.add_status_comment(@tutor, TaskStatus.discuss)
+    @task.request_resubmission_as_system(:pdf_generation_failed)
+    message = @task.comments.find_by!(type: 'SystemComment')
+    Notification.create_pdf_failure(@task)
+
+    notification = Notification.where(task: @task, recipient: @student).unread.sole
+    assert_equal 'pdf_generation_failed', notification.kind
+    assert_equal User.system, notification.actor
+    assert message.new_for?(@student)
+    assert_not message.new_for?(@tutor)
+  end
+
   def test_withdrawal_clears_and_stops_student_notifications
     @task.add_text_comment(@tutor, 'Please revise this section')
 
@@ -103,16 +116,8 @@ class NotificationTest < ActiveSupport::TestCase
 
   def test_discuss_expiry_supersedes_warning_without_hiding_feedback
     @task.add_text_comment(@tutor, 'Please review this before your discussion')
-    warning = @task.add_discuss_timeout_comment(
-      @tutor,
-      DiscussTimeoutComment.warning,
-      'Your discussion deadline is approaching'
-    )
-    expiry = @task.add_discuss_timeout_comment(
-      @tutor,
-      DiscussTimeoutComment.expired,
-      'Your discussion deadline has passed'
-    )
+    warning = @task.add_discuss_timeout_comment(DiscussTimeoutComment.warning, deadline: 'Monday')
+    expiry = @task.add_discuss_timeout_comment(DiscussTimeoutComment.expired)
 
     warning_notification = Notification.find_by!(task_comment: warning, recipient: @student)
     expiry_notification = Notification.find_by!(task_comment: expiry, recipient: @student)
@@ -217,7 +222,9 @@ class NotificationTest < ActiveSupport::TestCase
       submission_history: submission_history,
       status: :pre_queued
     )
-    assessment.add_assessment_comment('Automated tests failed')
+    report = assessment.add_assessment_comment('Automated tests failed')
+    @task.add_system_comment(:overseer_failed, reply_to_id: report.id)
+    @task.add_status_comment(User.system, TaskStatus.fix_and_resubmit, source: :overseer_failed)
 
     assessment.update!(status: :failed)
 
@@ -227,8 +234,23 @@ class NotificationTest < ActiveSupport::TestCase
       recipient: @student,
       kind: 'overseer_failed'
     )
+    assert_equal User.system, notification.actor
+    assert_equal [notification], Notification.where(task: @task, recipient: @student).unread.to_a
     assert notification.email_ready?(at: Time.current + grace_period + 1.minute)
     assert_not notification.email_ready?(at: Time.current + grace_period - 1.minute)
+  end
+
+  def test_overseer_timeout_uses_the_status_alert_when_no_report_exists
+    @task.request_resubmission_as_system(:overseer_timeout)
+    assert_equal %w[SystemComment TaskStatusComment], @task.comments.order(:id).pluck(:type)
+    assert_equal ['task_status_changed'], Notification.where(task: @task, recipient: @student).unread.pluck(:kind)
+
+    history = FactoryBot.create(:submission_history, task: @task)
+    assessment = FactoryBot.create(:overseer_assessment, task: @task, submission_history: history, status: :pre_queued)
+    assessment.add_assessment_comment('Tests in progress')
+    assessment.update!(status: :failed)
+    @task.request_resubmission_as_system(:overseer_timeout)
+    assert_equal ['overseer_failed'], Notification.where(task: @task, recipient: @student).unread.pluck(:kind)
   end
 
   def test_portfolio_result_uses_the_notification_ledger

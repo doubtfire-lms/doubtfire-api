@@ -40,7 +40,7 @@ class TaskComment < ApplicationRecord
 
   # After create, mark as read by user creating
   after_create do
-    mark_as_read(self.user)
+    mark_as_read(self.user) unless self.user.system?
   end
   after_create_commit do
     Notification.create_for_task_comment(self)
@@ -119,10 +119,12 @@ class TaskComment < ApplicationRecord
       comment: self.comment,
       has_attachment: ["audio", "image", "pdf"].include?(self.content_type),
       type: self.content_type || "text",
+      source: source,
       is_new: self.new_for?(user),
       reply_to_id: self.reply_to_id,
       author: {
         id: self.user.id,
+        is_system: self.user.system?,
         first_name: self.user.first_name,
         last_name: self.user.last_name,
         email: self.user.email

@@ -97,34 +97,28 @@ class AcceptOverseerJob
       end
     end
 
-    oa.update_assessment_comment("Tests complete: #{steps_passed} / #{active_overseer_steps.count}")
-    comment_author = oa.comment_author
+    report = oa.update_assessment_comment("Tests complete: #{steps_passed} / #{active_overseer_steps.count}")
 
     if steps_attempted == steps_passed && assessment_pass
       Notification.resolve_task_kinds(task, 'overseer_failed')
       unless success_status.nil?
         # TODO: have an override status setting for the step? eg. if the task is overdue, let it remain overdue, otherwise use this task status
         task.apply_overseer_status!(success_status)
-        task.add_status_comment(comment_author, success_status) if comment_author
+        task.add_status_comment(User.system, success_status, source: :overseer_passed)
 
         oa.update!(result_task_status: success_status.status_key.to_s)
       end
       oa.update!(status: :passed)
     else
-      # preserve_status_on_failure = [TaskStatus.time_exceeded.id, TaskStatus.assess_in_portfolio.id].include?(task.task_status_id)
-
-      unless failure_status.nil? # || preserve_status_on_failure
-        # TODO: have an override status setting for the step? eg. if the task is overdue, let it remain overdue, otherwise use this task status
-        task.apply_overseer_status!(failure_status)
-        task.add_status_comment(comment_author, failure_status) if comment_author
-        oa.update!(result_task_status: failure_status.status_key.to_s)
+      Task.transaction do
+        task.add_system_comment(:overseer_failed, reply_to_id: report.id)
+        if failure_status
+          task.apply_overseer_status!(failure_status)
+          task.add_status_comment(User.system, failure_status, source: :overseer_failed)
+          oa.result_task_status = failure_status.status_key.to_s
+        end
+        oa.update!(status: :failed)
       end
-      task.add_text_comment(
-        comment_author,
-        "**Automated comment**: Some tests did not pass for this submission. Please review the Overseer report, verify your output, and resubmit.",
-        attention_audience: :student
-      )
-      oa.update!(status: :failed)
     end
 
     FileUtils.rm_rf(work_dir)

@@ -32,6 +32,10 @@ class Role < ApplicationRecord
     Role.find(auditor_id)
   end
 
+  def self.system
+    find_by!(name: 'System')
+  end
+
   def to_sym
     name.downcase.to_sym
   end

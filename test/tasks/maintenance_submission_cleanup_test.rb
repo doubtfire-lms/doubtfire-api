@@ -34,7 +34,8 @@ class MaintenanceSubmissionCleanupTest < ActiveSupport::TestCase
 
     assert_not Dir.exist?(folder)
     assert @task.reload.fix_and_resubmit?
-    assert Notification.exists?(task: @task, kind: 'pdf_generation_failed')
+    assert_equal %w[SystemComment TaskStatusComment], @task.comments.where(source: 'submission_timeout').order(:id).pluck(:type)
+    assert_equal ['pdf_generation_failed'], Notification.where(task: @task, recipient: @task.student).unread.pluck(:kind)
   end
 
   def test_failed_deletion_of_completed_work_only_retries_deletion
@@ -62,7 +63,7 @@ class MaintenanceSubmissionCleanupTest < ActiveSupport::TestCase
     assert Dir.exist?(folder)
     run_cleanup
     assert placement.reload.fix_and_resubmit?
-    assert placement.local_comments.exists?(content_type: 'text', user: placement.unit.main_convenor_user)
+    assert placement.local_comments.exists?(content_type: 'text', user: User.system, source: 'submission_timeout')
   end
 
   private

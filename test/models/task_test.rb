@@ -124,6 +124,65 @@ class TaskTest < ActiveSupport::TestCase
     assert_equal TaskStatus.complete, task.task_status
   end
 
+  def test_assessment_counts_use_the_author_even_for_adjacent_changes
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
+    task = unit.active_projects.first.task_for_task_definition(unit.task_definitions.first)
+    task.add_status_comment(task.student, TaskStatus.ready_for_feedback)
+    task.request_resubmission_as_system(:pdf_generation_failed)
+    task.add_status_comment(task.tutor, TaskStatus.complete)
+    task.add_text_comment(task.tutor, '**Automated comment**: This is a quotation.')
+
+    row = CSV.parse(unit.times_tasks_have_been_assessed, headers: true).first
+    assert_equal %w[1 0 0 1], row.values_at('fix_and_resubmit_automated', 'fix_and_resubmit_manual', 'complete_automated', 'complete_manual')
+    assert_equal %w[1 0], row.values_at('ready_for_feedback_auto_bounced', 'ready_for_feedback_reached_tutor')
+  end
+
+  def test_assessment_csv_counts_one_bounce_per_failed_overseer_run_in_either_comment_order
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
+    task = unit.active_projects.first.task_for_task_definition(unit.task_definitions.first)
+
+    task.add_status_comment(task.student, TaskStatus.ready_for_feedback)
+    task.add_status_comment(User.system, TaskStatus.fix_and_resubmit, source: :overseer_failed)
+    task.add_system_comment(:overseer_failed)
+
+    task.add_status_comment(task.student, TaskStatus.ready_for_feedback)
+    task.add_system_comment(:overseer_failed)
+    task.add_status_comment(User.system, TaskStatus.fix_and_resubmit, source: :overseer_failed)
+
+    row = CSV.parse(unit.times_tasks_have_been_assessed, headers: true).first
+    assert_equal %w[2 2 0], row.values_at('fix_and_resubmit', 'fix_and_resubmit_automated', 'fix_and_resubmit_manual')
+    assert_equal %w[2 0], row.values_at('ready_for_feedback_auto_bounced', 'ready_for_feedback_reached_tutor')
+  end
+
+  def test_overseer_failure_without_a_status_only_bounces_its_own_submission
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
+    task = unit.active_projects.first.task_for_task_definition(unit.task_definitions.first)
+    task.add_status_comment(task.student, TaskStatus.ready_for_feedback)
+    task.add_system_comment(:overseer_failed)
+    task.add_status_comment(task.student, TaskStatus.ready_for_feedback)
+    task.add_status_comment(task.tutor, TaskStatus.complete)
+
+    counts = unit.status_comment_counts_by_source.fetch(task.id)
+    assert_equal 1, counts['ready_for_feedback_auto_bounced']
+    assert_equal 1, counts['ready_for_feedback_reached_tutor']
+    assert_equal 1, counts['complete_manual']
+    assert_equal 0, counts['fix_and_resubmit_automated']
+  end
+
+  def test_only_legacy_statuses_use_automated_comment_estimates
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
+    task = unit.active_projects.first.task_for_task_definition(unit.task_definitions.first)
+    task.add_status_comment(task.student, TaskStatus.ready_for_feedback, source: nil)
+    task.add_status_comment(task.tutor, TaskStatus.fix_and_resubmit, source: nil)
+    task.add_text_comment(task.tutor, '**Automated comment**: Some tests did not pass.', source: nil)
+    task.add_status_comment(task.student, TaskStatus.ready_for_feedback)
+    task.add_status_comment(task.tutor, TaskStatus.fix_and_resubmit)
+
+    row = CSV.parse(unit.times_tasks_have_been_assessed, headers: true).first
+    assert_equal %w[1 1], row.values_at('fix_and_resubmit_manual', 'fix_and_resubmit_automated')
+    assert_equal %w[1 1], row.values_at('ready_for_feedback_auto_bounced', 'ready_for_feedback_reached_tutor')
+  end
+
   def test_system_transition_bypasses_manual_feedback_requirement
     project = FactoryBot.create(:project)
     task = project.task_for_task_definition(project.unit.task_definitions.first)
@@ -132,11 +191,23 @@ class TaskTest < ActiveSupport::TestCase
 
     assert task.trigger_transition(
       trigger: 'fix',
-      by_user: project.student,
+      by_user: User.system,
       check_feedback: true,
-      system_transition: true
+      source: :pdf_generation_failed
     )
     assert_equal TaskStatus.fix_and_resubmit, task.task_status
+  end
+
+  def test_rejected_system_transition_does_not_leave_a_resubmission_request
+    task = FactoryBot.create(:task, task_status: TaskStatus.ready_for_feedback)
+
+    task.stub(:shared_submission_already_assessed?, true) do
+      task.with_lock { task.request_resubmission_as_system(:overseer_timeout) }
+    end
+
+    assert_equal TaskStatus.ready_for_feedback, task.reload.task_status
+    assert_empty task.comments
+    assert_empty task.notifications
   end
 
   def test_trigger_transition_requires_recent_manual_tutor_feedback_for_fix_and_redo_when_checking_feedback
@@ -287,7 +358,7 @@ class TaskTest < ActiveSupport::TestCase
     task = project.task_for_task_definition(td)
     submission_time = task.file_uploaded_at
     assert submission_time
-    task.update_column(:submission_date, nil)
+    task.update!(submission_date: nil)
     broadcasts = []
     task.stub(:broadcast_group_event, ->(event) { broadcasts << event }) do
       assert task.convert_submission_to_pdf(log_to_stdout: true)
@@ -850,8 +921,17 @@ class TaskTest < ActiveSupport::TestCase
       task.reload
 
       assert_equal 2, task.comments.count
-      assert task.comments.last.comment.starts_with?('**Automated Comment**:')
-      assert_not task.comments.last.comment.include?(e.message.to_s)
+      message, status = task.comments.order(:id).last(2)
+      assert_instance_of TaskStatusComment, status
+      assert_instance_of SystemComment, message
+      assert_equal [User.system, User.system], [status.user, message.user]
+      assert_equal %w[pdf_generation_failed pdf_generation_failed], [status.source, message.source]
+      assert_equal User.system, task.task_submissions.last.assessor
+      assert_equal I18n.t!('system_comments.pdf_generation_failed'), message.comment
+      assert_equal true, message.serialize(project.student).dig(:author, :is_system)
+      row = CSV.parse(unit.times_tasks_have_been_assessed, headers: true).first
+      assert_equal %w[1 1 0], row.values_at('fix_and_resubmit', 'fix_and_resubmit_automated', 'fix_and_resubmit_manual')
+      assert_not message.comment.include?(e.message.to_s)
 
       td.destroy
       unit.destroy!
@@ -1326,6 +1406,10 @@ class TaskTest < ActiveSupport::TestCase
     # Test time exceeded when submitted after the due date
     task.trigger_transition(trigger: 'ready_for_feedback', by_user: unit.main_convenor_user)
     assert_equal :time_exceeded, task.status, 'Task status should be "time_exceeded" after trigger transition'
+    assert_equal User.system, task.comments.last.user
+    assert_equal 'late_submission', task.comments.last.source
+    row = CSV.parse(unit.times_tasks_have_been_assessed, headers: true).find { |record| record['Task ID'].to_i == task.id }
+    assert_equal %w[1 1 1], row.values_at('ready_for_feedback', 'ready_for_feedback_auto_bounced', 'time_exceeded_automated')
 
     # Extensions from target to due... mean we can submit
     task.extensions = 2
@@ -1638,9 +1722,7 @@ class TaskTest < ActiveSupport::TestCase
     assert_equal TaskStatus.fix_and_resubmit, task3.task_status, "Dependent task should have automatically moved to Fix and Resubmit"
     assert_equal TaskStatus.ready_for_feedback, task4.task_status # Task 4 has no prerequsite links
 
-    lc = task2.comments.last
-    assert_not lc.nil?, "Automated comment should have been created"
-    assert lc.comment.start_with?("**Automated comment**: A prerequisite task")
+    assert_recursive_fix(task2, tutor, td1)
 
     # Reset status
     task1.trigger_transition(trigger: 'ready_for_feedback', by_user: unit.main_convenor_user)
@@ -1668,6 +1750,16 @@ class TaskTest < ActiveSupport::TestCase
   end
 
   private
+
+  def assert_recursive_fix(task, tutor, prerequisite)
+    status, message = task.comments.order(:id).last(2)
+    assert_instance_of TaskStatusComment, status
+    assert_equal [tutor, tutor], [status.user, message.user]
+    assert_equal %w[recursive_fix recursive_fix], [status.source, message.source]
+    assert_includes message.comment, prerequisite.abbreviation
+    assert_equal tutor, task.task_submissions.last.assessor
+    assert_equal 1, task.unit.status_comment_counts_by_source[task.id]['fix_and_resubmit_manual']
+  end
 
   def create_pdf_task_definition(unit, upload_type: 'document')
     FactoryBot.create(

@@ -151,9 +151,9 @@ class TestAttempt < ApplicationRecord
   end
 
   def add_scorm_comment(teaching_task)
-    comment = ScormComment.create
+    comment = ScormComment.new(source: :scorm_result)
     comment.task = teaching_task
-    comment.user = teaching_task.tutor || task.student
+    comment.user = User.system
     comment.comment = success_status_description
     comment.recipient = task.student
     comment.commentable = self

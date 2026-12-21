@@ -46,9 +46,10 @@ class UnitsTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status
 
     # The first page holds up to 25 users, with the total across all pages
-    assert_equal User.count, last_response_body['total']
+    assert_equal User.people.count, last_response_body['total']
     assert_equal 1, last_response_body['page']
-    assert_equal [User.count, 25].min, last_response_body['users'].count
+    assert_equal [User.people.count, 25].min, last_response_body['users'].count
+    assert_not_includes last_response_body['users'].pluck('id'), User.system.id
 
     # What are the keys we expect in the data that match the model - so we can check these
     response_keys = %w[first_name last_name email student_id nickname receive_task_notifications receive_portfolio_notifications receive_feedback_notifications opt_in_to_research has_run_first_time_setup]
@@ -123,7 +124,7 @@ class UnitsTest < ActiveSupport::TestCase
 
   # Get a user's details
   def test_get_a_users_details
-    expected_user = User.second
+    expected_user = User.people.second
 
     # Add username and auth_token to Header
     add_auth_header_for(user: User.first)
@@ -528,7 +529,7 @@ class UnitsTest < ActiveSupport::TestCase
   end
 
   def test_put_update_user_valid_email
-    user = User.second
+    user = User.people.second
     user[:email] = 'different@email.com'
 
     data_to_put = {
@@ -538,14 +539,14 @@ class UnitsTest < ActiveSupport::TestCase
     # Add username and auth_token to Header
     add_auth_header_for(user: User.first)
 
-    put_json '/api/users/2', data_to_put
+    put_json "/api/users/#{user.id}", data_to_put
     assert_equal 200, last_response.status
     assert_users_model_response last_response_body, user.reload
   end
 
   def test_put_update_user_existing_email
-    user = User.second
-    user[:email] = User.third.email
+    user = User.people.second
+    user[:email] = User.people.third.email
 
     data_to_put = {
       user: user
@@ -554,7 +555,7 @@ class UnitsTest < ActiveSupport::TestCase
     # Add username and auth_token to Header
     add_auth_header_for(user: User.first)
 
-    put_json '/api/users/2', data_to_put
+    put_json "/api/users/#{user.id}", data_to_put
     assert_equal 400, last_response.status
   end
 
@@ -570,7 +571,7 @@ class UnitsTest < ActiveSupport::TestCase
   end
 
   def test_put_update_user_invalid_email
-    user = User.second
+    user = User.people.second
 
     invalid_emails = %w[qwertyuiop qwertyuiop@qwe qwertyuiop@.com qwertyuiop@blah..com]
 
@@ -585,13 +586,13 @@ class UnitsTest < ActiveSupport::TestCase
       # Add username and auth_token to Header
       add_auth_header_for(user: User.first)
 
-      put_json '/api/users/2', data_to_put
+      put_json "/api/users/#{user.id}", data_to_put
       assert_equal 400, last_response.status
     end
   end
 
   def test_put_update_user_empty_email
-    user = User.second
+    user = User.people.second
     user[:email] = ''
 
     data_to_put = {
@@ -601,12 +602,12 @@ class UnitsTest < ActiveSupport::TestCase
     # Add username and auth_token to Header
     add_auth_header_for(user: User.first)
 
-    put_json '/api/users/2', data_to_put
+    put_json "/api/users/#{user.id}", data_to_put
     assert_equal 400, last_response.status
   end
 
   def test_put_update_user_custom_token(token = 'asdasd')
-    user = User.second
+    user = User.people.second
     user[:email] = ''
 
     data_to_put = {
@@ -620,7 +621,7 @@ class UnitsTest < ActiveSupport::TestCase
       header 'auth_token', token
     end
 
-    put_json '/api/users/2', data_to_put
+    put_json "/api/users/#{user.id}", data_to_put
     assert_equal 419, last_response.status
   end
 
