@@ -28,6 +28,16 @@ class TutorialSessionsApi < Grape::API
       error!({ error: 'This tutorial is outside its scheduled access window.' }, 409)
     end
 
+    def with_present_tutor(session)
+      session.with_lock do
+        outside_window! unless session.tutor_accessible?
+        tutor = session.tutorial_session_participants.tutor.lock.find_by(user: current_user)
+        error!({ error: 'Enter the room before performing this action.' }, 409) unless tutor&.current_visit
+
+        yield tutor
+      end
+    end
+
     def session_layout
       session = session_for(:view_tutorial_session)
       outside_window! unless session.tutor_accessible?
@@ -38,7 +48,7 @@ class TutorialSessionsApi < Grape::API
     end
   end
 
-  desc 'Get the current weekly tutorial session, or return 204 if it has not started'
+  desc 'Get the current weekly tutorial session, or return 204 if the room has not opened'
   params do
     requires :id, type: Integer
   end
@@ -54,7 +64,7 @@ class TutorialSessionsApi < Grape::API
     end
   end
 
-  desc 'Start or join the current tutorial session as a tutor'
+  desc 'Enter the current tutorial room as a tutor'
   params do
     requires :id, type: Integer
   end
@@ -115,6 +125,19 @@ class TutorialSessionsApi < Grape::API
     send_plan_image(layer.file_key, revalidate: true)
   end
 
+  desc 'Start the tutorial for everyone in the room'
+  params do
+    requires :id, type: Integer
+  end
+  post '/tutorial_sessions/:id/start' do
+    session = session_for(:manage_tutorial_session)
+    with_present_tutor(session) do
+      session.update!(started_at: Time.current) unless session.started_at
+    end
+    status 200
+    present session, with: Entities::TutorialSessionEntity
+  end
+
   desc 'Open or close your personal queue in a tutorial session'
   params do
     requires :id, type: Integer
@@ -122,11 +145,7 @@ class TutorialSessionsApi < Grape::API
   end
   patch '/tutorial_sessions/:id/participation' do
     session = session_for(:manage_tutorial_session)
-    participant = session.with_lock do
-      outside_window! unless session.tutor_accessible?
-      tutor = session.tutorial_session_participants.tutor.lock.find_by(user: current_user)
-      error!({ error: 'Join the session before changing participation.' }, 409) unless tutor&.current_visit
-
+    participant = with_present_tutor(session) do |tutor|
       tutor.set_personal_queue_open!(params[:personal_queue_open])
       tutor
     end

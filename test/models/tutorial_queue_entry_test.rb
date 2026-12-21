@@ -8,6 +8,7 @@ class TutorialQueueEntryTest < ActiveSupport::TestCase
     tutorial.unit.employ_staff(@tutor, Role.tutor)
     @other_tutor = tutorial.unit.convenors.first.user
     @session = TutorialSession.start!(tutorial: tutorial, user: @tutor)
+    @session.update!(started_at: Time.current)
     TutorialSession.start!(tutorial: tutorial, user: @other_tutor)
     @tutor_participant = @session.tutorial_session_participants.tutor.find_by!(user: @tutor)
     @participant = add_student
@@ -111,6 +112,16 @@ class TutorialQueueEntryTest < ActiveSupport::TestCase
     assert entry.reload.waiting?
     assert_nil entry.claimed_by
     assert entry.claim(@other_tutor)
+  end
+
+  def test_students_cannot_enter_either_queue_before_a_tutor_starts_the_tutorial
+    @session.update!(started_at: nil)
+    @tutor_participant.set_personal_queue_open!(true)
+
+    [nil, @tutor].each do |tutor|
+      error = assert_raises(ActiveRecord::RecordInvalid) { enqueue(tutor: tutor) }
+      assert_includes error.record.errors[:tutorial_session], 'queue is closed'
+    end
   end
 
   def test_students_cannot_enter_either_queue_at_the_scheduled_end

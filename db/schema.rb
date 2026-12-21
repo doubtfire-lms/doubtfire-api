@@ -1246,7 +1246,6 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_15_003558) do
     t.bigint "user_id", null: false
     t.string "role", limit: 7, null: false
     t.boolean "personal_queue_open", default: false, null: false
-    t.datetime "checked_in_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["tutorial_session_id", "user_id"], name: "idx_on_tutorial_session_id_user_id_43aebadb15", unique: true
@@ -1289,7 +1288,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_15_003558) do
     t.bigint "room_layout_id"
     t.date "week_start_on", null: false
     t.datetime "opened_at", null: false
-    t.datetime "closed_at"
+    t.datetime "started_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["room_id"], name: "index_tutorial_sessions_on_room_id"

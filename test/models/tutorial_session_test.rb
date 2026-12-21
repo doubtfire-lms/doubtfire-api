@@ -18,6 +18,7 @@ class TutorialSessionTest < ActiveSupport::TestCase
     assert_equal session, TutorialSession.current_for(@tutorial)
     assert_empty session.tutorial_session_tables
     assert session.tutor_accessible?
+    session.update!(started_at: Time.current)
     assert_not session.queue_open?
 
     travel_to @starts_at

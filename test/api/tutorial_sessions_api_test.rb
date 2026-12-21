@@ -41,6 +41,30 @@ class TutorialSessionsApiTest < ActiveSupport::TestCase
     assert_equal [@tutor.id], last_response_body.fetch('participants').pluck('user_id')
   end
 
+  def test_any_present_tutor_can_start_once_for_everyone
+    path = join_session
+    assert_nil last_response_body.fetch('started_at')
+    assert_not last_response_body.fetch('queue_open')
+
+    add_auth_header_for(user: @convenor)
+    post "#{path}/start"
+    assert_equal 409, last_response.status
+    assert_equal path, join_session
+    post "#{path}/start"
+    assert_equal 200, last_response.status
+    started_at = last_response_body.fetch('started_at')
+    assert_equal @start, Time.zone.parse(started_at)
+    assert last_response_body.fetch('queue_open')
+
+    travel_to @start + 1.minute
+    add_auth_header_for(user: @tutor)
+    get path
+    assert_equal started_at, last_response_body.fetch('started_at')
+    post "#{path}/start"
+    assert_equal 200, last_response.status
+    assert_equal started_at, last_response_body.fetch('started_at')
+  end
+
   def test_only_present_tutors_can_change_their_own_queue
     session = TutorialSession.start!(tutorial: @tutorial, user: @convenor)
     path = "/api/tutorial_sessions/#{session.id}"
@@ -54,6 +78,9 @@ class TutorialSessionsApiTest < ActiveSupport::TestCase
     assert last_response_body.fetch('personal_queue_open')
     assert_not session.tutorial_session_participants.find_by!(user: @convenor).personal_queue_open?
 
+    post "#{path}/start"
+    assert_equal 200, last_response.status
+    session.reload
     student = session.tutorial_session_participants.create!(user: FactoryBot.create(:user, :student), role: :student)
     entry = student.tutorial_queue_entries.create!(tutorial_session: session, tutor: @tutor, queued_by: student.user)
     patch "#{path}/participation", { personal_queue_open: false }
@@ -85,6 +112,8 @@ class TutorialSessionsApiTest < ActiveSupport::TestCase
     get path
     assert_equal 200, last_response.status, last_response.body
     assert_empty last_response_body.fetch('participants')
+    post "#{path}/start"
+    assert_equal 409, last_response.status
     patch "#{path}/participation", { personal_queue_open: true }
     assert_equal 409, last_response.status
     post "#{path}/leave"
@@ -100,6 +129,8 @@ class TutorialSessionsApiTest < ActiveSupport::TestCase
     post "#{@current}/join"
     assert_equal 403, last_response.status
     get path
+    assert_equal 403, last_response.status
+    post "#{path}/start"
     assert_equal 403, last_response.status
     patch "#{path}/participation", { personal_queue_open: true }
     assert_equal 403, last_response.status
@@ -119,7 +150,7 @@ class TutorialSessionsApiTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status
     assert_equal @start, Time.zone.parse(last_response_body.fetch('starts_at'))
     assert_equal @start + 2.hours, Time.zone.parse(last_response_body.fetch('ends_at'))
-    assert last_response_body.fetch('queue_open')
+    assert_not last_response_body.fetch('queue_open')
     assert last_response_body.fetch('participants').sole.fetch('personal_queue_open')
     assert_equal 1, participant.tutorial_session_participant_visits.count
 

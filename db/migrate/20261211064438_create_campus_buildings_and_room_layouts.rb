@@ -92,6 +92,7 @@ class CreateCampusBuildingsAndRoomLayouts < ActiveRecord::Migration[8.0]
       t.references :room_layout
       t.date :week_start_on, null: false
       t.datetime :opened_at, null: false
+      t.datetime :started_at
 
       t.timestamps
       t.index [:tutorial_id, :week_start_on], unique: true

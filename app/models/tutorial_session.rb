@@ -48,7 +48,11 @@ class TutorialSession < ApplicationRecord
     TutorialTimetable::Schedule.new(tutorial, week_start: week_start_on)
   end
 
-  delegate :tutor_accessible?, :queue_open?, to: :schedule
+  delegate :tutor_accessible?, to: :schedule
+
+  def queue_open?
+    started_at.present? && schedule.queue_open?
+  end
 
   def leave!(user)
     with_lock do

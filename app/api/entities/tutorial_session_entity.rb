@@ -1,6 +1,6 @@
 module Entities
   class TutorialSessionEntity < Grape::Entity
-    expose :id, :tutorial_id, :room_id, :room_layout_id, :week_start_on, :opened_at
+    expose :id, :tutorial_id, :room_id, :room_layout_id, :week_start_on, :opened_at, :started_at
     expose :starts_at, :ends_at, :tutor_accessible, :queue_open
     expose :tutorial_session_tables, as: :tables, using: TutorialSessionTableEntity
     expose :participants, using: TutorialSessionParticipantEntity
@@ -14,7 +14,7 @@ module Entities
     end
 
     def queue_open
-      schedule.queue_open?
+      object.queue_open?
     end
 
     def participants
