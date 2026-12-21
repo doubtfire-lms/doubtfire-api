@@ -59,10 +59,12 @@ class TutorialSessionsApiTest < ActiveSupport::TestCase
     patch "#{path}/participation", { personal_queue_open: false }
     assert_equal 200, last_response.status, last_response.body
     assert_not last_response_body.fetch('personal_queue_open')
-    assert_nil entry.reload.tutor_id
+    assert_equal @tutor.id, entry.reload.tutor_id
     assert entry.waiting?
 
     post "#{path}/leave"
+    assert_equal 204, last_response.status
+    assert_nil entry.reload.tutor_id
     patch "#{path}/participation", { personal_queue_open: true }
     assert_equal 409, last_response.status
   end

@@ -13,6 +13,8 @@ class TutorialQueueEntry < ApplicationRecord
 
   before_validation -> { self.queued_at ||= Time.current }, on: :create
   validates :queued_at, presence: true
+  validate :personal_queue_is_open, on: :create
+  validate :session_queue_is_open, on: :create
   validate :participant_is_in_session
   validate :task_belongs_to_student
 
@@ -20,9 +22,14 @@ class TutorialQueueEntry < ApplicationRecord
   scope :in_queue_order, -> { order(:queued_at, :id) }
 
   def claim(tutor)
-    return false unless tutorial_session.tutorial_session_participants.tutor.exists?(user: tutor)
+    participant = tutorial_session.tutorial_session_participants.tutor.find_by(user: tutor)
+    return false unless participant
 
-    transition(self.class.waiting.for_tutor(tutor), status: :claimed, claimed_by_id: tutor.id, claimed_at: Time.current)
+    participant.with_lock do
+      next false unless participant.current_visit && tutorial_session.queue_open?
+
+      transition(self.class.waiting.for_tutor(tutor), status: :claimed, claimed_by_id: tutor.id, claimed_at: Time.current)
+    end
   end
 
   def release(tutor)
@@ -38,6 +45,22 @@ class TutorialQueueEntry < ApplicationRecord
   end
 
   private
+
+  def personal_queue_is_open
+    return if tutorial_session.nil? || tutor_id.nil?
+
+    # Serialize admission with the tutor closing their queue or leaving.
+    participant = tutorial_session.tutorial_session_participants.tutor.lock.find_by(user_id: tutor_id)
+    return if participant&.personal_queue_open?
+
+    errors.add(:tutor, 'personal queue is closed')
+  end
+
+  def session_queue_is_open
+    return if tutorial_session.nil? || tutorial_session.queue_open?
+
+    errors.add(:tutorial_session, 'queue is closed')
+  end
 
   def transition(scope, changes)
     # The previous status and claimant are checked in the same update as the transition.

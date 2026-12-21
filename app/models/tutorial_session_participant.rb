@@ -34,19 +34,15 @@ class TutorialSessionParticipant < ApplicationRecord
   def leave!
     with_lock do
       current_visit&.update!(ended_at: Time.current)
-      set_personal_queue_open!(false) if tutor? && personal_queue_open?
+      if tutor?
+        set_personal_queue_open!(false)
+        return_entries_to_global_queue
+      end
     end
   end
 
   def set_personal_queue_open!(open)
-    transaction do
-      update!(personal_queue_open: open)
-      unless open
-        # Keep queue order and leave existing claims with their tutor.
-        waiting = tutorial_session.tutorial_queue_entries.waiting.where(tutor_id: user_id)
-        waiting.update_all(tutor_id: nil, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
-      end
-    end
+    update!(personal_queue_open: open)
   end
 
   def current_table_visit
@@ -74,5 +70,14 @@ class TutorialSessionParticipant < ApplicationRecord
 
   def leave_table!
     current_table_visit&.finish!(ended_at: Time.current)
+  end
+
+  private
+
+  def return_entries_to_global_queue
+    entries = tutorial_session.tutorial_queue_entries
+    # Move claims first so a claim released during departure is included in the waiting entries update.
+    entries.claimed.where(claimed_by_id: user_id).update_all(status: :waiting, tutor_id: nil, claimed_by_id: nil, claimed_at: nil, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+    entries.waiting.where(tutor_id: user_id).update_all(tutor_id: nil, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
   end
 end
