@@ -47,14 +47,14 @@ class TutorialTimetable
     @viewer = viewer
   end
 
+  def self.current_tutorials(now)
+    Tutorial.joins(unit: :teaching_period)
+            .where(units: { active: true })
+            .where('teaching_periods.start_date <= :now AND teaching_periods.end_date >= :now', now: now)
+  end
+
   def entries
-    tutorials = if @project
-                  project_tutorials
-                else
-                  Tutorial.joins(unit: :teaching_period)
-                          .where(units: { active: true })
-                          .where('teaching_periods.start_date <= :now AND teaching_periods.end_date >= :now', now: @now)
-                end
+    tutorials = @project ? project_tutorials : self.class.current_tutorials(@now)
     tutorials = tutorials.where(unit_id: @unit.id) if @unit && !@project
     tutorials = tutorials.preload(:campus, unit: :teaching_period, unit_role: :user)
 

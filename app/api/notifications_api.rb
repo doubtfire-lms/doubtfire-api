@@ -152,6 +152,24 @@ class NotificationsApi < Grape::API
     { weekly_summary: latest&.weekly_summary_data }
   end
 
+  desc 'Get live tutorial reminders for the notification dropdown or a student dashboard preview'
+  params do
+    optional :project_id, type: Integer
+    optional :read_keys, type: Array[String], default: []
+  end
+  post '/notifications/tutorial_reminders' do
+    if params[:project_id]
+      project = Project.find(params[:project_id])
+      unless authorise?(current_user, project, :get)
+        error!({ error: 'Not authorised to view this project timetable' }, 403)
+      end
+    end
+
+    status 200
+    header 'Cache-Control', 'private, no-store'
+    TutorialReminders.new(current_user, project: project).response(read_keys: params[:read_keys].last(50))
+  end
+
   desc 'Get the grouped unread notification count for the current user'
   get '/notifications/unread_count' do
     { count: unread_group_count, unread_counts_by_unit: unread_group_counts_by_unit }
