@@ -8,6 +8,7 @@ class TutorialSessionTableVisit < ApplicationRecord
   validates :started_at, presence: true
   validates :ended_at, comparison: { greater_than_or_equal_to: :started_at }, allow_nil: true
   validate :table_belongs_to_session
+  validate :table_is_accessible, on: :create
 
   def finish!(ended_at:)
     # End the visit only if another request has not already closed it.
@@ -18,6 +19,14 @@ class TutorialSessionTableVisit < ApplicationRecord
   end
 
   private
+
+  def table_is_accessible
+    return unless tutorial_session_participant && tutorial_session_table
+    return if errors[:tutorial_session_table].any?
+    return if tutorial_session_table.lock!.accessible_to?(tutorial_session_participant)
+
+    errors.add(:tutorial_session_table, 'is unavailable to this participant')
+  end
 
   def table_belongs_to_session
     return unless tutorial_session_participant && tutorial_session_table

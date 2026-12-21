@@ -7,6 +7,7 @@ class TutorialSession < ApplicationRecord
   belongs_to :room_layout, optional: true
 
   has_many :tutorial_session_participants, dependent: :destroy
+  has_many :tutorial_session_table_allocations, dependent: :destroy
   has_many :tutorial_session_tables, dependent: :destroy
   has_many :tutorial_queue_entries, dependent: :destroy
 
@@ -52,6 +53,30 @@ class TutorialSession < ApplicationRecord
 
   def queue_open?
     started_at.present? && schedule.queue_open?
+  end
+
+  def table_for_label!(label)
+    tutorial_session_tables.find_by!(label: label.to_s.strip)
+  end
+
+  def enrolled_projects
+    tutorial.projects.where(unit_id: tutorial.unit_id, enrolled: true)
+  end
+
+  def allocate_table!(project:, table:, allocated_by:)
+    with_lock do
+      allocation = tutorial_session_table_allocations.find_or_initialize_by(project: project)
+      allocation.update!(tutorial_session_table: table, allocated_by: allocated_by)
+      allocation
+    end
+  end
+
+  def remove_table_allocation!(project:, removed_by:)
+    raise UnauthorizedTutor, 'Only unit tutors and convenors can remove allocations' unless tutorial.unit.staff.exists?(user: removed_by)
+
+    with_lock do
+      tutorial_session_table_allocations.find_by(project: project)&.destroy!
+    end
   end
 
   def leave!(user)

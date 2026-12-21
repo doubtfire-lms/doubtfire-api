@@ -6,9 +6,46 @@ class TutorialSessionTableVisitTest < ActiveSupport::TestCase
     @convenor = @tutorial.unit.convenors.first.user
     travel_to TutorialTimetable::Schedule.new(@tutorial).starts_at
     @session = TutorialSession.start!(tutorial: @tutorial, user: @convenor)
-    @participant = @session.tutorial_session_participants.create!(user: FactoryBot.create(:user, :student), role: :student)
+    @project = FactoryBot.create(:project, unit: @tutorial.unit, campus: @tutorial.campus)
+    @tutorial.tutorial_enrolments.create!(project: @project)
+    @participant = @session.tutorial_session_participants.create!(user: @project.user, role: :student)
     @first_table = @session.tutorial_session_tables.create!(label: '2', x: 0.25, y: 0.5)
     @next_table = @session.tutorial_session_tables.create!(label: '4', x: 0.75, y: 0.5)
+  end
+
+  def test_assigned_only_table_requires_a_matching_allocation
+    @next_table.update!(access: :assigned_only)
+    assert_raises(ActiveRecord::RecordInvalid) { @participant.check_in_at_table!(@next_table) }
+
+    @session.allocate_table!(project: @project, table: @next_table, allocated_by: @convenor)
+    assert_raises(ActiveRecord::RecordInvalid) { @participant.check_in_at_table!(@first_table) }
+    assert_empty @participant.tutorial_session_table_visits
+    assert_equal @next_table, @participant.check_in_at_table!(@next_table).tutorial_session_table
+  end
+
+  def test_closed_table_rejects_new_visits_even_with_an_allocation
+    current = @participant.check_in_at_table!(@first_table)
+    @session.allocate_table!(project: @project, table: @next_table, allocated_by: @convenor)
+    @next_table.update!(access: :closed)
+
+    assert_raises(ActiveRecord::RecordInvalid) { @participant.check_in_at_table!(@next_table) }
+    assert_equal current, @participant.current_table_visit
+    assert_nil current.reload.ended_at
+  end
+
+  def test_reallocation_does_not_move_a_checked_in_student
+    @session.allocate_table!(project: @project, table: @first_table, allocated_by: @convenor)
+    attendance = @participant.join!
+    visit = @participant.check_in_at_table!(@first_table)
+
+    @session.allocate_table!(project: @project, table: @next_table, allocated_by: @convenor)
+    assert_equal attendance, @participant.current_visit
+    assert_equal visit, @participant.current_table_visit
+  end
+
+  def test_unenrolled_student_cannot_check_in_at_an_open_table
+    @project.tutorial_enrolments.destroy_all
+    assert_raises(ActiveRecord::RecordInvalid) { @participant.check_in_at_table!(@first_table) }
   end
 
   def test_moving_tables_closes_the_previous_visit_and_keeps_its_history
