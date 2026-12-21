@@ -129,12 +129,22 @@ class UnitRole < ApplicationRecord
     data[:staff] = user
     data[:unit_role] = self
 
-    data[:weekly_engagements_count] = TaskEngagement
-                                      .joins(task: [:project, :task_definition])
-                                      .where(projects: { id: tutorial.projects.select(:id) })
-                                      .where(task_definitions: { tutorial_stream_id: tutorial_stream.id })
-                                      .where(engagement_time: summary_stats[:week_start]...summary_stats[:week_end])
-                                      .distinct.count
+    stream_tasks = Task.joins(:task_definition)
+                       .where(project_id: tutorial.projects.select(:id), task_definitions: { tutorial_stream_id: tutorial_stream.id })
+    week = summary_stats[:week_start]...summary_stats[:week_end]
+    data[:weekly_engagements_count] = TaskEngagement.where(task_id: stream_tasks.select(:id), engagement_time: week).count
+
+    # Module submissions live on the module task. Only the teaching task that was marked
+    # records the engagement, even when another unit received the submission.
+    if summary_stats[:module_stream_ids].include?(tutorial_stream.id)
+      module_tasks = stream_tasks.where.not(module_task_id: nil)
+      module_assessments = TaskEngagement.staff_assessments.where(task_id: module_tasks.select(:id))
+      data[:weekly_module_assessments] = module_assessments.where(engagement_time: week).count
+      data[:total_module_assessments] = module_assessments.where(engagement_time: ...week.end).count
+    else
+      data[:weekly_module_assessments] = 0
+      data[:total_module_assessments] = 0
+    end
 
     tutorial_tasks = tasks_awaiting_feedback
       .joins(task_definition: :tutorial_stream)
@@ -156,42 +166,18 @@ class UnitRole < ApplicationRecord
     end
 
     data[:number_of_students] = tutorial.projects.count
-    tutorial_task_ids = tutorial.projects.joins(:tasks).pluck('tasks.id')
-
-    total_comments = comments
-      .where(task_id: tutorial_task_ids)
-      .where("task_comments.user_id = :staff_id",
-             staff_id: data[:staff].id)
-      .where(content_type: [:text, :assessment, :audio, :image, :pdf, :discussion, :extension, :discussed_in_class])
-      .distinct
-
-    data[:total_tasks_discussed] = total_comments
-                .where(content_type: :discussed_in_class)
-
-    data[:weekly_tasks_discussed] = data[:total_tasks_discussed]
-                .where(
-                  "task_comments.created_at >= :start AND task_comments.created_at < :end",
-                  start: summary_stats[:week_start],
-                  end: summary_stats[:week_end]
-                )
-
-    data[:received_comments] = total_comments
-      .where("recipient_id = :staff_id AND task_comments.created_at >= :start AND task_comments.created_at < :end",
-             staff_id: data[:staff].id,
-             start: summary_stats[:week_start],
-             end: summary_stats[:week_end])
-
-    data[:sent_comments] = total_comments
-      .where("task_comments.user_id = :staff_id AND task_comments.created_at >= :start AND task_comments.created_at < :end",
-             staff_id: data[:staff].id,
-             start: summary_stats[:week_start],
-             end: summary_stats[:week_end])
-
-    data[:total_comments] = total_comments
+    tutorial_comments = TaskComment.for_teaching_tasks(stream_tasks)
+                                   .where(content_type: %i[text assessment audio image pdf discussion extension discussed_in_class])
+    weekly_comments = tutorial_comments.where(created_at: week)
+    data[:total_comments] = tutorial_comments.where(user_id: user_id)
+    data[:sent_comments] = weekly_comments.where(user_id: user_id)
+    data[:received_comments] = weekly_comments.where(recipient_id: user_id)
+    data[:total_tasks_discussed] = data[:total_comments].where(content_type: :discussed_in_class)
+    data[:weekly_tasks_discussed] = data[:sent_comments].where(content_type: :discussed_in_class)
 
     summary_stats[:staff][data[:staff]][:tasks_awaiting_feedback_count] += tutorial_tasks.count
     summary_stats[:staff][data[:staff]][:weekly_engagements_count] += data[:weekly_engagements_count]
-    summary_stats[:staff][data[:staff]][:weekly_total_tasks_discussed] += data[:weekly_tasks_discussed].count
+    summary_stats[:staff][data[:staff]][:weekly_module_assessments] += data[:weekly_module_assessments]
     summary_stats[:staff][data[:staff]][:oldest_task_days] = [
       summary_stats[:staff][data[:staff]][:oldest_task_days],
       data[:oldest_task_days]

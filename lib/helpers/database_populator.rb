@@ -1,8 +1,8 @@
 if Rails.env.development?
   require 'faker'
 end
-require 'bcrypt'
 require 'json'
+require 'securerandom'
 require_all 'lib/helpers'
 
 #
@@ -179,6 +179,14 @@ class DatabasePopulator
     overseer_image.pull_from_docker
   end
 
+  def self.create_user!(profile)
+    User.create!(profile) do |user|
+      next if AuthenticationHelpers.aaf_auth?
+
+      user.password = Rails.env.local? ? 'password' : SecureRandom.hex(32)
+    end
+  end
+
   #
   # Generate some users. Pass in an optional filter(s) for:
   # Role.admin, Role.convenor, Role.tutor, Role.student
@@ -208,16 +216,7 @@ class DatabasePopulator
       profile[:username]  ||= username
       profile[:login_id]  ||= username
 
-      if AuthenticationHelpers.aaf_auth?
-        user = User.create!(profile)
-      else
-        user = User.create!(profile.merge({
-                                            password: 'password',
-                                            password_confirmation: 'password'
-                                          }))
-      end
-
-      @user_cache[user_key] = user
+      @user_cache[user_key] = DatabasePopulator.create_user!(profile)
     end
     echo_line '!'
   end

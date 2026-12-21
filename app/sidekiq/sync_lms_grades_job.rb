@@ -21,7 +21,7 @@ class SyncLmsGradesJob
     unit = Unit.find(unit_id)
     integration = unit.lms_integration
     skip_ungraded = integration.nil? || integration.skip_ungraded?
-    send_rationale = integration&.send_grade_rationale? || false
+    send_rationale = Doubtfire::Application.config.lti_grade_rationale_enabled && integration&.send_grade_rationale?
     source = LmsIntegration.data_source_for(unit)
     members = source.members
     server = LtiServer.new(unit.id)

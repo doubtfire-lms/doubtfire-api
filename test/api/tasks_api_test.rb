@@ -12,7 +12,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_submission_upload_rejects_students_before_opening_without_approved_access
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.active_projects.first
     td = unit.task_definitions.first
     td.update!(submission_opens_on: Date.current + 7.days,
@@ -48,7 +48,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_submission_upload_allows_students_with_approved_early_access
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.active_projects.first
     td = unit.task_definitions.first
     td.update!(submission_opens_on: Date.current + 7.days,
@@ -68,7 +68,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_submission_upload_allows_staff_before_opening_without_approval
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.active_projects.first
     td = unit.task_definitions.first
     td.update!(submission_opens_on: Date.current + 7.days,
@@ -88,7 +88,7 @@ class TasksApiTest < ActiveSupport::TestCase
 
   def test_submission_upload_allows_students_when_opening_date_has_arrived_or_is_unset
     [nil, Date.current, Date.current - 1.day].each do |opens_on|
-      unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+      unit = FactoryBot.create(:unit, :single_student, task_count: 1)
       project = unit.active_projects.first
       td = unit.task_definitions.first
       td.update!(submission_opens_on: opens_on,
@@ -107,7 +107,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_staff_can_request_feedback_using_existing_submission
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     task_definition = unit.task_definitions.first
     task_definition.update!(upload_requirements: [{ 'key' => 'file0', 'name' => 'Work', 'type' => 'document' }])
     project = unit.active_projects.first
@@ -184,7 +184,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_submission_details_report_the_original_archive_independently_of_the_pdf
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.active_projects.first
     definition = unit.task_definitions.first
     path = "/api/projects/#{project.id}/task_def_id/#{definition.id}/submission_details"
@@ -610,106 +610,30 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_can_submit_ipynb
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.create!({
-                                  unit_id: unit.id,
-                                  tutorial_stream: unit.tutorial_streams.first,
-                                  name: 'Code task',
-                                  description: 'Code task',
-                                  weighting: 4,
-                                  target_grade: 0,
-                                  start_date: Time.zone.now - 2.weeks,
-                                  target_date: Time.zone.now + 1.week,
-                                  abbreviation: 'CodeTask',
-                                  restrict_status_updates: false,
-                                  upload_requirements: [{ "key" => 'file0', "name" => 'Shape Class', "type" => 'code' }],
-                                  plagiarism_warn_pct: 0.8,
-                                  is_graded: true,
-                                  max_quality_pts: 0
-                                })
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
+    task = submit_notebook(unit, 'vectorial_graph.ipynb')
 
-    project = unit.active_projects.first
-
-    # Add username and auth_token to Header
-    add_auth_header_for(user: project.user)
-
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
-    data_to_post = with_file('test_files/submissions/vectorial_graph.ipynb', 'application/json', data_to_post)
-
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-
-    assert_equal 201, last_response.status, last_response_body
-
-    task = project.task_for_task_definition(td)
-    task.convert_submission_to_pdf(log_to_stdout: false)
-    assert File.exist? task.final_pdf_path
+    assert task.convert_submission_to_pdf(log_to_stdout: false)
+    assert task.ready_for_feedback?
+    assert task.has_done_file?
+    assert_includes PDF::Reader.new(task.final_pdf_path).pages.last.text, 'BMI:'
 
     unit.destroy
   end
 
   def test_invalid_latex_in_ipynb
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.create!({
-                                  unit_id: unit.id,
-                                  tutorial_stream: unit.tutorial_streams.first,
-                                  name: 'Code task',
-                                  description: 'Code task',
-                                  weighting: 4,
-                                  target_grade: 0,
-                                  start_date: Time.zone.now - 2.weeks,
-                                  target_date: Time.zone.now + 1.week,
-                                  abbreviation: 'CodeTask',
-                                  restrict_status_updates: false,
-                                  upload_requirements: [{ "key" => 'file0', "name" => 'Shape Class', "type" => 'code' }],
-                                  plagiarism_warn_pct: 0.8,
-                                  is_graded: true,
-                                  max_quality_pts: 0
-                                })
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
+    task = submit_notebook(unit, 'invalid_notebook.ipynb')
 
-    project = unit.active_projects.first
-
-    # Add username and auth_token to Header
-    add_auth_header_for(user: project.user)
-
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
-    data_to_post = with_file('test_files/submissions/invalid_notebook.ipynb', 'application/json', data_to_post)
-
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-
-    assert_equal 201, last_response.status, last_response_body
-
-    task = project.task_for_task_definition(td)
-    task.convert_submission_to_pdf(log_to_stdout: true)
-    assert File.exist? task.final_pdf_path
+    assert task.convert_submission_to_pdf(log_to_stdout: true)
+    assert FileHelper.validate_pdf(task.final_pdf_path)[:valid]
 
     unit.destroy
   end
 
   def test_download_task_pdf
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.create!({
-                                  unit_id: unit.id,
-                                  tutorial_stream: unit.tutorial_streams.first,
-                                  name: 'Code task',
-                                  description: 'Code task',
-                                  weighting: 4,
-                                  target_grade: 0,
-                                  start_date: Time.zone.now - 2.weeks,
-                                  target_date: Time.zone.now + 1.week,
-                                  abbreviation: 'CodeTask',
-                                  restrict_status_updates: false,
-                                  upload_requirements: [{ "key" => 'file0', "name" => 'Shape Class', "type" => 'code' }],
-                                  plagiarism_warn_pct: 0.8,
-                                  is_graded: true,
-                                  max_quality_pts: 0
-                                })
-
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
+    td = create_code_task_definition(unit)
     project = unit.active_projects.first
     task = project.task_for_task_definition(td)
 
@@ -959,24 +883,8 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_check_in_comment
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.create!({
-                                  unit_id: unit.id,
-                                  tutorial_stream: unit.tutorial_streams.first,
-                                  name: 'Code task',
-                                  description: 'Code task',
-                                  weighting: 4,
-                                  target_grade: 0,
-                                  start_date: Time.zone.now - 2.weeks,
-                                  target_date: Time.zone.now + 1.week,
-                                  abbreviation: 'CodeTask',
-                                  restrict_status_updates: false,
-                                  upload_requirements: [{ "key" => 'file0', "name" => 'Shape Class', "type" => 'code' }],
-                                  plagiarism_warn_pct: 0.8,
-                                  is_graded: true,
-                                  max_quality_pts: 0
-                                })
-
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
+    td = create_code_task_definition(unit)
     project = unit.active_projects.first
     task = project.task_for_task_definition(td)
 
@@ -1007,25 +915,8 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_requires_discussion_blocks_complete_until_discussed_comment_added
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.create!({
-                                  unit_id: unit.id,
-                                  tutorial_stream: unit.tutorial_streams.first,
-                                  name: 'Discussion required task',
-                                  description: 'Task that requires discussion before complete',
-                                  weighting: 4,
-                                  target_grade: 0,
-                                  start_date: Time.zone.now - 2.weeks,
-                                  target_date: Time.zone.now + 1.week,
-                                  abbreviation: 'DiscussReqTask',
-                                  restrict_status_updates: false,
-                                  requires_discussion: true,
-                                  upload_requirements: [],
-                                  plagiarism_warn_pct: 0.8,
-                                  is_graded: false,
-                                  max_quality_pts: 0
-                                })
-
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
+    td = create_discussion_task_definition(unit, 'DiscussReqTask')
     project = unit.active_projects.first
     task = project.task_for_task_definition(td)
     tutor = unit.tutors.first
@@ -1065,25 +956,8 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_complete_with_discussed_only_keeps_comment_when_transition_succeeds
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.create!({
-                                  unit_id: unit.id,
-                                  tutorial_stream: unit.tutorial_streams.first,
-                                  name: 'Discussion required task',
-                                  description: 'Task that requires discussion before complete',
-                                  weighting: 4,
-                                  target_grade: 0,
-                                  start_date: Time.zone.now - 2.weeks,
-                                  target_date: Time.zone.now + 1.week,
-                                  abbreviation: 'DiscussReqAtomicTask',
-                                  restrict_status_updates: false,
-                                  requires_discussion: true,
-                                  upload_requirements: [],
-                                  plagiarism_warn_pct: 0.8,
-                                  is_graded: false,
-                                  max_quality_pts: 0
-                                })
-
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
+    td = create_discussion_task_definition(unit, 'DiscussReqAtomicTask')
     project = unit.active_projects.first
     task = project.task_for_task_definition(td)
     tutor = unit.tutors.first
@@ -1165,7 +1039,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_resubmission_doesnt_change_submission_date
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       unit = FactoryBot.create(
         :unit,
         with_students: false,
@@ -1400,7 +1274,7 @@ class TasksApiTest < ActiveSupport::TestCase
   end
 
   def test_student_cannot_grade_own_task
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     td = TaskDefinition.create!({
                                   unit_id: unit.id,
                                   tutorial_stream: unit.tutorial_streams.first,
@@ -1442,5 +1316,38 @@ class TasksApiTest < ActiveSupport::TestCase
     assert_equal td.id, last_response_body['task_definition_id']
     assert_equal 1, last_response_body['num_new_comments']
     assert_not last_response_body.key?('completion_date'), 'nil dates must be omitted, not sent as null'
+  end
+
+  private
+
+  def create_code_task_definition(unit)
+    FactoryBot.create(
+      :task_definition, :single_file_submission,
+      unit: unit,
+      name: 'Code task', abbreviation: 'CodeTask', upload_name: 'Shape Class',
+      start_date: 2.weeks.ago, target_date: 1.week.from_now, is_graded: true
+    )
+  end
+
+  def submit_notebook(unit, filename)
+    td = create_code_task_definition(unit)
+    project = unit.active_projects.first
+    add_auth_header_for(user: project.user)
+    data = with_file("test_files/submissions/#{filename}", 'application/json', trigger: 'ready_for_feedback')
+
+    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data
+    assert_equal 201, last_response.status, last_response_body
+
+    project.task_for_task_definition(td)
+  end
+
+  def create_discussion_task_definition(unit, abbreviation)
+    FactoryBot.create(
+      :task_definition,
+      unit: unit, outcome_count: 0, abbreviation: abbreviation,
+      name: 'Discussion required task', description: 'Task that requires discussion before complete',
+      weighting: 4, target_grade: 0, start_date: 2.weeks.ago, target_date: 1.week.from_now,
+      requires_discussion: true, upload_requirements: [], plagiarism_warn_pct: 0.8
+    )
   end
 end

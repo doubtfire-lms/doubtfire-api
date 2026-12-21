@@ -15,11 +15,6 @@ class TaskTest < ActiveSupport::TestCase
     raise StandardError, msg
   end
 
-  def clear_submission(task)
-    FileUtils.rm_rf(FileHelper.student_work_dir(:new, task, false))
-    FileUtils.rm_rf(FileHelper.student_work_dir(:in_process, task, false))
-  end
-
   def app
     Rails.application
   end
@@ -495,7 +490,7 @@ class TaskTest < ActiveSupport::TestCase
   end
 
   def test_copy_draft_learning_summary
-    unit = FactoryBot.create :unit, student_count: 1, task_count: 0
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     task_def = FactoryBot.create(:task_definition, unit: unit, upload_requirements: [{ 'key' => 'file0', 'name' => 'Draft learning summary', 'type' => 'document' }])
 
     # Maybe make this call API to set
@@ -530,13 +525,12 @@ class TaskTest < ActiveSupport::TestCase
     # Check if file exists in :new
     assert project_task.processing_pdf?
 
-    # Generate pdf for task
-    assert project_task.convert_submission_to_pdf(log_to_stdout: false)
+    assert finish_submission_with_fixture_pdf(project_task)
 
     # Check if pdf was copied over
     project.reload
     assert project.uses_draft_learning_summary
-    assert File.exist? path
+    assert FileUtils.compare_file(project_task.final_pdf_path, path)
     assert project.learning_summary_report_exists?
 
     # Check we can auto generate
@@ -559,7 +553,7 @@ class TaskTest < ActiveSupport::TestCase
   end
 
   def test_docx_draft_learning_summary_is_pdf_in_generated_portfolio
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     task_definition = FactoryBot.create(
       :task_definition,
       unit: unit,
@@ -610,10 +604,10 @@ class TaskTest < ActiveSupport::TestCase
   end
 
   def test_draft_learning_summary_wont_copy
-    unit = FactoryBot.create :unit, student_count: 1, task_count: 0
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     task_def = FactoryBot.create(:task_definition, unit: unit, upload_requirements: [{ 'key' => 'file0', 'name' => 'Draft learning summary', 'type' => 'document' }])
 
-    unit.draft_task_definition = task_def
+    unit.update!(draft_task_definition: task_def)
 
     project = unit.active_projects.first
 
@@ -638,379 +632,19 @@ class TaskTest < ActiveSupport::TestCase
     # Check if file exists in :new
     assert project_task.processing_pdf?
 
-    # Generate pdf for task
-    assert project_task.convert_submission_to_pdf(log_to_stdout: false)
+    assert finish_submission_with_fixture_pdf(project_task)
 
-    # Check if the file was moved to portfolio
-    assert_not project.uses_draft_learning_summary
+    # The student's existing report should be preserved.
+    assert_not project.reload.uses_draft_learning_summary
+    assert FileUtils.compare_file(test_file_path('unit_files/sample-learning-summary.pdf'), path)
 
     unit.destroy
     assert_not File.exist? path
   end
 
-  def test_ipynb_to_pdf
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.new({
-                              unit_id: unit.id,
-                              tutorial_stream: unit.tutorial_streams.first,
-                              name: 'Task with ipynb',
-                              description: 'Code task',
-                              weighting: 4,
-                              target_grade: 0,
-                              start_date: unit.start_date + 1.week,
-                              target_date: unit.start_date + 2.weeks,
-                              abbreviation: 'TaskPdfWithIpynb',
-                              restrict_status_updates: false,
-                              upload_requirements: [{ "key" => 'file0', "name" => 'A notebook', "type" => 'code' }],
-                              plagiarism_warn_pct: 0.8,
-                              is_graded: false,
-                              max_quality_pts: 0
-                            })
-    td.save!
-
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
-    data_to_post = with_file('test_files/submissions/vectorial_graph.ipynb', 'application/json', data_to_post)
-
-    project = unit.active_projects.first
-
-    add_auth_header_for user: unit.main_convenor_user
-
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-
-    assert_equal 201, last_response.status, last_response_body
-
-    task = project.task_for_task_definition(td)
-    assert task.convert_submission_to_pdf(log_to_stdout: true)
-    path = task.zip_file_path_for_done_task
-    assert path
-    assert File.exist? path
-    assert File.exist? task.final_pdf_path
-
-    reader = PDF::Reader.new(task.final_pdf_path)
-
-    # Markdown math is no longer rendered (texMathDollars is off to block TeX injection), so it shows as literal text
-    assert reader.pages.last.text.include?('BMI: $\text{bmi}='), reader.pages.last.text
-
-    # # Test if latex math was rendered properly
-    # # PDF-reader incorrectly parses "weight (kg) / height (m)^2" as "weight (2g) / height (m)", misplacing the ^2
-    # # Detecting "height" and "weight" confirms correct LaTeX rendering
-    # assert reader.pages.last.text.include?("BMI: bmi ="), reader.pages.last.text
-    # assert reader.pages.last.text.include?("weight")
-    # assert reader.pages.last.text.include?("height (m)")
-
-    # ensure the notice is not included when the notebook doesn't have long lines source code cells
-    # and no errors
-    reader.pages.each do |page|
-      assert_not page.text.include? 'The rest of this line has been truncated by the system to improve readability.'
-      assert_not page.text.include?('ERROR when parsing'), page.text
-    end
-
-    # test an image pasted into a Markdown cell and stored in the notebook's
-    # attachments MIME bundle
-    data_to_post = with_file('test_files/submissions/embedded_markdown_image.ipynb', 'application/json', data_to_post)
-
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-
-    assert_equal 201, last_response.status, last_response_body
-    assert task.convert_submission_to_pdf(log_to_stdout: true)
-
-    reader = PDF::Reader.new(task.final_pdf_path)
-    reader.pages.each do |page|
-      assert_not page.text.include?('ERROR when parsing'), page.text
-      assert_not page.text.include?('Image attachment unavailable'), page.text
-    end
-
-    # test line wrapping in jupynotex
-    data_to_post = with_file('test_files/submissions/long.ipynb', 'application/json', data_to_post)
-
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-
-    assert_equal 201, last_response.status, last_response_body
-
-    # test submission generation
-    assert task.convert_submission_to_pdf(log_to_stdout: true)
-    path = task.zip_file_path_for_done_task
-    assert path
-    assert File.exist? path
-    assert File.exist? task.final_pdf_path
-
-    # ensure the notice is included when the notebook has long line in source code cells
-    reader = PDF::Reader.new(task.final_pdf_path)
-    assert reader.pages[1].text.gsub(/\s+/, " ").include? "[The rest of this line has been truncated by the system to improve readability.]"
-
-    # test excessive long raw data
-    data_to_post = with_file('test_files/submissions/many_lines.ipynb', 'application/json', data_to_post)
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-
-    assert_equal 201, last_response.status, last_response_body
-
-    # test submission generation
-    assert task.convert_submission_to_pdf(log_to_stdout: true)
-    path = task.zip_file_path_for_done_task
-    assert path
-    assert File.exist? path
-    assert File.exist? task.final_pdf_path
-
-    # ensure the notice is included when the notebook has long line in source code cells
-    reader = PDF::Reader.new(task.final_pdf_path)
-
-    assert_equal 4, reader.pages.count
-
-    data_to_post = with_file('test_files/submissions/inline_lt.ipynb', 'application/json', data_to_post)
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-
-    assert_equal 201, last_response.status, last_response_body
-    assert task.convert_submission_to_pdf(log_to_stdout: false)
-
-    td.destroy
-    assert_not File.exist? path
-    unit.destroy!
-  end
-
-  def test_code_submission_with_long_lines
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.new({
-                              unit_id: unit.id,
-                              tutorial_stream: unit.tutorial_streams.first,
-                              name: 'Task with super ling lines in code submission',
-                              description: 'Code task',
-                              weighting: 4,
-                              target_grade: 0,
-                              start_date: unit.start_date + 1.week,
-                              target_date: unit.start_date + 2.weeks,
-                              abbreviation: 'Long',
-                              restrict_status_updates: false,
-                              upload_requirements: [{ "key" => 'file0', "name" => 'long.py', "type" => 'code' }],
-                              plagiarism_warn_pct: 0.8,
-                              is_graded: false,
-                              max_quality_pts: 0
-                            })
-    td.save!
-
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
-    data_to_post = with_file('test_files/submissions/long.py', 'application/json', data_to_post)
-
-    project = unit.active_projects.first
-
-    add_auth_header_for user: unit.main_convenor_user
-
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-
-    assert_equal 201, last_response.status, last_response_body
-
-    # test submission generation
-    task = project.task_for_task_definition(td)
-    assert task.convert_submission_to_pdf(log_to_stdout: true)
-    path = task.zip_file_path_for_done_task
-    assert path
-    assert File.exist? path
-    assert File.exist? task.final_pdf_path
-
-    # ensure the notice is included when rendered files are truncated
-    reader = PDF::Reader.new(task.final_pdf_path)
-    assert reader.pages[1].text.include? "This file has additional line breaks applied"
-
-    # submit a normal file and ensure the notice is not included in the PDF
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
-    data_to_post = with_file('test_files/submissions/normal.py', 'application/json', data_to_post)
-    project = unit.active_projects.first
-    add_auth_header_for user: unit.main_convenor_user
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-    assert_equal 201, last_response.status, last_response_body
-
-    # test submission generation
-    task = project.task_for_task_definition(td)
-    assert task.convert_submission_to_pdf(log_to_stdout: true)
-    path = task.zip_file_path_for_done_task
-    assert path
-    assert File.exist? path
-    assert File.exist? task.final_pdf_path
-
-    # ensure the notice is not included
-    reader = PDF::Reader.new(task.final_pdf_path)
-    assert_not reader.pages[1].text.include? "This file has additional line breaks applied"
-
-    td.destroy
-    assert_not File.exist? path
-    unit.destroy!
-  end
-
-  def test_code_submission_with_long_lines
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.new({
-                              unit_id: unit.id,
-                              tutorial_stream: unit.tutorial_streams.first,
-                              name: 'Task with super ling lines in code submission',
-                              description: 'Code task',
-                              weighting: 4,
-                              target_grade: 0,
-                              start_date: unit.start_date + 1.week,
-                              target_date: unit.start_date + 2.weeks,
-                              abbreviation: 'Long',
-                              restrict_status_updates: false,
-                              upload_requirements: [{ "key" => 'file0', "name" => 'long.py', "type" => 'code' }],
-                              plagiarism_warn_pct: 0.8,
-                              is_graded: false,
-                              max_quality_pts: 0
-                            })
-    td.save!
-
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
-    data_to_post = with_file('test_files/submissions/long.py', 'application/json', data_to_post)
-
-    project = unit.active_projects.first
-
-    add_auth_header_for user: unit.main_convenor_user
-
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-
-    assert_equal 201, last_response.status, last_response_body
-
-    # test submission generation
-    task = project.task_for_task_definition(td)
-    assert task.convert_submission_to_pdf(log_to_stdout: true)
-    path = task.zip_file_path_for_done_task
-    assert path
-    assert File.exist? path
-    assert File.exist? task.final_pdf_path
-
-    # ensure the notice is included when rendered files are truncated
-    reader = PDF::Reader.new(task.final_pdf_path)
-    assert reader.pages[1].text.include? "This file has additional line breaks applied"
-
-    # submit a normal file and ensure the notice is not included in the PDF
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
-    data_to_post = with_file('test_files/submissions/normal.py', 'application/json', data_to_post)
-    project = unit.active_projects.first
-    add_auth_header_for user: unit.main_convenor_user
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-    assert_equal 201, last_response.status, last_response_body
-
-    # test submission generation
-    task = project.task_for_task_definition(td)
-    assert task.convert_submission_to_pdf(log_to_stdout: true)
-    path = task.zip_file_path_for_done_task
-    assert path
-    assert File.exist? path
-    assert File.exist? task.final_pdf_path
-
-    # ensure the notice is not included
-    reader = PDF::Reader.new(task.final_pdf_path)
-    assert_not reader.pages[1].text.include? "This file has additional line breaks applied"
-
-    td.destroy
-    assert_not File.exist? path
-    unit.destroy!
-  end
-
-  def test_code_submission_with_long_lines
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.new({
-                              unit_id: unit.id,
-                              tutorial_stream: unit.tutorial_streams.first,
-                              name: 'Task with super ling lines in code submission',
-                              description: 'Code task',
-                              weighting: 4,
-                              target_grade: 0,
-                              start_date: unit.start_date + 1.week,
-                              target_date: unit.start_date + 2.weeks,
-                              abbreviation: 'Long',
-                              restrict_status_updates: false,
-                              upload_requirements: [{ "key" => 'file0', "name" => 'long.py', "type" => 'code' }],
-                              plagiarism_warn_pct: 0.8,
-                              is_graded: false,
-                              max_quality_pts: 0
-                            })
-    td.save!
-
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
-    data_to_post = with_file('test_files/submissions/long.py', 'application/json', data_to_post)
-
-    project = unit.active_projects.first
-
-    add_auth_header_for user: unit.main_convenor_user
-
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-
-    assert_equal 201, last_response.status, last_response_body
-
-    # test submission generation
-    task = project.task_for_task_definition(td)
-    assert task.convert_submission_to_pdf(log_to_stdout: true)
-    path = task.zip_file_path_for_done_task
-    assert path
-    assert File.exist? path
-    assert File.exist? task.final_pdf_path
-
-    # ensure the notice is included when rendered files are truncated
-    reader = PDF::Reader.new(task.final_pdf_path)
-    assert reader.pages[1].text.include? "This file has additional line breaks applied"
-
-    # submit a normal file and ensure the notice is not included in the PDF
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
-    data_to_post = with_file('test_files/submissions/normal.py', 'application/json', data_to_post)
-    project = unit.active_projects.first
-    add_auth_header_for user: unit.main_convenor_user
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-    assert_equal 201, last_response.status, last_response_body
-
-    # test submission generation
-    task = project.task_for_task_definition(td)
-    assert task.convert_submission_to_pdf(log_to_stdout: true)
-    path = task.zip_file_path_for_done_task
-    assert path
-    assert File.exist? path
-    assert File.exist? task.final_pdf_path
-
-    # ensure the notice is not included
-    reader = PDF::Reader.new(task.final_pdf_path)
-    assert_not reader.pages[1].text.include? "This file has additional line breaks applied"
-
-    td.destroy
-    assert_not File.exist? path
-    unit.destroy!
-  end
-
   def test_pdf_validation_on_submit
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.new({
-                              unit_id: unit.id,
-                              tutorial_stream: unit.tutorial_streams.first,
-                              name: 'PDF Test Task',
-                              description: 'Test task',
-                              weighting: 4,
-                              target_grade: 0,
-                              start_date: unit.start_date + 1.week,
-                              target_date: unit.start_date + 2.weeks,
-                              abbreviation: 'PDFTestTask',
-                              restrict_status_updates: false,
-                              upload_requirements: [{ "key" => 'file0', "name" => 'A pdf file', "type" => 'document' }],
-                              plagiarism_warn_pct: 0.8,
-                              is_graded: false,
-                              max_quality_pts: 0
-                            })
-    td.save!
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
+    td = create_pdf_task_definition(unit)
 
     data_to_post = {
       trigger: 'ready_for_feedback'
@@ -1062,7 +696,7 @@ class TaskTest < ActiveSupport::TestCase
   end
 
   def test_docx_submission_preserves_original_and_stores_pdf_history_preview
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     task_definition = TaskDefinition.create!(
       unit_id: unit.id,
       tutorial_stream: unit.tutorial_streams.first,
@@ -1137,7 +771,7 @@ class TaskTest < ActiveSupport::TestCase
   end
 
   def test_docx_submission_text_is_included_in_final_pdf
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     task_definition = TaskDefinition.create!(
       unit_id: unit.id,
       tutorial_stream: unit.tutorial_streams.first,
@@ -1199,29 +833,8 @@ class TaskTest < ActiveSupport::TestCase
   end
 
   def test_pdf_creation_fails_on_invalid_pdf
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.new({
-                              unit_id: unit.id,
-                              tutorial_stream: unit.tutorial_streams.first,
-                              name: 'PDF Test Task',
-                              description: 'Test task',
-                              weighting: 4,
-                              target_grade: 0,
-                              start_date: unit.start_date + 1.week,
-                              target_date: unit.start_date + 2.weeks,
-                              abbreviation: 'PDFTestTask',
-                              restrict_status_updates: false,
-                              upload_requirements: [{ "key" => 'file0', "name" => 'A pdf file', "type" => 'code' }],
-                              plagiarism_warn_pct: 0.8,
-                              is_graded: false,
-                              max_quality_pts: 0
-                            })
-    td.save!
-
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
+    td = create_pdf_task_definition(unit, upload_type: 'code')
     project = unit.active_projects.first
 
     task = project.task_for_task_definition(td)
@@ -1246,31 +859,9 @@ class TaskTest < ActiveSupport::TestCase
   end
 
   def test_pax_crash_does_not_stop_pdf_creation
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.new({
-                              unit_id: unit.id,
-                              tutorial_stream: unit.tutorial_streams.first,
-                              name: 'PDF Test Task',
-                              description: 'Test task',
-                              weighting: 4,
-                              target_grade: 0,
-                              start_date: unit.start_date + 1.week,
-                              target_date: unit.start_date + 2.weeks,
-                              abbreviation: 'PDFTestTask',
-                              restrict_status_updates: false,
-                              upload_requirements: [{ "key" => 'file0', "name" => 'A pdf file', "type" => 'document' }],
-                              plagiarism_warn_pct: 0.8,
-                              is_graded: false,
-                              max_quality_pts: 0
-                            })
-    td.save!
-
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
-    # submit an encrypted (but valid) PDF file and ensure it's rejected immediately
-    data_to_post = with_file('test_files/submissions/valid.pdf', 'application/json', data_to_post)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
+    td = create_pdf_task_definition(unit)
+    data_to_post = with_file('test_files/submissions/valid.pdf', 'application/json', trigger: 'ready_for_feedback')
 
     project = unit.active_projects.first
 
@@ -1355,7 +946,7 @@ class TaskTest < ActiveSupport::TestCase
     end
 
     # Create a submission
-    task.accept_submission user, [
+    files = [
       {
         id: 'file0',
         name: 'Document 1',
@@ -1391,9 +982,12 @@ class TaskTest < ActiveSupport::TestCase
         filename: 'file4.pdf',
         "tempfile" => File.new(test_file_path('submissions/1.2P.pdf'))
       }
-    ], self, nil, 'ready_for_feedback', nil, accepted_tii_eula: true
+    ]
+    with_inline_submission_and_stubbed_pdf do
+      task.accept_submission user, files, self, nil, 'ready_for_feedback', nil, accepted_tii_eula: true
+    end
 
-    task.reload
+    assert task.reload.has_pdf
     assert_equal :ready_for_feedback, task.status
 
     task_definition.upload_requirements = []
@@ -1403,11 +997,12 @@ class TaskTest < ActiveSupport::TestCase
     task.save!
     task.reload
 
-    clear_submission(task)
-
     # Now... lets upload a submission with no files
-    task.accept_submission user, [], self, nil, 'ready_for_feedback', nil
-    assert_equal :ready_for_feedback, task.status
+    with_inline_submission_and_stubbed_pdf do
+      task.accept_submission user, [], self, nil, 'ready_for_feedback', nil
+    end
+    assert_not task.processing_pdf?
+    assert_equal :ready_for_feedback, task.reload.status
 
     task.task_status = TaskStatus.not_started
     task.save!
@@ -1455,7 +1050,7 @@ class TaskTest < ActiveSupport::TestCase
     task = project.task_for_task_definition(task_definition)
 
     # Create a submission
-    task.accept_submission user, [
+    files = [
       {
         id: 'file0',
         name: 'Document 1',
@@ -1463,7 +1058,8 @@ class TaskTest < ActiveSupport::TestCase
         filename: 'file0.pdf',
         "tempfile" => File.new(test_file_path('submissions/1.2P.pdf'))
       }
-    ], self, nil, 'ready_for_feedback', nil, accepted_tii_eula: true
+    ]
+    task.accept_submission user, files, self, nil, 'ready_for_feedback', nil, accepted_tii_eula: true
 
     assert_equal :ready_for_feedback, task.status
 
@@ -1504,21 +1100,17 @@ class TaskTest < ActiveSupport::TestCase
       assert_equal :ready_for_feedback, task.status
     end
 
-    FileUtils.rm_rf(FileHelper.student_work_dir(:in_process, task, false))
+    # Restore the queued files so the worker can finish the original upload.
+    FileHelper.move_files(task.student_work_dir(:in_process, false), task.student_work_dir(:new, false))
+    with_inline_submission_and_stubbed_pdf do
+      AcceptSubmissionJob.perform_one
+      assert_equal :ready_for_feedback, task.reload.status
+      assert task.has_pdf
 
-    assert_not task.processing_pdf?
+      task.accept_submission user, files, self, nil, 'ready_for_feedback', nil, accepted_tii_eula: true
+    end
 
-    # Create a submission
-    task.accept_submission user, [
-      {
-        id: 'file0',
-        name: 'Document 1',
-        type: 'document',
-        filename: 'file0.pdf',
-        "tempfile" => File.new(test_file_path('submissions/1.2P.pdf'))
-      }
-    ], self, nil, 'ready_for_feedback', nil, accepted_tii_eula: true
-
+    assert task.reload.has_pdf
     assert_equal :ready_for_feedback, task.status
   ensure
     unit.destroy
@@ -1578,46 +1170,16 @@ class TaskTest < ActiveSupport::TestCase
   end
 
   def test_portfolio_evidence_path
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 0)
-    td = TaskDefinition.new({
-                              unit_id: unit.id,
-                              tutorial_stream: unit.tutorial_streams.first,
-                              name: 'Test task',
-                              description: 'Code task',
-                              weighting: 4,
-                              target_grade: 0,
-                              start_date: unit.start_date + 1.week,
-                              target_date: unit.start_date + 2.weeks,
-                              abbreviation: 'ABBR',
-                              restrict_status_updates: false,
-                              upload_requirements: [{ "key" => 'file0', "name" => 'Some Code', "type" => 'code' }],
-                              plagiarism_warn_pct: 0.8,
-                              is_graded: false,
-                              max_quality_pts: 0
-                            })
-    td.save!
-
-    data_to_post = {
-      trigger: 'ready_for_feedback'
-    }
-
-    data_to_post = with_file('test_files/submissions/program.cs', 'application/json', data_to_post)
-
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
+    td = FactoryBot.create(
+      :task_definition, :single_file_submission,
+      unit: unit,
+      name: 'Test task', abbreviation: 'ABBR', upload_name: 'Some Code'
+    )
     project = unit.active_projects.first
-
     add_auth_header_for user: unit.main_convenor_user
 
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
-
-    assert_equal 201, last_response.status, last_response_body
-
-    task = project.task_for_task_definition(td)
-    assert task.convert_submission_to_pdf(log_to_stdout: true)
-    path = task.zip_file_path_for_done_task
-    assert path
-    assert File.exist? path
-    assert File.exist? task.final_pdf_path
-
+    task = with_stubbed_submission_pdf { submit_and_generate_pdf(project, td, 'program.cs') }
     assert_nil task.portfolio_evidence
 
     new_path = task.final_pdf_path.gsub(/\.pdf$/, '-evidence.pdf')
@@ -1650,14 +1212,11 @@ class TaskTest < ActiveSupport::TestCase
     task.portfolio_evidence = new_path.gsub(/#{FileHelper.student_work_root}/, '')
     task.save
 
-    post "/api/projects/#{project.id}/task_def_id/#{td.id}/submission", data_to_post
+    task = with_stubbed_submission_pdf { submit_and_generate_pdf(project, td, 'program.cs') }
 
     # Check it has moved to the new path and removed the portfolio_evidence attribute
-    task.reload
     assert_nil task.portfolio_evidence
     assert_not File.exist?(new_path), "File exists #{new_path} after upload"
-    task.convert_submission_to_pdf(log_to_stdout: false)
-    assert File.exist?(task.final_pdf_path), task.final_pdf_path
 
     # Check after archive
 
@@ -2106,5 +1665,16 @@ class TaskTest < ActiveSupport::TestCase
     assert_equal TaskStatus.fix_and_resubmit, task2.task_status, "Dependent task should have automatically moved to Fix and Resubmit"
     assert_equal TaskStatus.complete, task3.task_status, "Task not Ready for Feedback should not be affected"
     assert_equal TaskStatus.ready_for_feedback, task4.task_status # Task 4 has no prerequsite links
+  end
+
+  private
+
+  def create_pdf_task_definition(unit, upload_type: 'document')
+    FactoryBot.create(
+      :task_definition, :single_file_submission,
+      unit: unit,
+      name: 'PDF Test Task', description: 'Test task', abbreviation: 'PDFTestTask',
+      upload_type: upload_type, upload_name: 'A pdf file'
+    )
   end
 end

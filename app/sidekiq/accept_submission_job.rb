@@ -44,13 +44,17 @@ class AcceptSubmissionJob
 
     logger.info "Accepting submission for task #{task.id} by user #{user.id}"
     ensure_submission_files_visible!(task)
+    # Keep the module placement available until processing and any history work finish.
+    history_pending = task.module_task_id.present? || task.module_source?
+    SubmissionHistory.mark_pending(task) if history_pending
 
     begin
       # Convert submission to PDF
-      raise "Failed to convert submission to PDF for task #{task.id}" unless task.convert_submission_to_pdf(log_to_stdout: true)
+      raise "Failed to convert submission to PDF for task #{task.id}" unless task.convert_submission_to_pdf(log_to_stdout: true, defer_completion: true)
     rescue StandardError => e
       logger.error e
 
+      task.finish_submission_processing(success: false)
       Notification.create_pdf_failure(task)
       if NotificationSetting.for(task.project.student).delivers?(task.unit, 'pdf_generation_failed', :email)
         begin
@@ -100,16 +104,21 @@ class AcceptSubmissionJob
 
     if SubmissionHistory.enabled_requirements(task).any?
       submission_timestamp = Time.now.utc.to_i
+      history_pending = true
       SubmissionHistory.mark_pending(task)
-      CreateSubmissionHistoryJob.perform_async(task.id, submission_timestamp, test_submission)
+      history_queued = CreateSubmissionHistoryJob.perform_async(task.id, submission_timestamp, test_submission)
+      raise 'CreateSubmissionHistoryJob was not enqueued' unless history_queued
     elsif task.overseer_enabled? || test_submission
       logger.error "Overseer assessment was not performed because task definition #{task.task_definition.id} has no submission history files configured"
     end
+
+    task.finish_submission_processing(success: true)
   rescue SubmissionFilesNotVisible => e
     logger.warn e.message
     raise
   rescue StandardError => e # to raise error message to avoid unnecessary retry
-    logger.error e
+    # Leave interrupted submissions in in_process for maintenance.
+    logger.error "AcceptSubmissionJob failed for task #{task_id}: #{e.class}: #{e.message}"
     if defined?(Sentry)
       Sentry.capture_exception(
         e,
@@ -119,7 +128,8 @@ class AcceptSubmissionJob
         }
       )
     end
-    task.clear_in_process
+  ensure
+    SubmissionHistory.clear_pending(task) if history_pending && !history_queued
   end
 
   def ensure_submission_files_visible!(task)

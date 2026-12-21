@@ -10,7 +10,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
   end
 
   def test_staff_grant_extension_success
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     project = unit.projects.first
     student = FactoryBot.create(:user, role: Role.student)
     student = FactoryBot.create(:user, role: Role.student) if student.id == project.id
@@ -57,7 +57,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
   end
 
   def test_staff_grant_extension_unauthorized
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.projects.first
     student = project.student # Using student instead of staff
     td = unit.task_definitions.first
@@ -75,7 +75,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
   end
 
   def test_staff_grant_extension_invalid_weeks
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.projects.first
     staff = FactoryBot.create(:user, role: Role.tutor)
     unit.employ_staff(staff, Role.tutor)
@@ -94,7 +94,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
   end
 
   def test_staff_grant_extension_negative_weeks
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.projects.first
     staff = FactoryBot.create(:user, role: Role.tutor)
     unit.employ_staff(staff, Role.tutor)
@@ -113,7 +113,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
   end
 
   def test_staff_grant_extension_missing_params
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0)
     staff = FactoryBot.create(:user, role: Role.tutor)
     unit.employ_staff(staff, Role.tutor)
 
@@ -129,7 +129,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
   end
 
   def test_staff_grant_extension_flexible_dates
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     unit.update!(allow_flexible_dates: true)
     staff = FactoryBot.create(:user, role: Role.tutor)
     unit.employ_staff(staff, Role.tutor)
@@ -147,9 +147,9 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
   end
 
   def test_staff_grant_extension_other_unit_staff
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1)
     staff = FactoryBot.create(:user, role: Role.tutor)
-    FactoryBot.create(:unit).employ_staff(staff, Role.tutor)
+    FactoryBot.create(:unit, with_students: false, task_count: 0).employ_staff(staff, Role.tutor)
 
     data_to_post = {
       project_ids: [],
@@ -164,7 +164,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
   end
 
   def test_get_staff_extensions_for_task
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, student_count: 3, unenrolled_student_count: 0, part_enrolled_student_count: 0, inactive_student_count: 0, task_count: 1)
     unit.update!(auto_apply_extension_before_deadline: false)
     staff = FactoryBot.create(:user, role: Role.tutor)
     unit.employ_staff(staff, Role.tutor)
@@ -191,9 +191,9 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
   end
 
   def test_get_staff_extensions_other_unit_staff
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 1)
     staff = FactoryBot.create(:user, role: Role.tutor)
-    FactoryBot.create(:unit).employ_staff(staff, Role.tutor)
+    FactoryBot.create(:unit, with_students: false, task_count: 0).employ_staff(staff, Role.tutor)
 
     add_auth_header_for user: staff
     get "/api/units/#{unit.id}/task-extensions/#{unit.task_definitions.first.id}"
@@ -201,7 +201,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
   end
 
   def test_staff_grant_extension_invalid_unit
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.projects.first
     staff = FactoryBot.create(:user, role: Role.tutor)
     unit.employ_staff(staff, Role.tutor)
@@ -220,7 +220,7 @@ class StaffGrantExtensionTest < ActiveSupport::TestCase
   end
 
   def test_staff_grant_extension_invalid_task
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
     project = unit.projects.first
     staff = FactoryBot.create(:user, role: Role.tutor)
     unit.employ_staff(staff, Role.tutor)

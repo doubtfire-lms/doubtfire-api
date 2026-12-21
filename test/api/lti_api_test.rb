@@ -427,7 +427,7 @@ class LtiApiTest < ActiveSupport::TestCase
   end
 
   def test_enrol_students_bulk
-    Sidekiq::Testing.inline! do
+    Sidekiq.testing!(:inline) do
       unit = FactoryBot.create(:unit, with_students: false, student_count: 0)
 
       payload = {
@@ -518,7 +518,6 @@ class LtiApiTest < ActiveSupport::TestCase
       add_auth_header_for(user: student)
       post '/api/lti/enrol/bulk', { ltik: lti_token('enrol_bulk', **payload) }
       assert_equal 403, last_response.status
-      Sidekiq::Testing.fake!
     end
   end
 

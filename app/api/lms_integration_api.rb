@@ -10,6 +10,7 @@ require 'entities/sidekiq_job_entity'
 #
 class LmsIntegrationApi < Grape::API
   helpers AuthenticationHelpers
+  helpers AuthorisationHelpers
   helpers SidekiqHelper
 
   before do
@@ -17,11 +18,11 @@ class LmsIntegrationApi < Grape::API
   end
 
   helpers do
-    def lms_unit!
+    def lms_unit!(view_only: false)
       error!({ error: 'LTI is not enabled for this OnTrack deployment' }, 404) unless Doubtfire::Application.config.lti_enabled
 
       unit = Unit.find(params[:unit_id])
-      unless current_user.has_admin_capability? || unit.main_convenor&.user_id == current_user.id
+      unless unit.lms_manager?(current_user) || (view_only && authorise?(current_user, unit, :view_lms))
         error!({ error: 'Not authorised to manage the LMS integration for this unit' }, 403)
       end
       unit
@@ -43,7 +44,7 @@ class LmsIntegrationApi < Grape::API
 
   desc 'Get the LMS link and integration settings for a unit'
   get '/units/:unit_id/lms' do
-    unit = lms_unit!
+    unit = lms_unit!(view_only: true)
     link = nil
     link_error = nil
     begin
@@ -56,6 +57,8 @@ class LmsIntegrationApi < Grape::API
     {
       link: link,
       link_error: link_error,
+      can_manage: unit.lms_manager?(current_user),
+      grade_rationale_enabled: Doubtfire::Application.config.lti_grade_rationale_enabled,
       integration: Entities::LmsIntegrationEntity.represent(integration)
     }
   end
@@ -149,8 +152,12 @@ class LmsIntegrationApi < Grape::API
   patch '/units/:unit_id/lms/settings' do
     unit = lms_unit!
 
-    integration = unit.lms_integration || unit.build_lms_integration
     changes = declared(params, include_missing: false).to_h.symbolize_keys.except(:unit_id)
+    if changes.key?(:send_grade_rationale) && !Doubtfire::Application.config.lti_grade_rationale_enabled
+      error!({ error: 'Sending grade rationale to the LMS is disabled for this OnTrack deployment' }, 403)
+    end
+
+    integration = unit.lms_integration || unit.build_lms_integration
     integration.assign_attributes(changes)
     integration.auto_sync_extensions = false unless integration.fetch_extensions?
     # Turning a feature on or changing the assignment adds something to check; turning one off does not
@@ -166,7 +173,7 @@ class LmsIntegrationApi < Grape::API
 
   desc 'Get course details, groups and assignments from the LMS course-data plugin'
   get '/units/:unit_id/lms/course_data' do
-    unit = lms_unit!
+    unit = lms_unit!(view_only: true)
     require_link!(unit)
 
     source = LmsIntegration.data_source_for(unit)
@@ -265,7 +272,7 @@ class LmsIntegrationApi < Grape::API
 
   desc 'Get the LMS grade item linked to a unit'
   get '/units/:unit_id/lms/grade_line_item' do
-    unit = lms_unit!
+    unit = lms_unit!(view_only: true)
     begin
       LtiServer.new(unit.id).grade_line_item
     rescue LtiServer::Error => e

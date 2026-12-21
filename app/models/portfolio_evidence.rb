@@ -33,9 +33,9 @@ class PortfolioEvidence
 
   def self.sidekiq_owned_submission_ids
     running_ids = Set.new
-    Sidekiq::Workers.new.each do |_process_id, _thread_id, work|
-      payload = work['payload'].is_a?(String) ? JSON.parse(work['payload']) : work['payload']
-      running_ids.add(payload['args'].first.to_i) if payload['class'] == 'AcceptSubmissionJob'
+    Sidekiq::WorkSet.new.each do |_process_id, _thread_id, work|
+      job = work.job
+      running_ids.add(job.args.first.to_i) if job.klass == 'AcceptSubmissionJob'
     end
 
     # A queued job only blocks fallback while Sidekiq can drain the default queue.
@@ -124,6 +124,14 @@ class PortfolioEvidence
   end
 
   def self.recreate_task_pdf(task)
-    task.move_done_to_new
+    return task.move_done_to_new unless task.module_task
+
+    task.module_task.with_lock do
+      task.task_definition.lock!
+      task.reload
+      next false if task.processing_pdf? || SubmissionHistory.pending?(task)
+
+      task.move_done_to_new
+    end
   end
 end

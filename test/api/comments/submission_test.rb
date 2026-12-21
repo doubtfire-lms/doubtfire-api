@@ -10,7 +10,7 @@ class SubmissionTest < ActiveSupport::TestCase
   end
 
   def test_student_request_and_staff_approval
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student)
     project = unit.projects.first
     user = project.student
     td = unit.task_definitions.first
@@ -53,7 +53,7 @@ class SubmissionTest < ActiveSupport::TestCase
   end
 
   def test_blank_reason_is_rejected
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student)
     project = unit.projects.first
     user = project.student
     td = unit.task_definitions.first
@@ -69,7 +69,7 @@ class SubmissionTest < ActiveSupport::TestCase
   end
 
   def test_staff_can_deny_but_cannot_assess_an_ordinary_comment
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student)
     project = unit.projects.first
     user = project.student
     td = unit.task_definitions.first
@@ -94,7 +94,7 @@ class SubmissionTest < ActiveSupport::TestCase
   end
 
   def test_opening_date_and_staff_approval
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student)
     project = unit.projects.first
     td = unit.task_definitions.first
     task = project.task_for_task_definition(td)
@@ -121,7 +121,7 @@ class SubmissionTest < ActiveSupport::TestCase
   end
 
   def test_prerequisite_must_be_satisfied_before_requesting
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student)
     project = unit.projects.first
     prerequisite_td, td = unit.task_definitions.order(:target_grade).first(2)
     td.update!(submission_opens_on: Date.current + 7.days)
@@ -140,7 +140,7 @@ class SubmissionTest < ActiveSupport::TestCase
   end
 
   def test_submission_request_appears_in_tutor_inbox_until_assessed
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student)
     project = unit.projects.first
     td = unit.task_definitions.first
     td.update!(submission_opens_on: Date.current + 7.days)
@@ -168,7 +168,7 @@ class SubmissionTest < ActiveSupport::TestCase
   end
 
   def test_opening_day_and_unrestricted_tasks_are_open
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student)
     project = unit.projects.first
     td = unit.task_definitions.first
     task = project.task_for_task_definition(td)

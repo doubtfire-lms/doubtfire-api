@@ -41,10 +41,12 @@ jobs:
   unit-test-shards:
     name: unit-tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
+    outputs:
+      shard-count: ${{ strategy.job-total }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4]
     services:
       mariadb:
         image: mariadb
@@ -189,8 +191,8 @@ jobs:
       - name: Select test files for shard
         run: |
           # tmp/ is root-owned by earlier docker volume mounts
-          find test -name '*_test.rb' | sort \
-            | awk -v shard=${{ matrix.shard }} -v total=${{ strategy.job-total }} 'NR % total == shard' \
+          docker run --rm --entrypoint ruby doubtfire-api-development:local \
+            script/test_shard.rb ${{ matrix.shard }} ${{ strategy.job-total }} \
             > .shard-files.txt
           echo "Shard ${{ matrix.shard }} runs $(wc -l < .shard-files.txt) files:"
           cat .shard-files.txt
@@ -203,6 +205,7 @@ jobs:
             -v ${{ github.workspace }}/student-work:/student-work
             -v /var/run/docker.sock:/var/run/docker.sock
             -v ${{ github.workspace }}/tmp/jplag:/tmp/jplag
+            -e TEST_TIMINGS=1
             -e RAILS_ENV
             -e DF_STUDENT_WORK_DIR
             -e DF_INSTITUTION_HOST
@@ -227,6 +230,14 @@ jobs:
             -e LTI_SHARED_API_SECRET
             -e LTI_ENABLED
           run: TERM=xterm bundle exec rails test $(cat .shard-files.txt)
+      - name: Upload shard timings
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: test-timings-shard-${{ matrix.shard }}
+          path: tmp/test_timings.json
+          overwrite: true
+          retention-days: 7
       - name: Stop TexLive service
         run: docker rm -f ${{ env.LATEX_CONTAINER_NAME }}
       - name: Stop JPlag service
@@ -243,3 +254,60 @@ jobs:
     steps:
       - name: Check shard results
         run: test "${{ needs.unit-test-shards.result }}" = "success"
+      - name: Download shard timings
+        id: download
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: test-timings-shard-*
+          path: shard-timings
+      - name: Summarize CI test timings
+        id: timings
+        if: steps.download.outcome == 'success'
+        continue-on-error: true
+        env:
+          SHARD_COUNT: ${{ needs.unit-test-shards.outputs.shard-count }}
+        shell: ruby {0}
+        run: |
+          require 'json'
+
+          count = Integer(ENV.fetch('SHARD_COUNT'))
+          timings = {}
+          rows = count.times.map do |shard|
+            # download-artifact only creates subdirectories for multiple artifacts.
+            dir = count == 1 ? 'shard-timings' : "shard-timings/test-timings-shard-#{shard}"
+            seconds = JSON.parse(File.read("#{dir}/test_timings.json"))
+            unless seconds.is_a?(Hash) && seconds.any? && seconds.values.all? { |s| s.is_a?(Numeric) && s >= 0 }
+              abort "Invalid timings for shard #{shard}"
+            end
+
+            timings.merge!(seconds) { |file| abort "Duplicate timings for #{file}" }
+            "| #{shard} | #{seconds.size} | #{seconds.values.sum.round(1)} |"
+          end
+
+          report = JSON.pretty_generate(timings.sort.to_h)
+          File.write('test_timings.json', "#{report}\n")
+          File.write(ENV.fetch('GITHUB_STEP_SUMMARY'), <<~SUMMARY)
+            ### CI test timings
+
+            | Shard | Timed files | Test seconds |
+            | --- | ---: | ---: |
+            #{rows.join("\n")}
+
+            <details><summary>Copy into <code>test/test_timings.json</code> to refresh shard weights</summary>
+
+            ```json
+            #{report}
+            ```
+
+            </details>
+          SUMMARY
+      - name: Upload combined test timings
+        if: steps.timings.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: test_timings.json
+          path: test_timings.json
+          archive: false
+          overwrite: true

@@ -18,7 +18,7 @@ class SubmissionComment < TaskComment
 
   # Keep actionable requests unread for the recipient tutor until assessed.
   def mark_as_read(user)
-    super if assessed? || user == project.student || user != recipient || task.submission_open?
+    super if assessed? || user == project.student || user != recipient || teaching_task&.submission_open?
   end
 
   def assess_submission_access(user, granted)
@@ -27,12 +27,18 @@ class SubmissionComment < TaskComment
       return false
     end
 
+    placement = teaching_task
+    unless placement
+      errors.add(:submission, 'belongs to a removed unit task')
+      return false
+    end
+
     self.assessor = user
     self.submission_assessed_at = Time.zone.now
     self.submission_granted = granted
 
     # Now make sure to read it by the main tutor - even if assessed by someone else
-    mark_as_read(project.tutor_for(task.task_definition))
+    mark_as_read(placement.tutor)
     save!
   end
 end

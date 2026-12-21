@@ -72,6 +72,27 @@ class SyncLmsGradesJobTest < ActiveSupport::TestCase
     assert_requested submit
   end
 
+  def test_grade_sync_omits_feedback_when_disabled_for_the_deployment
+    unit = FactoryBot.create(:unit, with_students: false)
+    unit.create_lms_integration!(send_grade_rationale: true)
+    student = FactoryBot.create(:user, :student)
+    unit.enrol_student(student, Campus.first).update!(grade: 85, grade_rationale: 'Strong portfolio')
+    source = FakeSource.new([lms_member('10', student.login_id, student.email)])
+    submit = stub_request(:post, "http://lti.test/lti/api/internal/units/#{unit.id}/scores")
+             .with(body: { scores: [{ userId: '10', scoreGiven: 85 }] }.to_json)
+             .to_return(status: 200, body: { results: [{ userId: '10', success: true }] }.to_json,
+                        headers: { 'Content-Type' => 'application/json' })
+
+    with_lti_service(grade_rationale_enabled: false) do
+      preview = run_job(unit, source, preview_only: true)
+      assert_not preview['success'].first['row'].key?('feedback')
+
+      result = run_job(unit, source, preview_only: false)
+      assert_not result['success'].first['row'].key?('feedback')
+    end
+    assert_requested submit
+  end
+
   def test_grades_are_not_sent_to_an_account_linked_to_a_different_login_id_when_enforced
     unit = FactoryBot.create(:unit, with_students: false)
     student = FactoryBot.create(:user, :student, login_id: SecureRandom.uuid)
@@ -89,14 +110,15 @@ class SyncLmsGradesJobTest < ActiveSupport::TestCase
 
   private
 
-  def with_lti_service
+  def with_lti_service(grade_rationale_enabled: true)
     config = Doubtfire::Application.config
-    original = [config.lti_internal_url, config.lti_internal_key]
+    original = [config.lti_internal_url, config.lti_internal_key, config.lti_grade_rationale_enabled]
     config.lti_internal_url = 'http://lti.test'
     config.lti_internal_key = 'internal-test-key'
+    config.lti_grade_rationale_enabled = grade_rationale_enabled
     yield
   ensure
-    config.lti_internal_url, config.lti_internal_key = original
+    config.lti_internal_url, config.lti_internal_key, config.lti_grade_rationale_enabled = original
   end
 
   def lms_member(id, login_id, email)

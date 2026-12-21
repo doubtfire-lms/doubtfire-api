@@ -6,7 +6,14 @@ FactoryBot.define do
     last_name   { Faker::Name.last_name }
     username    { "factory-#{Faker::Internet.unique.username}" }
     email       { Faker::Internet.unique.email }
-    password    { "password" }
+    # User#password= runs bcrypt directly. Hash the common test password once,
+    # leaving explicit password overrides to the real setter.
+    if Rails.env.test?
+      default_password_digest = nil
+      encrypted_password { default_password_digest ||= BCrypt::Password.create('password').to_s.freeze }
+    else
+      password { 'password' }
+    end
     role        { Role.student }
     student_id  { Faker::Number.number(digits: 7) }
 

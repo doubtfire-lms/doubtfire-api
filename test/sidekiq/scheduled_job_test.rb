@@ -21,6 +21,7 @@ class TiiCheckProgressJobTest < ActiveSupport::TestCase
       NotifyDiscussTimeoutJob,
       NotifyTaskDeadlinesJob,
       NotifyFeedbackWarningsJob,
+      ReconcileModuleTaskLinksJob,
       CreateWeeklySummaryNotificationsJob,
       PollNotificationDigestsJob,
       PruneNotificationsJob,

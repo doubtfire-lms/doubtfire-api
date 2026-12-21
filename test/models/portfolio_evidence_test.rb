@@ -23,7 +23,9 @@ class PortfolioEvidenceTest < ActiveSupport::TestCase
   end
 
   def test_queued_jobs_only_block_pdf_generator_while_default_queue_is_running
-    running = [[nil, nil, { 'payload' => { 'class' => 'AcceptSubmissionJob', 'args' => [123] } }]]
+    payload = Sidekiq.dump_json('class' => 'AcceptSubmissionJob', 'args' => [123])
+    work = Sidekiq::Work.new('process', 'thread', 'payload' => payload)
+    running = [[work.process_id, work.thread_id, work]]
     queued = Struct.new(:klass, :args).new('AcceptSubmissionJob', [456])
     process = Struct.new(:queues, :stopping) do
       def stopping?
@@ -31,7 +33,7 @@ class PortfolioEvidenceTest < ActiveSupport::TestCase
       end
     end.new(['default'], false)
 
-    Sidekiq::Workers.stub(:new, running) do
+    Sidekiq::WorkSet.stub(:new, running) do
       Sidekiq::Queue.stub(:new, [queued]) do
         Sidekiq::ProcessSet.stub(:new, [process]) do
           assert_equal Set.new([123, 456]), PortfolioEvidence.sidekiq_owned_submission_ids
@@ -50,7 +52,7 @@ class PortfolioEvidenceTest < ActiveSupport::TestCase
   end
 
   def test_pdf_generator_can_fall_back_when_redis_is_unavailable
-    Sidekiq::Workers.stub(:new, -> { raise IOError, 'Redis unavailable' }) do
+    Sidekiq::WorkSet.stub(:new, -> { raise IOError, 'Redis unavailable' }) do
       assert_equal Set.new, PortfolioEvidence.sidekiq_owned_submission_ids
     end
   end

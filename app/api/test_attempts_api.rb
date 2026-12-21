@@ -5,6 +5,7 @@ class TestAttemptsApi < Grape::API
 
   helpers AuthenticationHelpers
   helpers AuthorisationHelpers
+  helpers ScormHelpers
 
   before do
     authenticated?
@@ -25,8 +26,7 @@ class TestAttemptsApi < Grape::API
 
     task = project.task_for_task_definition(task_definition)
 
-    attempts = TestAttempt.where(task_id: task.id)
-    tests = attempts.order(id: :desc)
+    tests = task.related_test_attempts.order(id: :desc)
     present tests, with: Entities::TestAttemptEntity
   end
 
@@ -46,7 +46,7 @@ class TestAttemptsApi < Grape::API
 
     task = project.task_for_task_definition(task_definition)
 
-    attempts = TestAttempt.where("task_id = ?", task.id)
+    attempts = task.related_test_attempts
 
     test = if params[:completed]
              attempts.where(completion_status: true).order(id: :desc).first
@@ -97,45 +97,27 @@ class TestAttemptsApi < Grape::API
     requires :task_definition_id, type: Integer, desc: 'The id of the task definition related to the task'
   end
   post '/projects/:project_id/task_def_id/:task_definition_id/test_attempts' do
-    project = Project.find(params[:project_id])
-    task_definition = project.unit.task_definitions.find(params[:task_definition_id])
-    task = project.task_for_task_definition(task_definition)
+    task = writable_scorm_task!(:make_scorm_attempt)
+    test = task.shared_work_task.with_lock do
+      attempts = task.related_test_attempts
+      last_attempt = attempts.order(id: :desc).first
+      if last_attempt
+        error!({ message: 'An attempt is still ongoing. Cannot initiate new attempt.' }, 400) unless last_attempt.terminated
+        error!({ message: 'User has passed the SCORM test. Cannot initiate more attempts.' }, 400) if last_attempt.success_status
+      end
 
-    # check permissions using specific permission has with addition of make scorm attempt if scorm is enabled in task def
-    unless authorise? current_user, task, :make_scorm_attempt, ->(role, perm_hash, other) { task.specific_permission_hash(role, perm_hash, other) }
-      error!({ error: 'Not authorised to make a scorm attempt for this task' }, 403)
+      limit = task.task_definition.scorm_attempt_limit + task.effective_scorm_extensions
+      error!({ message: 'Attempt limit has been reached' }, 400) if limit.positive? && attempts.count >= limit
+
+      TestAttempt.create!(task_id: task.shared_work_task.id)
     end
-
-    attempts = TestAttempt.where("task_id = ?", task.id)
-    test_count = attempts.count
-
-    # check if last attempt is complete
-    last_attempt = attempts.order(id: :desc).first
-    if test_count > 0 && last_attempt.terminated == false
-      error!({ message: 'An attempt is still ongoing. Cannot initiate new attempt.' }, 400)
-      return
-    end
-
-    # check if last attempt is a pass
-    if test_count > 0 && last_attempt.success_status == true
-      error!({ message: 'User has passed the SCORM test. Cannot initiate more attempts.' }, 400)
-      return
-    end
-
-    # check attempt limit
-    limit = task.task_definition.scorm_attempt_limit + task.scorm_extensions
-    if limit != 0 && test_count >= limit
-      error!({ message: 'Attempt limit has been reached' }, 400)
-      return
-    end
-
-    test = TestAttempt.create!({ task_id: task.id })
     present test, with: Entities::TestAttemptEntity
   end
 
   desc 'Update an existing attempt'
   params do
     requires :id, type: String, desc: 'ID of the test attempt'
+    optional :project_id, type: Integer, desc: 'Teaching project ID, required for shared module attempts'
     optional :cmi_datamodel, type: String, desc: 'JSON CMI datamodel to update'
     optional :terminated, type: Boolean, desc: 'Terminate the current attempt'
     optional :success_status, type: Boolean, desc: 'Override the success status of the current attempt'
@@ -143,18 +125,16 @@ class TestAttemptsApi < Grape::API
   patch 'test_attempts/:id' do
     test = TestAttempt.find(params[:id])
 
-    if test.nil?
-      error!({ message: 'Test attempt ID is invalid' }, 404)
-    end
-
     if params[:success_status].present?
-      unless authorise? current_user, test, :override_success_status
+      teaching_task = test.writable_task_for(current_user, :override_success_status, project_id: params[:project_id])
+      unless teaching_task
         error!({ error: 'Not authorised to override the success status of this scorm attempt' }, 403)
       end
 
-      test.override_success_status(params[:success_status])
+      test.override_success_status(params[:success_status], teaching_task)
     else
-      unless authorise? current_user, test, :update_attempt
+      teaching_task = test.writable_task_for(current_user, :update_attempt, project_id: params[:project_id])
+      unless teaching_task
         error!({ error: 'Not authorised to update this scorm attempt' }, 403)
       end
 
@@ -164,7 +144,7 @@ class TestAttemptsApi < Grape::API
         test.update!(attempt_data)
         test.save!
         if params[:terminated]
-          test.add_scorm_comment
+          test.add_scorm_comment(teaching_task)
         end
       end
     end
@@ -175,18 +155,15 @@ class TestAttemptsApi < Grape::API
   desc 'Delete a test attempt'
   params do
     requires :id, type: String, desc: 'ID of the test attempt'
+    optional :project_id, type: Integer, desc: 'Teaching project ID, required for shared module attempts'
   end
   delete 'test_attempts/:id' do
     test = TestAttempt.find(params[:id])
 
-    unless authorise? current_user, test, :delete_attempt
+    unless test.writable_task_for(current_user, :delete_attempt, project_id: params[:project_id])
       error!({ error: 'Not authorised to delete this scorm attempt' }, 403)
     end
 
-    if test.nil?
-      error!({ message: 'Test attempt ID is invalid' }, 404)
-    else
-      test.destroy!
-    end
+    test.destroy!
   end
 end

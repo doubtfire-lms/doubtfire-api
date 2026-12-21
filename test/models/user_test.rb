@@ -10,24 +10,19 @@ class UserTest < ActiveSupport::TestCase
     assert_not  @user.authenticate? 'potato'
   end
 
-  test 'create user' do
-    profile = {
-      first_name: 'Test',
-      last_name: 'Test',
-      nickname: 'Test',
-      role_id: 1,
-      email: 'test@test.org',
-      username: 'metoo',
-      password: 'password',
-      password_confirmation: 'password'
-    }
-    User.create!(profile)
-    assert User.last, profile
+  test 'new users authenticate with the stored password hash' do
+    password = SecureRandom.hex(16)
+    user = FactoryBot.create(:user, password: password).reload
+
+    assert_not_equal password, user.encrypted_password
+    assert user.authenticate?(password)
+    assert_not user.authenticate?('password')
   end
 
   def test_user_is_valid
     user = FactoryBot.create(:user)
     assert user.valid?
+    assert user.reload.authenticate?('password')
   end
 
   def test_invalid_without_first_name

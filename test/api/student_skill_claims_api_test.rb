@@ -7,7 +7,7 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
   include TestHelpers::TestFileHelper
 
   def setup
-    unit = FactoryBot.create(:unit, student_count: 1, task_count: 1)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.active_projects.first
     @tutor = unit.main_convenor_user
     @definition = unit.task_definitions.first
@@ -582,6 +582,41 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     end
   end
 
+  def test_overseer_awards_existing_sign_offs_and_leaves_only_new_claims_for_follow_up
+    upload_files('ready_for_feedback', [@claims.first])
+    sign_off_claims
+    submit_claims
+    pending = @task.skill_evidences.current.unverified.sole
+    assert_equal @extra, pending.skill_level
+
+    @task.apply_overseer_status!(TaskStatus.complete)
+    assert @task.complete?
+    assert_equal @higher, @task.skill_evidences.current.endorsed.sole.skill_level
+    assert_nil pending.reload.verified_at
+    assert_nil pending.endorsed_at
+
+    sign_off_claims([pending.id])
+    assert_equal [@higher.id, @extra.id].sort, @task.skill_evidences.current.endorsed.pluck(:skill_level_id).sort
+    assert @task.reload.complete?
+  end
+
+  def test_overseer_only_bypasses_skill_review_for_its_own_status_change
+    submit_claims
+    @task.apply_overseer_status!(TaskStatus.discuss)
+    assert_equal TaskStatus.discuss, @task.task_status
+    assert_not @task.update(task_status: TaskStatus.complete)
+    assert_includes @task.errors[:base], 'You must review the student-selected skills first.'
+
+    @definition.update!(requires_discussion: true)
+    @task.reload
+    assert_raises(ActiveRecord::RecordInvalid) { @task.apply_overseer_status!(TaskStatus.complete) }
+    assert_includes @task.errors[:task_status], "cannot be 'complete' until task has been discussed in class"
+    assert_equal TaskStatus.discuss, @task.reload.task_status
+    assert_not @task.update(task_status: TaskStatus.complete)
+    assert_includes @task.errors[:base], 'You must review the student-selected skills first.'
+    assert_empty @task.skill_evidences.current.endorsed
+  end
+
   def test_batch_feedback_preserves_pending_claims_and_awards_only_the_submitted_base
     submit_claims
     pending = @task.skill_evidences.current.unverified.ids.sort
@@ -680,9 +715,10 @@ class StudentSkillClaimsApiTest < ActiveSupport::TestCase
     params = { trigger: trigger }
     params[:skill_claims] = claims.to_json if claims
     params[:comment] = comment if comment
-    post "#{@path}/submission", with_file('test_files/submissions/program.cs', 'application/json', params)
-    # The fake Sidekiq worker leaves the upload queued, blocking the next submission.
-    FileUtils.rm_rf(@task.student_work_dir(:new, false)) if last_response.status == 201
+    with_inline_submission_and_stubbed_pdf do
+      post "#{@path}/submission", with_file('test_files/submissions/program.cs', 'application/json', params)
+    end
+    assert @task.has_pdf if last_response.status == 201
   end
 
   def sign_off_claims(claim_ids = @task.skill_evidences.current.unverified.ids)

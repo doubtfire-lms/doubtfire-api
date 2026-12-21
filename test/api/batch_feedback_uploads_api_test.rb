@@ -90,6 +90,25 @@ class BatchFeedbackUploadsApiTest < ActiveSupport::TestCase
     assert_equal 401, last_response.status
   end
 
+  def test_rejects_paths_containing_a_valid_upload_id
+    id = start_upload(size: 10)
+
+    assert_not_nil BatchFeedbackUpload.find(id)
+    assert_nil BatchFeedbackUpload.find("./#{id}")
+    assert_nil BatchFeedbackUpload.find("#{id}/../#{id}")
+  end
+
+  def test_rejects_metadata_for_a_different_upload
+    id = start_upload(size: 10)
+    upload = BatchFeedbackUpload.find(id)
+    File.write(upload.metadata_path, upload.metadata.merge(id: SecureRandom.hex(16)).to_json)
+
+    get "/api/submission/batch_feedback_uploads/#{id}"
+    assert_equal 404, last_response.status
+  ensure
+    upload&.destroy
+  end
+
   def test_cannot_complete_partial_upload
     id = start_upload(size: 10)
     send_chunk(id, 0, 'abc')

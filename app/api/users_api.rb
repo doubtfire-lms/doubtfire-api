@@ -12,7 +12,7 @@ class UsersApi < Grape::API
 
   desc 'Get a page of users, optionally filtered by a search'
   params do
-    optional :query, type: String, desc: 'Every word must match a name, nickname, username, email or student id'
+    optional :query, type: String, desc: 'Every word must match a name, nickname, username, email, student id or system role'
     use :pagination
     optional :sort, type: String, default: 'created_at', values: %w[created_at first_name last_name username email system_role observe_all_units]
     optional :direction, type: String, default: 'asc', values: %w[asc desc]
@@ -26,13 +26,15 @@ class UsersApi < Grape::API
     params[:query].to_s.split.each do |term|
       users = users.where(
         'users.first_name LIKE :term OR users.last_name LIKE :term OR users.nickname LIKE :term ' \
-        'OR users.username LIKE :term OR users.email LIKE :term OR users.student_id LIKE :term',
+        'OR users.username LIKE :term OR users.email LIKE :term OR users.student_id LIKE :term ' \
+        'OR roles.name LIKE :term',
         term: "%#{User.sanitize_sql_like(term)}%"
       )
     end
 
-    sort_column = params[:sort] == 'system_role' ? 'roles.name' : "users.#{params[:sort]}"
-    users = users.order(Arel.sql("#{sort_column} #{params[:direction]}"), 'users.id')
+    sort_column = params[:sort] == 'system_role' ? Role.arel_table[:name] : User.arel_table[params[:sort]]
+    sort_order = params[:direction] == 'desc' ? sort_column.desc : sort_column.asc
+    users = users.order(sort_order, :id)
     present_page users, entity: Entities::UserEntity, key: :users
   end
 

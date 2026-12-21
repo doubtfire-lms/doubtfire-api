@@ -2,7 +2,7 @@ module Entities
   module Minimal
     class MinimalUnitEntity < Grape::Entity
       format_with(:date_only) do |date|
-        date.strftime('%Y-%m-%d')
+        date&.strftime('%Y-%m-%d')
       end
 
       expose :code
@@ -12,6 +12,7 @@ module Entities
         role = unit.role_for(options[:user])
         role&.name
       end
+      expose :learning_module
       expose :teaching_period_id, expose_nil: false
 
       with_options(format_with: :date_only) do

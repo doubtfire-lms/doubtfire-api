@@ -14,17 +14,42 @@ class TaskDefinitionsApi < Grape::API
     authenticated?
   end
 
+  helpers do
+    def save_task_definition!(task_def)
+      changes = params[:task_def][:content_links]
+      return task_def.save! if changes.blank?
+
+      unit = task_def.unit
+      error!({ error: 'Task content is managed in the learning module' }, 403) if task_def.module_task_definition_id?
+      error!({ error: 'Not authorised to manage unit content' }, 403) unless authorise?(current_user, unit, :manage_unit_content)
+
+      TaskDefinition.transaction do
+        # Saving first moves existing links if the task abbreviation changed.
+        task_def.save!
+        changes.each do |change|
+          links = unit.unit_content_links.where(context_type: change[:context_type], context_key: task_def.abbreviation)
+          if change[:unit_content_site_id].nil?
+            links.destroy_all
+          else
+            site = unit.unit_content_sites.find(change[:unit_content_site_id])
+            links.first_or_initialize.update!(unit_content_site: site, route: change[:route].presence || '/')
+          end
+        end
+      end
+    end
+  end
+
   desc 'Add a new task definition to the given unit'
   params do
     requires :task_def, type: Hash do
       optional :tutorial_stream_abbr,     type: String,   desc: 'The abbreviation of tutorial stream'
       requires :name,                     type: String,   desc: 'The name of this task def'
       requires :description,              type: String,   desc: 'The description of this task def'
-      requires :weighting,                type: Integer,  desc: 'The weighting of this task'
-      requires :target_grade,             type: Integer,  desc: 'Minimum grade for task'
+      optional :weighting,                type: Integer,  desc: 'The weighting of this task'
+      optional :target_grade,             type: Integer,  desc: 'Minimum grade for task'
       optional :group_set_id,             type: Integer,  desc: 'Related group set'
-      requires :start_date,               type: Date,     desc: 'The date when the task should be started'
-      requires :target_date,              type: Date,     desc: 'The date when the task is due'
+      optional :start_date,               type: Date,     desc: 'The date when the task should be started'
+      optional :target_date,              type: Date,     desc: 'The date when the task is due'
       optional :due_date,                 type: Date,     desc: 'The deadline date'
       requires :abbreviation,             type: String,   desc: 'The abbreviation of the task'
       requires :restrict_status_updates,  type: Boolean,  desc: 'Restrict updating of the status to staff'
@@ -32,7 +57,7 @@ class TaskDefinitionsApi < Grape::API
       optional :allow_student_skill_selection, type: Boolean, desc: 'Allow students to justify their own skill claims'
       optional :upload_requirements,      type: String,   desc: 'Task file upload requirements'
       requires :plagiarism_warn_pct,      type: Integer,  desc: 'The percent at which to record and warn about plagiarism'
-      requires :is_graded,                type: Boolean,  desc: 'Whether or not this task definition is a graded task'
+      optional :is_graded,                type: Boolean,  desc: 'Whether or not this task definition is a graded task'
       requires :max_quality_pts,          type: Integer,  desc: 'A range for quality points when quality is assessed'
       optional :assessment_enabled,       type: Boolean,  desc: 'Enable or disable assessment'
       optional :overseer_image_id,        type: Integer,  desc: 'The id of the Docker image for overseer'
@@ -47,6 +72,11 @@ class TaskDefinitionsApi < Grape::API
       optional :use_resources_for_jplag_base_code, type: Boolean, desc: 'Include the common base code from task resources for JPlag comparisons'
       optional :lock_assessments_to_tutorial_stream, type: Boolean, desc: 'Only allow tutors in this tutorial stream to assess this task'
       optional :submission_opens_on, type: Date, desc: 'The date when the task can accept submissions'
+      optional :content_links, type: Array do
+        requires :context_type, type: String, values: %w[task_definition task_definition_resource], allow_blank: false
+        requires :unit_content_site_id, type: Integer, desc: 'Set to null to use the uploaded file'
+        optional :route, type: String
+      end
     end
   end
   post '/units/:unit_id/task_definitions/' do
@@ -93,7 +123,7 @@ class TaskDefinitionsApi < Grape::API
     task_params[:unit_id] = unit.id
     task_params[:upload_requirements] = params[:task_def][:upload_requirements].present? ? JSON.parse(params[:task_def][:upload_requirements]) : []
 
-    unless unit.grade_value?(task_params[:target_grade])
+    unless unit.learning_module? || unit.grade_value?(task_params[:target_grade])
       error!({ error: 'Target grade is not enabled for this unit' }, 422)
     end
 
@@ -101,7 +131,7 @@ class TaskDefinitionsApi < Grape::API
 
     # Set the tutorial stream
     tutorial_stream_abbr = params[:task_def][:tutorial_stream_abbr]
-    unless tutorial_stream_abbr.nil?
+    unless unit.learning_module? || tutorial_stream_abbr.nil?
       tutorial_stream = unit.tutorial_streams.find_by!(abbreviation: tutorial_stream_abbr)
       task_def.tutorial_stream = tutorial_stream
     end
@@ -109,14 +139,14 @@ class TaskDefinitionsApi < Grape::API
     #
     # Link in group set if specified
     #
-    if params[:task_def][:group_set_id] && params[:task_def][:group_set_id] >= 0
+    if !unit.learning_module? && params[:task_def][:group_set_id] && params[:task_def][:group_set_id] >= 0
       gs = GroupSet.find(params[:task_def][:group_set_id])
       task_def.group_set = gs if gs.unit == unit
     end
 
-    task_def.save!
+    save_task_definition!(task_def)
 
-    present task_def, with: Entities::TaskDefinitionEntity, my_role: unit.role_for(current_user)
+    present task_def, with: Entities::TaskDefinitionEntity, include_task_config: true
   end
 
   desc 'Edits the given task definition'
@@ -153,11 +183,16 @@ class TaskDefinitionsApi < Grape::API
       optional :use_resources_for_jplag_base_code, type: Boolean, desc: 'Include the common base code from task resources for JPlag comparisons'
       optional :lock_assessments_to_tutorial_stream, type: Boolean, desc: 'Only allow tutors in this tutorial stream to assess this task'
       optional :grade_due_dates, type: Array do
-        requires :target_grade, type: Integer
+        optional :target_grade, type: Integer
         optional :target_due_date, type: Date
         optional :start_date, type: Date
       end
       optional :submission_opens_on, type: Date, desc: 'The date when the task can accept submissions'
+      optional :content_links, type: Array do
+        requires :context_type, type: String, values: %w[task_definition task_definition_resource], allow_blank: false
+        requires :unit_content_site_id, type: Integer, desc: 'Set to null to use the uploaded file'
+        optional :route, type: String
+      end
     end
   end
   put '/units/:unit_id/task_definitions/:id' do
@@ -168,11 +203,12 @@ class TaskDefinitionsApi < Grape::API
       error!({ error: 'Not authorised to create a task definition of this unit' }, 403)
     end
 
-    # strip these out so TaskDefinition#update! never sees them
-    grade_due_date_rows = params[:task_def].delete('grade_due_dates')
+    # A grade override can be the only field in the request.
+    grade_due_date_rows = params[:task_def][:grade_due_dates]
 
     task_params = ActionController::Parameters.new(params)
                                               .require(:task_def)
+                                              .except(:grade_due_dates)
                                               .permit(
                                                 :name,
                                                 :description,
@@ -220,16 +256,22 @@ class TaskDefinitionsApi < Grape::API
       end
     end
 
-    if task_params.key?(:target_grade) && !unit.grade_value?(task_params[:target_grade])
+    if !unit.learning_module? && task_params.key?(:target_grade) && !unit.grade_value?(task_params[:target_grade])
       error!({ error: 'Target grade is not enabled for this unit' }, 422)
     end
 
-    # Bulk update task definition with permitted parameters
-    task_def.update!(task_params)
+    if task_def.module_task_definition
+      task_params = task_params.slice(
+        :weighting, :target_grade, :start_date, :target_date, :due_date, :submission_opens_on, :allow_student_skill_selection, :assess_in_portfolio_only
+      )
+    end
+
+    task_def.assign_attributes(task_params)
+    save_task_definition!(task_def)
 
     # Set the tutorial stream
     tutorial_stream_abbr = params[:task_def][:tutorial_stream_abbr]
-    unless tutorial_stream_abbr.nil?
+    unless unit.learning_module? || tutorial_stream_abbr.nil?
       tutorial_stream = task_def.unit.tutorial_streams.find_by!(abbreviation: tutorial_stream_abbr)
       task_def.tutorial_stream = tutorial_stream
       task_def.save!
@@ -238,7 +280,7 @@ class TaskDefinitionsApi < Grape::API
     #
     # Link in group set if specified
     #
-    if params[:task_def][:group_set_id]
+    if params[:task_def][:group_set_id] && !task_def.module_task_definition
       if params[:task_def][:group_set_id] >= 0
         gs = GroupSet.find(params[:task_def][:group_set_id])
         if gs.unit == task_def.unit
@@ -251,7 +293,7 @@ class TaskDefinitionsApi < Grape::API
       end
     end
 
-    if grade_due_date_rows.present?
+    if !unit.learning_module? && grade_due_date_rows.present?
       unless unit.allow_flexible_dates
         error!({ error: 'This unit must have Allow Flexible Dates enabled to modify target dates per grade' }, 403)
       end
@@ -279,7 +321,7 @@ class TaskDefinitionsApi < Grape::API
       end
     end
 
-    present task_def, with: Entities::TaskDefinitionEntity, my_role: unit.role_for(current_user)
+    present task_def, with: Entities::TaskDefinitionEntity, include_task_config: true
   end
 
   desc 'Upload CSV of task definitions to the provided unit'
@@ -293,6 +335,7 @@ class TaskDefinitionsApi < Grape::API
     unless authorise? current_user, unit, :upload_csv
       error!({ error: 'Not authorised to upload CSV of tasks' }, 403)
     end
+    error!({ error: 'A learning module cannot import tasks' }, 422) if unit.learning_module?
 
     if params[:file].blank?
       error!({ error: 'No file uploaded' }, 403)
@@ -327,15 +370,33 @@ class TaskDefinitionsApi < Grape::API
 
   desc 'Delete a task definition'
   delete '/units/:unit_id/task_definitions/:id' do
-    task_def = TaskDefinition.find(params[:id])
+    task_def = TaskDefinition.find_by!(id: params[:id], unit_id: params[:unit_id])
 
     unless authorise? current_user, task_def.unit, :add_task_def
       error!({ error: 'Not authorised to delete a task definition of this unit' }, 403)
     end
 
-    task_def.destroy
+    if task_def.module_task_definition_id?
+      task_def.unit.with_lock(requires_new: true) do
+        if BackfillModuleTasksJob.pending?(task_def.unit_id, task_def.module_task_definition_id)
+          error!({ error: 'This module task is already being updated. Try again when its job finishes.' }, 409)
+        end
+
+        task_def.lock!
+        if task_def.module_work_pending?
+          error!({ error: 'A submission is still being processed for this module task. Try again when it finishes.' }, 409)
+        end
+
+        task_def.destroy!
+        ActiveRecord.after_all_transactions_commit { RefreshUnitProjectTaskStatsJob.perform_async(task_def.unit_id) }
+      end
+    else
+      task_def.destroy
+    end
     error!({ error: task_def.errors.full_messages.last }, 403) unless task_def.destroyed?
     true
+  rescue ActiveRecord::RecordNotDestroyed => e
+    error!({ error: task_def.errors.full_messages.last || e.message }, 403)
   end
 
   desc 'Upload the task sheet for a given task'
@@ -352,6 +413,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     file = params[:file]
 
@@ -363,6 +425,19 @@ class TaskDefinitionsApi < Grape::API
     # Actually import...
     task_def.add_task_sheet(file[:tempfile].path)
     true
+  end
+
+  desc 'Get the project for your existing module Overseer test submission'
+  get '/units/:unit_id/task_definitions/:task_def_id/test_overseer_assessment' do
+    unit = Unit.find(params[:unit_id])
+    unless unit.learning_module? && authorise?(current_user, unit, :perform_overseer_assessment_test)
+      error!({ error: 'Not authorised to test overseer assessment of tasks of this unit' }, 403)
+    end
+
+    task_definition = unit.task_definitions.find(params[:task_def_id])
+    project = unit.projects.find_by(user: current_user)
+    task = project&.tasks&.find_by(task_definition: task_definition)
+    { project_id: task&.project_id }
   end
 
   desc 'Test overseer assessment for a given task'
@@ -385,12 +460,11 @@ class TaskDefinitionsApi < Grape::API
 
     task_definition = unit.task_definitions.find(params[:task_def_id])
 
-    project = Project.where(unit: unit, user: current_user).first
-
-    if project.nil?
-      # Create a project for the unit chair
-      project = unit.enrol_student(current_user, Campus.first)
-    end
+    project = if unit.learning_module?
+                Project.for_module_student!(unit, current_user)
+              else
+                unit.projects.find_by(user: current_user) || unit.enrol_student(current_user, Campus.first)
+              end
 
     task = project.task_for_task_definition(task_definition)
 
@@ -426,6 +500,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     # Actually delete...
     task_def.remove_task_sheet()
@@ -446,6 +521,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     if params[:file].blank?
       error!({ error: 'No file uploaded' }, 403)
@@ -473,6 +549,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     # Actually remove...
     task_def.remove_task_resources
@@ -493,6 +570,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     file_path = params[:file][:tempfile].path
 
@@ -516,6 +594,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     # Actually remove...
     task_def.remove_task_assessment_resources
@@ -572,7 +651,7 @@ class TaskDefinitionsApi < Grape::API
     result = unit.student_tasks
                  .joins(:project)
                  .joins(:task_status)
-                 .joins("LEFT JOIN task_comments ON task_comments.task_id = tasks.id AND (task_comments.type IS NULL OR task_comments.type <> 'TaskStatusComment')")
+                 .joins("LEFT JOIN task_comments ON #{TaskComment.placement_join_condition} AND task_comments.type IN ('ExtensionComment', 'SubmissionComment')")
                  .joins("LEFT OUTER JOIN (#{subquery}) as sq ON sq.project_id = projects.id")
                  .joins('LEFT OUTER JOIN task_similarities ON tasks.id = task_similarities.task_id')
                  .joins("LEFT JOIN task_pins ON task_pins.task_id = tasks.id AND task_pins.user_id = #{current_user.id}")
@@ -734,6 +813,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     if params[:file].blank?
       error!({ error: "No file uploaded" }, 403)
@@ -789,6 +869,7 @@ class TaskDefinitionsApi < Grape::API
     end
 
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Shared task files are managed on the learning module' }, 403) if task_def.module_task_definition
 
     # Actually remove...
     task_def.remove_scorm_data
@@ -846,6 +927,7 @@ class TaskDefinitionsApi < Grape::API
   post '/units/:unit_id/task_definitions/:task_def_id/prerequisites' do
     unit = Unit.find(params[:unit_id])
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Module task prerequisites are managed on the module definition' }, 403) if task_def.module_task_definition
     task_prerequisite = unit.task_definitions.find(params[:prerequisite_id])
 
     unless authorise? current_user, task_def, :create_task_prerequisite
@@ -872,6 +954,7 @@ class TaskDefinitionsApi < Grape::API
   put '/units/:unit_id/task_definitions/:task_def_id/prerequisites/:prerequisite_id' do
     unit = Unit.find(params[:unit_id])
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Module task prerequisites are managed on the module definition' }, 403) if task_def.module_task_definition
 
     unless authorise? current_user, task_def, :create_task_prerequisite
       error!({ error: 'Not authorised to add task prerequisite' }, 403)
@@ -898,6 +981,7 @@ class TaskDefinitionsApi < Grape::API
   delete '/units/:unit_id/task_definitions/:task_def_id/prerequisites/:prerequisite_id' do
     unit = Unit.find(params[:unit_id])
     task_def = unit.task_definitions.find(params[:task_def_id])
+    error!({ error: 'Module task prerequisites are managed on the module definition' }, 403) if task_def.module_task_definition
     prereq_task = unit.task_definitions.find(params[:prerequisite_id])
 
     unless authorise? current_user, task_def, :create_task_prerequisite

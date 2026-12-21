@@ -40,6 +40,14 @@ class LmsIntegration < ApplicationRecord
     LmsIntegration.data_source_for(unit)
   end
 
+  def student_sync_end_date
+    unit.end_date&.to_date
+  end
+
+  def extension_sync_end_date
+    unit.teaching_period&.active_until&.to_date || student_sync_end_date
+  end
+
   def mark_unvalidated!
     update!(validated: false, validated_at: nil) if validated? || validated_at.present?
   end
