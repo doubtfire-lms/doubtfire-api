@@ -281,7 +281,7 @@ class ProjectsApiTest < ActiveSupport::TestCase
     assert_json_limit_keys_to_exactly keys, last_response_body
     assert_json_matches_model project, last_response_body, keys
 
-    DatabasePopulator.generate_portfolio(project)
+    create_fixture_portfolio(project)
 
     data_to_put[:submitted_grade] = 1
 

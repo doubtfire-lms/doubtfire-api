@@ -250,8 +250,10 @@ class TiiCheckProgressJobTest < ActiveSupport::TestCase
     # No call yet...
     assert_requested accept_request, times: 0
 
-    # Get the job
+    # Keep retry and rate-limit decisions, but don't throttle mocked HTTP calls.
     job = TiiCheckProgressJob.new
+    delays = []
+    job.define_singleton_method(:sleep) { |seconds| delays << seconds }
 
     job.perform
     # Still waiting...
@@ -301,6 +303,7 @@ class TiiCheckProgressJobTest < ActiveSupport::TestCase
 
     job.perform # attempt 3 - success
     assert_requested accept_request, times: 3
+    assert_equal [2, 2, 2, 2], delays
 
     # Check it was all success
     assert action.reload.complete

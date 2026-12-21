@@ -27,6 +27,9 @@ end
 
 # Setup sidekiq
 Sidekiq.testing!(:fake)
+Sidekiq::Testing.server_middleware do |chain|
+  chain.add SidekiqUniqueJobs::Middleware::Server
+end
 
 # Require minitest extensions
 require 'minitest/pride'
@@ -35,9 +38,9 @@ require 'minitest/around'
 
 require 'webmock/minitest'
 
-# Require all test helpers
-require_all 'test/helpers'
-require 'rails/test_help'
+# Helper tests should run only on their assigned shard.
+require_all 'test/helpers/**/*_helper.rb'
+require_relative 'support/test_timings' if ENV['TEST_TIMINGS'] == '1'
 require 'database_cleaner/active_record'
 
 class ActiveSupport::TestCase
@@ -47,9 +50,6 @@ class ActiveSupport::TestCase
 
   # Inclide FactoryBot
   include FactoryBot::Syntax::Methods
-
-  # Add more helper methods to be used by all tests here...
-  require_all 'test/helpers'
 
   # Run tests in parallel with specified workers
   # parallelize(workers: :number_of_processors)

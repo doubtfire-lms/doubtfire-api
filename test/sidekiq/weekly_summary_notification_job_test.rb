@@ -3,7 +3,7 @@ require 'test_helper'
 class WeeklySummaryNotificationJobTest < ActiveSupport::TestCase
   def setup
     @monday = Time.zone.local(2026, 7, 27, 3)
-    @unit = FactoryBot.create(:unit)
+    @unit = FactoryBot.create(:unit, :single_student)
     @unit.update!(start_date: @monday - 1.month, end_date: @monday + 1.month)
     @project = @unit.active_projects.first
     settings = NotificationSetting.for(@project.student)

@@ -4,7 +4,7 @@ require 'test_helper'
 
 class GrantStaffExtensionsJobTest < ActiveSupport::TestCase
   def test_reports_a_row_for_each_requested_project
-    unit = FactoryBot.create(:unit)
+    unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     project = unit.projects.first
     staff = FactoryBot.create(:user, role: Role.tutor)
     unit.employ_staff(staff, Role.tutor)
@@ -14,7 +14,7 @@ class GrantStaffExtensionsJobTest < ActiveSupport::TestCase
     at_deadline = unit.projects.create!(user: FactoryBot.create(:user, role: Role.student), enrolled: true)
     at_deadline.task_for_task_definition(td).update!(extensions: 1)
     withdrawn = unit.projects.create!(user: FactoryBot.create(:user, role: Role.student), enrolled: false)
-    other_unit_project = FactoryBot.create(:unit).projects.first
+    other_unit_project = FactoryBot.create(:project)
 
     project_ids = [project.id, at_deadline.id, withdrawn.id, other_unit_project.id, 999_999, project.id]
     result, progress = run_job(staff, unit, td, project_ids)

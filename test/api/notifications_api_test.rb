@@ -11,7 +11,7 @@ class NotificationsApiTest < ActiveSupport::TestCase
 
   def setup
     super
-    @unit = FactoryBot.create(:unit, task_count: 1)
+    @unit = FactoryBot.create(:unit, :single_student, task_count: 1)
     @project = @unit.active_projects.first
     @task = @project.task_for_task_definition(@unit.task_definitions.first)
     @student = @project.student

@@ -354,7 +354,7 @@ class TiiModelTest < ActiveSupport::TestCase
                        .to_return(status: 200, body: "", headers: {})
 
     # Run the accept submission job - and check it all worked
-    AcceptSubmissionJob.drain
+    with_stubbed_submission_pdf { AcceptSubmissionJob.drain }
 
     assert File.exist?(task.final_pdf_path)
 
@@ -580,7 +580,7 @@ class TiiModelTest < ActiveSupport::TestCase
     end
 
     FileHelper.stub(:convert_word_document_to_pdf, converter) do
-      AcceptSubmissionJob.drain
+      with_stubbed_submission_pdf { AcceptSubmissionJob.drain }
     end
 
     assert File.exist?(task.final_pdf_path)
