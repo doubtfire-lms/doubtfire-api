@@ -10,7 +10,7 @@ class ProjectsApi < Grape::API
   end
 
   helpers do
-    def student_tutorial_check_in(permission)
+    def student_tutorial_session(permission)
       project = Project.find(params[:id])
       unless project.user_id == current_user.id && project.enrolled? && authorise?(current_user, project, permission)
         error!({ error: 'You cannot access this student tutorial session.' }, 403)
@@ -21,7 +21,7 @@ class ProjectsApi < Grape::API
         error!({ error: 'You are not enrolled in this tutorial.' }, 403)
       end
 
-      StudentTutorialCheckIn.new(project: project, tutorial: tutorial)
+      StudentTutorialSession.new(project: project, tutorial: tutorial)
     end
   end
 
@@ -81,7 +81,7 @@ class ProjectsApi < Grape::API
     requires :id, :tutorial_id, type: Integer
   end
   get '/projects/:id/tutorials/:tutorial_id/session' do
-    student_tutorial_check_in(:get).state
+    student_tutorial_session(:get).state
   end
 
   desc 'Check in at a tutorial table without confirming attendance'
@@ -90,10 +90,10 @@ class ProjectsApi < Grape::API
     requires :table_label, type: String, allow_blank: false
   end
   post '/projects/:id/tutorials/:tutorial_id/session/check_in' do
-    check_in = student_tutorial_check_in(:change)
+    session = student_tutorial_session(:change)
     status 200
-    check_in.check_in!(params[:table_label])
-  rescue StudentTutorialCheckIn::CheckInConflict => e
+    session.check_in!(params[:table_label])
+  rescue StudentTutorialSession::CheckInConflict => e
     error!({ error: e.message }, 409)
   rescue TutorialSession::OutsideScheduledWindow
     error!({ error: 'Check-in is only available during the scheduled tutorial.' }, 409)

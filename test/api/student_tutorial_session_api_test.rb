@@ -1,6 +1,6 @@
 require 'test_helper'
 
-class StudentTutorialCheckInApiTest < ActiveSupport::TestCase
+class StudentTutorialSessionApiTest < ActiveSupport::TestCase
   include Rack::Test::Methods
   include TestHelpers::AuthHelper
   include TestHelpers::JsonHelper
@@ -21,6 +21,9 @@ class StudentTutorialCheckInApiTest < ActiveSupport::TestCase
     assert_equal 200, last_response.status
     assert_equal 'waiting', last_response_body.fetch('status')
     assert_nil last_response_body.fetch('session_id')
+    assert_equal @start.iso8601, last_response_body.fetch('starts_at')
+    assert_equal (@start + 2.hours).iso8601, last_response_body.fetch('ends_at')
+    assert_not last_response_body.fetch('can_check_in')
     check_in('A1', 409)
     assert_empty @tutorial.tutorial_sessions
 
@@ -38,6 +41,7 @@ class StudentTutorialCheckInApiTest < ActiveSupport::TestCase
     get @path
     assert_equal 200, last_response.status
     assert_equal 'ready', last_response_body.fetch('status')
+    assert last_response_body.fetch('can_check_in')
     assert_equal({ 'id' => @table.id, 'label' => 'A1' }, last_response_body.fetch('allocated_table'))
     assert_nil last_response_body.fetch('current_table')
     assert_not last_response_body.fetch('checked_in')
@@ -46,7 +50,27 @@ class StudentTutorialCheckInApiTest < ActiveSupport::TestCase
     check_in('B2', 400)
     assert_empty @session.tutorial_session_participants.student
     check_in(' a1 ', 200)
+    assert_not last_response_body.fetch('can_check_in')
     assert_equal last_response_body.fetch('allocated_table'), last_response_body.fetch('current_table')
+  end
+
+  def test_check_in_requires_an_accessible_table
+    start_tutorial
+    get @path
+    assert last_response_body.fetch('can_check_in')
+
+    @table.update!(access: :assigned_only)
+    other = @session.table_for_label!('B2')
+    other.update!(access: :closed)
+    get @path
+    assert_not last_response_body.fetch('can_check_in')
+
+    @session.allocate_table!(project: @project, table: @table, allocated_by: @tutor)
+    @table.update!(access: :closed)
+    other.update!(access: :open)
+    get @path
+    assert_not last_response_body.fetch('can_check_in')
+    assert_empty @session.tutorial_session_participants.student
   end
 
   def test_open_table_check_in_is_idempotent_and_separate_from_attendance
@@ -60,6 +84,7 @@ class StudentTutorialCheckInApiTest < ActiveSupport::TestCase
     assert_equal(
       {
         'tutorial_id' => @tutorial.id, 'session_id' => @session.id, 'status' => 'checked_in',
+        'starts_at' => @start.iso8601, 'ends_at' => (@start + 2.hours).iso8601, 'can_check_in' => false,
         'allocated_table' => nil, 'current_table' => { 'id' => @table.id, 'label' => 'A1' }, 'checked_in' => true
       },
       last_response_body
@@ -102,6 +127,7 @@ class StudentTutorialCheckInApiTest < ActiveSupport::TestCase
     add_auth_header_for(user: @project.user)
     get @path
     assert_equal 'ended', last_response_body.fetch('status')
+    assert_not last_response_body.fetch('can_check_in')
     assert_not last_response_body.fetch('checked_in')
     assert_nil last_response_body.fetch('current_table')
     check_in('A1', 409)
