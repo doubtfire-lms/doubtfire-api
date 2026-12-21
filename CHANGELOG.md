@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.2.0-10](///compare/v11.2.0-9...v11.2.0-10) (2026-12-21)
+
+
+### Features
+
+* support managing content site links through task definitions ([#838](undefined/undefined/undefined/issues/838)) ab37bb1
+
+
+### Bug Fixes
+
+* allow standalone grade-specific date updates f18d3d0
+* enforce CSRF protection for native download authorizations ([#839](undefined/undefined/undefined/issues/839)) 141a540
+* prevent cleartext password storage in database population and tests ([#840](undefined/undefined/undefined/issues/840)) 4b58d21
+* prevent false submission failures during stale folder cleanup ([#841](undefined/undefined/undefined/issues/841)) 209a3cb
+* prevent path injection in batch feedback upload lookups 9a71837
+* replace interpolated SQL with Arel ordering for users and Turnitin actions ([#836](undefined/undefined/undefined/issues/836)) 78a8832
+* restrict learning outcome lookups and scope feedback chip exports ([#837](undefined/undefined/undefined/issues/837)) dc1fe3c
+
 ## [11.2.0-9](https://github.com/b0ink/doubtfire-deploy/compare/v11.2.0-8...v11.2.0-9) (2026-12-17)
 
 
