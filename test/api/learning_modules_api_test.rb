@@ -486,7 +486,9 @@ class LearningModulesApiTest < ActiveSupport::TestCase
     assessment = run_module_overseer_step(first, step, pass: false)
     assert assessment.failed?
     assert_equal 'discuss', assessment.result_task_status
-    assert_equal %w[TaskStatusComment SystemComment], first.local_comments.where(user: User.system, source: 'overseer_failed').order(:id).pluck(:type)
+    assert_equal %w[SystemComment TaskStatusComment], first.local_comments.where(user: User.system, source: 'overseer_failed').order(:id).pluck(:type)
+    assert_equal assessment.latest_assessment_comment.id, first.local_comments.find_by!(type: 'SystemComment', source: 'overseer_failed').reply_to_id
+    assert_equal ['overseer_failed'], Notification.where(task: first, recipient: first.student).unread.pluck(:kind)
     assert_equal TaskStatus.discuss, second.reload.task_status
     assert_empty second.effective_skill_evidences.current.endorsed
     assert_equal 1, second.effective_skill_evidences.current.unverified.count

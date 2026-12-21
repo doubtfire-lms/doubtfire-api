@@ -135,7 +135,7 @@ class TaskCommentsApi < Grape::API
     if project.has_task_for_task_definition? task_definition
       task = project.task_for_task_definition(task_definition)
 
-      comments = task.all_comments.order('created_at ASC')
+      comments = task.all_comments.order(:created_at, :id)
       result = comments.map { |c| c.serialize(current_user) }
       # result = task.comments_for_user(current_user)
       # result.each do |d| end # cache results...

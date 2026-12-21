@@ -64,6 +64,19 @@ class CommentTest < ActiveSupport::TestCase
     task.add_text_comment(user, 'Response')
   end
 
+  def test_automated_explanation_precedes_status_even_with_identical_timestamps
+    task = FactoryBot.create(:task, task_status: TaskStatus.ready_for_feedback)
+    freeze_time { task.request_resubmission_as_system(:pdf_generation_failed) }
+
+    add_auth_header_for user: task.student
+    get "/api/projects/#{task.project_id}/task_def_id/#{task.task_definition_id}/comments"
+
+    assert_equal 200, last_response.status, last_response.body
+    assert_equal %w[text status], last_response_body.pluck('type')
+    assert_equal %w[pdf_generation_failed pdf_generation_failed], last_response_body.pluck('source')
+    assert_equal 'fix_and_resubmit', last_response_body.last['status']
+  end
+
   def test_student_post_comment
     project = Project.first
     user = project.student

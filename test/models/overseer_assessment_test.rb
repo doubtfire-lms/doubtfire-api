@@ -1,6 +1,28 @@
 require 'test_helper'
 
 class OverseerAssessmentTest < ActiveSupport::TestCase
+  def test_identical_failure_messages_belong_to_their_own_reports
+    first = create_failed_assessment
+    second = create_failed_assessment(task: first.task, age: 20.minutes)
+    reports = [first, second].map(&:latest_assessment_comment)
+    messages = reports.map { |report| first.task.add_system_comment(:overseer_failed, reply_to_id: report.id) }
+
+    assert_equal reports.map(&:id), messages.map { |message| message.serialize(first.task.student)[:reply_to_id] }
+    assert_nil first.task.add_system_comment(:overseer_failed, reply_to_id: reports.last.id)
+  end
+
+  def test_failure_messages_only_link_to_assessments_on_the_same_task
+    assessment = create_failed_assessment
+    other_task = FactoryBot.create(:task)
+    assert_raises(ActiveRecord::RecordInvalid) do
+      other_task.add_system_comment(:overseer_failed, reply_to_id: assessment.latest_assessment_comment.id)
+    end
+    comment = other_task.add_text_comment(other_task.student, 'What should I change?')
+    assert_raises(ActiveRecord::RecordInvalid) do
+      other_task.add_system_comment(:overseer_failed, reply_to_id: comment.id)
+    end
+  end
+
   def test_module_assessment_comments_use_system_even_without_a_tutor
     unit = Unit.create!(name: 'Git basics', code: 'GIT', description: 'Git basics', learning_module: true, active: false)
     definition = unit.task_definitions.create!(name: 'Intro to Git', abbreviation: 'GIT1', upload_requirements: [])

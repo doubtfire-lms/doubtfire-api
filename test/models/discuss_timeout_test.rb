@@ -247,7 +247,7 @@ class DiscussTimeoutTest < ActiveSupport::TestCase
     task.reload
     assert_equal TaskStatus.fix_and_resubmit, task.task_status
 
-    status_comment, expiry_comment = task.comments.order(:created_at, :id).last(2)
+    expiry_comment, status_comment = task.comments.order(:created_at, :id).last(2)
     assert_equal 'status', status_comment.content_type
     assert_equal TaskStatus.fix_and_resubmit, status_comment.task_status
     assert_equal DiscussTimeoutComment.expired, expiry_comment.content_type

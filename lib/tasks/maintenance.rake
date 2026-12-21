@@ -77,15 +77,13 @@ namespace :maintenance do
   end
 
   def mark_task_for_resubmission(task, _message)
-    task.trigger_transition(trigger: 'fix', by_user: User.system, source: :submission_timeout)
-    task.add_system_comment(:submission_timeout)
+    task.request_resubmission_as_system(:submission_timeout)
   rescue StandardError => e
     Rails.logger.error "Failed to move task #{task.id} to fix and add automated comment!\n#{e.message}"
   end
 
   def mark_task_for_overseer_resubmission(task)
-    task.trigger_transition(trigger: 'fix', by_user: User.system, source: :overseer_timeout)
-    task.add_system_comment(:overseer_timeout)
+    task.request_resubmission_as_system(:overseer_timeout)
   rescue StandardError => e
     Rails.logger.error "Failed to move task #{task.id} to fix and add Overseer automated comment!\n#{e.message}"
   end

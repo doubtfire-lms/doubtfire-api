@@ -397,12 +397,10 @@ class Unit < ApplicationRecord
     created_comment = false
     Task.transaction do
       task.update!(notified_discuss_expiry_at: Time.zone.now)
-      unless task.trigger_transition(trigger: 'fix', by_user: User.system, source: :discuss_expired)
-        raise ActiveRecord::Rollback
-      end
-
       comment = task.add_discuss_timeout_comment(DiscussTimeoutComment.expired)
-      unless comment
+      raise ActiveRecord::Rollback unless comment
+
+      unless task.trigger_transition(trigger: 'fix', by_user: User.system, source: :discuss_expired)
         raise ActiveRecord::Rollback
       end
 

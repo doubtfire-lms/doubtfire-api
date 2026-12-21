@@ -31,8 +31,8 @@ class NotificationTest < ActiveSupport::TestCase
 
   def test_pdf_failure_creates_just_the_dedicated_alert
     @task.add_status_comment(@tutor, TaskStatus.discuss)
-    @task.add_status_comment(User.system, TaskStatus.fix_and_resubmit, source: :pdf_generation_failed)
-    message = @task.add_system_comment(:pdf_generation_failed)
+    @task.request_resubmission_as_system(:pdf_generation_failed)
+    message = @task.comments.find_by!(type: 'SystemComment')
     Notification.create_pdf_failure(@task)
 
     notification = Notification.where(task: @task, recipient: @student).unread.sole
@@ -222,9 +222,9 @@ class NotificationTest < ActiveSupport::TestCase
       submission_history: submission_history,
       status: :pre_queued
     )
-    assessment.add_assessment_comment('Automated tests failed')
+    report = assessment.add_assessment_comment('Automated tests failed')
+    @task.add_system_comment(:overseer_failed, reply_to_id: report.id)
     @task.add_status_comment(User.system, TaskStatus.fix_and_resubmit, source: :overseer_failed)
-    @task.add_system_comment(:overseer_failed)
 
     assessment.update!(status: :failed)
 
@@ -241,16 +241,15 @@ class NotificationTest < ActiveSupport::TestCase
   end
 
   def test_overseer_timeout_uses_the_status_alert_when_no_report_exists
-    @task.add_status_comment(User.system, TaskStatus.fix_and_resubmit, source: :overseer_timeout)
-    @task.add_system_comment(:overseer_timeout)
+    @task.request_resubmission_as_system(:overseer_timeout)
+    assert_equal %w[SystemComment TaskStatusComment], @task.comments.order(:id).pluck(:type)
     assert_equal ['task_status_changed'], Notification.where(task: @task, recipient: @student).unread.pluck(:kind)
 
     history = FactoryBot.create(:submission_history, task: @task)
     assessment = FactoryBot.create(:overseer_assessment, task: @task, submission_history: history, status: :pre_queued)
     assessment.add_assessment_comment('Tests in progress')
     assessment.update!(status: :failed)
-    @task.add_status_comment(User.system, TaskStatus.fix_and_resubmit, source: :overseer_timeout)
-    @task.add_system_comment(:overseer_timeout)
+    @task.request_resubmission_as_system(:overseer_timeout)
     assert_equal ['overseer_failed'], Notification.where(task: @task, recipient: @student).unread.pluck(:kind)
   end
 

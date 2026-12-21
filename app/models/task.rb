@@ -1533,8 +1533,16 @@ class Task < ApplicationRecord
     task_definition.weighting.to_f
   end
 
-  def add_system_comment(source, message: nil)
-    add_text_comment(User.system, message || I18n.t!("system_comments.#{source}"), source: source, attention_audience: :student)
+  def request_resubmission_as_system(source, message: nil)
+    # A rejected transition must also undo the message, even inside the cleanup job's lock.
+    Task.transaction(requires_new: true) do
+      add_system_comment(source, message: message)
+      trigger_transition(trigger: 'fix', by_user: User.system, source: source) || raise(ActiveRecord::Rollback)
+    end
+  end
+
+  def add_system_comment(source, message: nil, reply_to_id: nil)
+    add_text_comment(User.system, message || I18n.t!("system_comments.#{source}"), reply_to_id, source: source, attention_audience: :student)
   end
 
   def add_text_comment(user, text, reply_to_id = nil, attention_audience: nil, source: :manual)
@@ -1543,8 +1551,8 @@ class Task < ApplicationRecord
 
     lc = all_comments.last
 
-    # don't add if duplicate comment
-    return if lc && lc.user == user && lc.comment == text
+    # Two runs can produce the same message for different reports.
+    return if lc && lc.user == user && lc.comment == text && (!user.system? || lc.reply_to_id == reply_to_id)
 
     ensured_group_submission if group_task? && group
 
@@ -2216,8 +2224,7 @@ class Task < ApplicationRecord
       return true
     rescue => e
       SubmissionHistory.clear_document_previews(self)
-      trigger_transition(trigger: 'fix', by_user: User.system, source: :pdf_generation_failed)
-      add_system_comment(:pdf_generation_failed, message: e.is_a?(ImageProcessingError) ? e.message : nil)
+      request_resubmission_as_system(:pdf_generation_failed, message: e.is_a?(ImageProcessingError) ? e.message : nil)
       raise e
     ensure
       # A worker shutdown must leave the folder in place for maintenance.
