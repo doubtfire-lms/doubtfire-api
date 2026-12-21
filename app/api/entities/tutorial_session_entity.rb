@@ -20,8 +20,12 @@ module Entities
     def participants
       return [] unless schedule.tutor_accessible?
 
-      object.tutorial_session_participants.joins(:tutorial_session_participant_visits)
-            .merge(TutorialSessionParticipantVisit.current).preload(:user).order(:id)
+      participants = object.tutorial_session_participants
+      tutors = participants.tutor.joins(:tutorial_session_participant_visits)
+                           .merge(TutorialSessionParticipantVisit.current)
+      participants.where(id: tutors.select(:id))
+                  .or(participants.where(id: participants.checked_in_students.select(:id)))
+                  .preload(:user).order(:id)
     end
 
     private

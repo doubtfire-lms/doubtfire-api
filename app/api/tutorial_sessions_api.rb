@@ -142,10 +142,8 @@ class TutorialSessionsApi < Grape::API
     session = session_for(:manage_tutorial_session)
     with_present_tutor(session) do
       allocations = session.tutorial_session_table_allocations.pluck(:project_id, :tutorial_session_table_id).to_h
-      students = session.tutorial_session_participants.student.joins(:tutorial_session_participant_visits)
-                        .merge(TutorialSessionParticipantVisit.current)
-      visits = students.joins(:tutorial_session_table_visits).merge(TutorialSessionTableVisit.current)
-                       .pluck(:user_id, :tutorial_session_table_id).to_h
+      visits = session.tutorial_session_participants.checked_in_students
+                      .pluck(:user_id, :tutorial_session_table_id).to_h
       session.enrolled_projects.preload(:user).order(:id).map do |project|
         {
           project_id: project.id, name: project.user.name, student_id: project.user.student_id,

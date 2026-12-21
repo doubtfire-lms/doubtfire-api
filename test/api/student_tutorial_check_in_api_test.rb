@@ -1,0 +1,138 @@
+require 'test_helper'
+
+class StudentTutorialCheckInApiTest < ActiveSupport::TestCase
+  include Rack::Test::Methods
+  include TestHelpers::AuthHelper
+  include TestHelpers::JsonHelper
+
+  setup do
+    @tutorial = FactoryBot.create(:tutorial, campus: nil, meeting_day: 'Monday', meeting_time: '10:00', duration_minutes: 120)
+    @project = FactoryBot.create(:project, unit: @tutorial.unit)
+    @project.tutorial_enrolments.create!(tutorial: @tutorial)
+    @tutor = @tutorial.unit.convenors.first.user
+    @path = "/api/projects/#{@project.id}/tutorials/#{@tutorial.id}/session"
+    @start = Time.zone.local(2026, 12, 7, 10)
+    travel_to @start
+    add_auth_header_for(user: @project.user)
+  end
+
+  def test_waiting_does_not_open_the_room_or_record_a_visit
+    get @path
+    assert_equal 200, last_response.status
+    assert_equal 'waiting', last_response_body.fetch('status')
+    assert_nil last_response_body.fetch('session_id')
+    check_in('A1', 409)
+    assert_empty @tutorial.tutorial_sessions
+
+    session = TutorialSession.start!(tutorial: @tutorial, user: @tutor)
+    get @path
+    assert_equal 'waiting', last_response_body.fetch('status')
+    check_in('A1', 409)
+    assert_empty session.tutorial_session_participants.student
+  end
+
+  def test_allocated_student_can_only_confirm_their_own_table
+    start_tutorial
+    @table.update!(access: :assigned_only)
+    @session.allocate_table!(project: @project, table: @table, allocated_by: @tutor)
+    get @path
+    assert_equal 200, last_response.status
+    assert_equal 'ready', last_response_body.fetch('status')
+    assert_equal({ 'id' => @table.id, 'label' => 'A1' }, last_response_body.fetch('allocated_table'))
+    assert_nil last_response_body.fetch('current_table')
+    assert_not last_response_body.fetch('checked_in')
+    assert_empty @session.tutorial_session_participants.student
+
+    check_in('B2', 400)
+    assert_empty @session.tutorial_session_participants.student
+    check_in(' a1 ', 200)
+    assert_equal last_response_body.fetch('allocated_table'), last_response_body.fetch('current_table')
+  end
+
+  def test_open_table_check_in_is_idempotent_and_separate_from_attendance
+    start_tutorial
+    assert_no_difference('@project.engagements.count') do
+      check_in('A1', 200)
+      check_in('A1', 200)
+      check_in('B2', 409)
+    end
+    get @path
+    assert_equal(
+      {
+        'tutorial_id' => @tutorial.id, 'session_id' => @session.id, 'status' => 'checked_in',
+        'allocated_table' => nil, 'current_table' => { 'id' => @table.id, 'label' => 'A1' }, 'checked_in' => true
+      },
+      last_response_body
+    )
+    participant = @session.tutorial_session_participants.student.sole
+    assert_equal @table, participant.tutorial_session_table_visits.sole.tutorial_session_table
+    assert_empty participant.tutorial_session_participant_visits
+    assert_equal 0, participant.total_attendance_duration
+
+    add_auth_header_for(user: @tutor)
+    get "/api/tutorial_sessions/#{@session.id}"
+    assert_includes last_response_body.fetch('participants').pluck('user_id'), @project.user_id
+    get "/api/tutorial_sessions/#{@session.id}/allocations"
+    assert_equal @table.id, last_response_body.sole.fetch('current_table_id')
+  end
+
+  def test_unknown_restricted_and_closed_tables_do_not_leave_a_participant
+    start_tutorial
+    check_in('Unknown', 404)
+    check_in(' ', 400)
+    @table.update!(access: :assigned_only)
+    check_in('A1', 400)
+    @session.allocate_table!(project: @project, table: @table, allocated_by: @tutor)
+    @table.update!(access: :closed)
+    check_in('A1', 400)
+    assert_empty @session.tutorial_session_participants.student
+    assert_empty @table.tutorial_session_table_visits
+  end
+
+  def test_tutor_early_access_does_not_extend_student_check_in
+    travel_to @start - 10.minutes
+    add_auth_header_for(user: @project.user)
+    start_tutorial
+    get @path
+    assert_equal 'waiting', last_response_body.fetch('status')
+    check_in('A1', 409)
+    travel_to @start
+    check_in('A1', 200)
+    travel_to @start + 2.hours
+    add_auth_header_for(user: @project.user)
+    get @path
+    assert_equal 'ended', last_response_body.fetch('status')
+    assert_not last_response_body.fetch('checked_in')
+    assert_nil last_response_body.fetch('current_table')
+    check_in('A1', 409)
+    assert_not @session.tutorial_session_participants.student.sole.present_in_session?
+  end
+
+  def test_project_ownership_and_enrolment_are_required_for_both_routes
+    start_tutorial
+    add_auth_header_for(user: @tutor)
+    get @path
+    assert_equal 403, last_response.status
+    check_in('A1', 403)
+    add_auth_header_for(user: @project.user)
+    @project.tutorial_enrolments.destroy_all
+    get @path
+    assert_equal 403, last_response.status
+    check_in('A1', 403)
+    assert_empty @session.tutorial_session_participants.student
+  end
+
+  private
+
+  def start_tutorial
+    @session = TutorialSession.start!(tutorial: @tutorial, user: @tutor)
+    @session.update!(started_at: Time.current)
+    @table = @session.tutorial_session_tables.create!(label: 'A1', x: 0.2, y: 0.5)
+    @session.tutorial_session_tables.create!(label: 'B2', x: 0.8, y: 0.5)
+  end
+
+  def check_in(label, expected_status)
+    post "#{@path}/check_in", { table_label: label }
+    assert_equal expected_status, last_response.status, last_response.body
+  end
+end

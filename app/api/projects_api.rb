@@ -9,6 +9,22 @@ class ProjectsApi < Grape::API
     authenticated?
   end
 
+  helpers do
+    def student_tutorial_check_in(permission)
+      project = Project.find(params[:id])
+      unless project.user_id == current_user.id && project.enrolled? && authorise?(current_user, project, permission)
+        error!({ error: 'You cannot access this student tutorial session.' }, 403)
+      end
+
+      tutorial = project.unit.tutorials.find(params[:tutorial_id])
+      unless project.tutorial_enrolments.exists?(tutorial: tutorial)
+        error!({ error: 'You are not enrolled in this tutorial.' }, 403)
+      end
+
+      StudentTutorialCheckIn.new(project: project, tutorial: tutorial)
+    end
+  end
+
   desc "Fetches all of the current user's projects"
   params do
     optional :include_inactive, type: Boolean, desc: 'Include projects for units that are no longer active?'
@@ -58,6 +74,29 @@ class ProjectsApi < Grape::API
 
     timetable = TutorialTimetable.new(week_start: params[:week_start], project: project, viewer: current_user)
     present timetable.entries, with: Grape::Presenters::Presenter
+  end
+
+  desc 'Get the current weekly tutorial session for the enrolled student'
+  params do
+    requires :id, :tutorial_id, type: Integer
+  end
+  get '/projects/:id/tutorials/:tutorial_id/session' do
+    student_tutorial_check_in(:get).state
+  end
+
+  desc 'Check in at a tutorial table without confirming attendance'
+  params do
+    requires :id, :tutorial_id, type: Integer
+    requires :table_label, type: String, allow_blank: false
+  end
+  post '/projects/:id/tutorials/:tutorial_id/session/check_in' do
+    check_in = student_tutorial_check_in(:change)
+    status 200
+    check_in.check_in!(params[:table_label])
+  rescue StudentTutorialCheckIn::CheckInConflict => e
+    error!({ error: e.message }, 409)
+  rescue TutorialSession::OutsideScheduledWindow
+    error!({ error: 'Check-in is only available during the scheduled tutorial.' }, 409)
   end
 
   desc 'Adjust special consideration days'

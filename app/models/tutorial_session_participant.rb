@@ -9,11 +9,17 @@ class TutorialSessionParticipant < ApplicationRecord
 
   validates :user_id, uniqueness: { scope: :tutorial_session_id }
 
+  scope :checked_in_students, lambda {
+    student.joins(:tutorial_session_table_visits).merge(TutorialSessionTableVisit.current)
+  }
+
   def current_visit
     tutorial_session_participant_visits.current.first
   end
 
   def present_in_session?
+    return current_table_visit.present? if student?
+
     tutorial_session.tutor_accessible? && current_visit.present?
   end
 

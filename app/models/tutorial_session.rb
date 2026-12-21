@@ -15,8 +15,8 @@ class TutorialSession < ApplicationRecord
   validate :layout_belongs_to_room
   after_create :copy_room_tables
 
-  def self.current_for(tutorial)
-    find_by(tutorial: tutorial, week_start_on: TutorialTimetable::Schedule.new(tutorial).week_start_on)
+  def self.current_for(tutorial, schedule: TutorialTimetable::Schedule.new(tutorial))
+    find_by(tutorial: tutorial, week_start_on: schedule.week_start_on)
   end
 
   # Entering the room creates the weekly session and first attendance visit together.

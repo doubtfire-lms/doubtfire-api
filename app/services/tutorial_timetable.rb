@@ -21,9 +21,11 @@ class TutorialTimetable
       starts_at.present? && @now >= tutor_accessible_from && @now < ends_at
     end
 
-    def queue_open?
+    def in_progress?
       starts_at.present? && @now >= starts_at && @now < ends_at
     end
+
+    alias queue_open? in_progress?
 
     private
 
