@@ -76,13 +76,13 @@ namespace :maintenance do
     end
   end
 
-  def mark_task_for_resubmission(task)
-    tutor = task.tutor || task.unit.main_convenor&.user
+  def mark_task_for_resubmission(task, _message)
+    tutor = task.project.tutor_for(task.task_definition) || task.unit.main_convenor&.user
 
     task.trigger_transition(trigger: 'fix', by_user: tutor)
     task.add_text_comment(
       tutor,
-      "**Automated Comment**: Something went wrong with compiling your submission. Please resubmit the task.",
+      "**Automated Comment**: Something went wrong while processing your submission. Please resubmit the task.",
       attention_audience: :student
     )
   rescue StandardError => e
@@ -102,27 +102,6 @@ namespace :maintenance do
     Rails.logger.error "Failed to move task #{task.id} to fix and add Overseer automated comment!\n#{e.message}"
   end
 
-  def submission_pdf_problem(task, task_path)
-    # A previous submission's PDF can survive a failed conversion. The done archive
-    # is written before conversion and survives even a partially cleared folder.
-    pdf = task.final_pdf_path(ignore_portfolio_evidence: true)
-    return 'The submission PDF is missing or empty.' unless pdf && File.file?(pdf) && File.size?(pdf)
-
-    archive = task.zip_file_path_for_done_task
-    return 'The submission archive is missing or empty.' unless File.file?(archive) && File.size?(archive)
-
-    latest_input = [task.file_uploaded_at, File.mtime(archive)].compact.max
-    Dir.each_child(task_path) do |name|
-      latest_input = [latest_input, File.mtime(File.join(task_path, name))].max
-    end
-    generated_at = File.mtime(pdf)
-    if generated_at <= latest_input
-      return "The PDF (#{generated_at.iso8601(6)}) is not newer than the latest submission input (#{latest_input.iso8601(6)})."
-    end
-
-    'The submission PDF is invalid.' unless FileHelper.validate_pdf(pdf)[:valid]
-  end
-
   def clear_abandoned_submissions!
     in_process_path = FileHelper.student_work_dir(:in_process)
     return unless Dir.exist?(in_process_path)
@@ -131,11 +110,17 @@ namespace :maintenance do
     stale_before = abandoned_submission_timeout.ago
 
     Dir.foreach(in_process_path) do |entry|
-      next unless entry.match?(/\A\d+\z/)
+      cleanup_only = entry.match?(/\Acleanup-\d+-[0-9a-f]{16}\z/)
+      next unless cleanup_only || entry.match?(/\A\d+\z/)
 
       task_path = File.join(in_process_path, entry)
       next unless File.directory?(task_path)
       next unless File.mtime(task_path) < stale_before
+
+      if cleanup_only
+        FileUtils.remove_entry(task_path)
+        next
+      end
 
       task = Task.includes(project: [:user, :unit]).find_by(id: entry.to_i)
       next if task.nil?
@@ -145,31 +130,18 @@ namespace :maintenance do
         next
       end
 
-      problem = submission_pdf_problem(task, task_path)
-      # Keep a new upload from starting between cleanup and the status change.
+      task = StudentLearningModules.new(task.student).comment_task(task) || task if task.module_source?
+      message = "Abandoned in-process submission detected for task #{task.log_details}. The stale in-process folder was older than #{abandoned_submission_timeout / 1.minute} minutes with no running or queued AcceptSubmissionJob, has now been cleared, and the task requires resubmission."
+
       cleared = (task.submission_lock_target || task).with_lock do
         next false unless File.mtime(task_path) < stale_before
 
-        # The shared module stores the files, but staff and notifications belong to a teaching unit.
-        if problem && task.module_source?
-          task = StudentLearningModules.new(task.student).comment_task(task) || task
-        end
-
-        # Remove only the folder we inspected and surface any deletion error.
         FileUtils.remove_entry(task_path)
-        mark_task_for_resubmission(task) if problem
+        mark_task_for_resubmission(task, message)
         true
       end
       next unless cleared
 
-      unless problem
-        Rails.logger.info "Cleared stale in-process folder for task #{task.id} with a valid, up-to-date submission PDF. Task status unchanged."
-        next
-      end
-
-      message = "Abandoned in-process submission detected for task #{task.log_details}. #{problem} " \
-                "The in-process folder was older than #{abandoned_submission_timeout / 1.minute} minutes with no running or queued AcceptSubmissionJob. " \
-                'The folder has been cleared and the task requires resubmission.'
       Rails.logger.error message
       notify_failed_submission(task, message)
     rescue Errno::ENOENT

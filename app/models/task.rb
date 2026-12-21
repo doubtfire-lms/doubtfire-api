@@ -1579,7 +1579,7 @@ class Task < ApplicationRecord
     TaskChannel.broadcast_event(self, 'status_changed')
   end
 
-  # Group members share comments, unread counts and the submission PDF
+  # Group members and module placements.
   def broadcast_group_event(event)
     tasks = if module_task || module_source?
               [shared_work_task, *shared_work_task.module_placements]
@@ -1866,12 +1866,21 @@ class Task < ApplicationRecord
 
   def clear_in_process
     in_process_dir = student_work_dir(:in_process, false)
-    return unless Dir.exist?(in_process_dir)
+    if Dir.exist? in_process_dir
+      # A partial deletion must not look like an interrupted submission.
+      cleanup_dir = File.join(File.dirname(in_process_dir), "cleanup-#{File.basename(in_process_dir)}-#{SecureRandom.hex(8)}")
+      File.rename(in_process_dir, cleanup_dir)
+      FileUtils.remove_entry(cleanup_dir)
+    end
 
-    # Let the rescue log deletion errors without failing a completed conversion.
-    FileUtils.remove_entry(in_process_dir)
   rescue StandardError => e
     logger.error "Error clearing in process directory for task #{log_details} - #{e.message}"
+  end
+
+  def finish_submission_processing(success:)
+    clear_in_process
+    # Clients treat the submission as still processing while the folder exists.
+    broadcast_group_event(success ? 'submission_processed' : 'submission_failed') unless folder_exists_in_process?
   end
 
   #
@@ -2122,7 +2131,7 @@ class Task < ApplicationRecord
   end
 
   # Convert a submission to pdf - the source folder is the root folder in which the submission folder will be found (not the submission folder itself)
-  def convert_submission_to_pdf(source_folder: FileHelper.student_work_dir(:new), log_to_stdout: true)
+  def convert_submission_to_pdf(source_folder: FileHelper.student_work_dir(:new), log_to_stdout: true, defer_completion: false)
     logger.info "Converting task #{self.id} to pdf"
     pdf_generated = false
 
@@ -2211,12 +2220,8 @@ class Task < ApplicationRecord
       )
       raise e
     ensure
-      # Ensure latex aux file is removed - if broken will cause issues for next submission in sidekiq
-      # Dir.glob(Rails.root.join('tmp/rails-latex/**/input.aux')).each { |f| File.delete(f) }
-
-      clear_in_process
-      # Sent after the in-process folder is cleared so clients can distinguish success from failure.
-      broadcast_group_event(pdf_generated ? 'submission_processed' : 'submission_failed')
+      # A worker shutdown must leave the folder in place for maintenance.
+      finish_submission_processing(success: pdf_generated) unless defer_completion
     end
   end
 
