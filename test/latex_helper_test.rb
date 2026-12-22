@@ -2,6 +2,47 @@ require 'test_helper'
 require 'tempfile'
 
 class LatexHelperTest < ActiveSupport::TestCase
+  def test_task_pdf_shows_the_truncation_notice_below_the_last_preview_page
+    unit = FactoryBot.create(:unit, :single_student, task_count: 0)
+    definition = FactoryBot.create(
+      :task_definition, unit: unit, outcome_count: 0, upload_requirements: [
+        { 'key' => 'file0', 'type' => 'document', 'name' => 'Report' },
+        { 'key' => 'file1', 'type' => 'document', 'name' => 'Appendix' }
+      ]
+    )
+    task = unit.active_projects.first.task_for_task_definition(definition)
+    renderer = Task::TaskAppController.new
+    renderer.init(task, false)
+    renderer.files = [
+      { type: 'document', latex_path: 'inputs/report.pdf' },
+      { type: 'document', latex_path: 'inputs/appendix.pdf' }
+    ]
+
+    # Inspect the LaTeX sent to TeX Live without building a large PDF.
+    view = renderer.view_context
+    view.assign('doubtfire_product_name' => 'Example Campus')
+    counts = { 'report.pdf' => 1234, 'appendix.pdf' => 100 }
+    latex = FileHelper.stub(:pages_in_pdf, ->(path) { counts.fetch(File.basename(path)) }) do
+      view.render(template: 'task/task_pdf', formats: [:pdf], layout: false)
+    end
+
+    cover, body = latex.split('\end{titlepage}')
+    assert_not_includes cover, 'Preview truncated'
+    assert_equal 100, body.scan('{inputs/report.pdf}').size
+    assert_includes body, 'pages={99-99},fitpaper]{inputs/report.pdf}'
+    assert_includes body, '\includegraphics[page=100,'
+    assert_equal 1, body.scan('Preview truncated').size
+    assert_includes body, 'This PDF shows the first 100 of 1234 pages.'
+    assert_includes body, 'open the file viewer in Example Campus.'
+    assert_operator body.rindex('{inputs/report.pdf}'), :<, body.index('Preview truncated')
+    assert_operator body.index('Preview truncated'), :<, body.index('{inputs/appendix.pdf}')
+    assert_equal 100, body.scan('{inputs/appendix.pdf}').size
+    assert_includes body, 'pages={100-100},fitpaper]{inputs/appendix.pdf}'
+    preamble = view.content_for(:preamble_newpax)
+    assert_not_includes preamble, 'inputs/report'
+    assert_includes preamble, 'inputs/appendix'
+  end
+
   def test_staged_inputs_are_copies_and_are_removed_after_rendering
     source = Tempfile.new(['latex-source-', '.pdf'])
     source.binmode
