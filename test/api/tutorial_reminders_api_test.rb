@@ -1,6 +1,7 @@
 require 'test_helper'
 
 class TutorialRemindersApiTest < ActiveSupport::TestCase
+  include ActionCable::TestHelper
   include Rack::Test::Methods
   include TestHelpers::AuthHelper
   include TestHelpers::JsonHelper
@@ -70,6 +71,74 @@ class TutorialRemindersApiTest < ActiveSupport::TestCase
     add_auth_header_for(user: other.user)
     post_json '/api/notifications/tutorial_reminders', { project_id: @project.id }
     assert_equal 403, last_response.status
+  end
+
+  def test_allocation_changes_replace_the_student_reminder_until_the_scheduled_end
+    session = TutorialSession.start!(tutorial: @tutorial, user: @tutor)
+    first = session.tutorial_session_tables.create!(label: 'A1', x: 0.2, y: 0.5)
+    second = session.tutorial_session_tables.create!(label: 'B2', x: 0.8, y: 0.5)
+    student = @project.user
+    stream = NotificationChannel.stream_name(student.id)
+    original = reminders_for(student).fetch('reminders').sole
+
+    assert_no_difference 'Notification.count' do
+      assert_no_broadcasts(stream) do
+        session.allocate_table!(project: @project, table: first, allocated_by: @tutor)
+      end
+      assert_equal original, reminders_for(student).fetch('reminders').sole
+
+      assert_broadcast_on(stream, { event: 'tutorial_reminders_changed' }) do
+        session.allocate_table!(project: @project, table: second, allocated_by: @tutor)
+      end
+      response = reminders_for(student, read_keys: [original.fetch('key')])
+      assert_equal 1, response.fetch('unreadCount')
+      changed = response.fetch('reminders').sole
+      assert_equal 'B2', changed.dig('allocationChange', 'tableLabel')
+      assert_equal original, reminders_for(@tutor, project_id: @project.id).fetch('reminders').sole
+
+      assert_no_broadcasts(stream) do
+        session.allocate_table!(project: @project, table: second, allocated_by: @tutor)
+      end
+      assert_equal 0, reminders_for(student, read_keys: [changed.fetch('key')]).fetch('unreadCount')
+
+      session.remove_table_allocation!(project: @project, removed_by: @tutor)
+      removed = reminders_for(student, read_keys: [changed.fetch('key')])
+      assert_equal 1, removed.fetch('unreadCount')
+      assert_nil removed.fetch('reminders').sole.fetch('allocationChange').fetch('tableLabel')
+
+      session.update!(started_at: @start)
+      assert_broadcast_on(stream, { event: 'tutorial_reminders_changed' }) do
+        session.allocate_table!(project: @project, table: first, allocated_by: @tutor)
+      end
+      assert_equal 'A1', reminders_for(student).fetch('reminders').sole.dig('allocationChange', 'tableLabel')
+      travel_to @start + 1.hour + 1.second
+      assert_empty reminders_for(student).fetch('reminders')
+      assert_nil Rails.cache.read(TutorialReminders.allocation_key(session.id, @project.id))
+    end
+  end
+
+  def test_cache_failure_does_not_prevent_allocation_or_the_normal_reminder
+    session = TutorialSession.start!(tutorial: @tutorial, user: @tutor)
+    session.update!(started_at: @start)
+    table = session.tutorial_session_tables.create!(label: '4', x: 0.2, y: 0.5)
+    Rails.cache.stub(:write, false) do
+      session.allocate_table!(project: @project, table: table, allocated_by: @tutor)
+    end
+    assert_equal table, session.tutorial_session_table_allocations.sole.tutorial_session_table
+    assert_nil reminders_for(@project.user).fetch('reminders').sole['allocationChange']
+  end
+
+  def test_rolled_back_allocation_does_not_publish_a_reminder
+    session = TutorialSession.start!(tutorial: @tutorial, user: @tutor)
+    session.update!(started_at: @start)
+    table = session.tutorial_session_tables.create!(label: '4', x: 0.2, y: 0.5)
+    assert_no_broadcasts(NotificationChannel.stream_name(@project.user_id)) do
+      TutorialSession.transaction(requires_new: true) do
+        session.allocate_table!(project: @project, table: table, allocated_by: @tutor)
+        raise ActiveRecord::Rollback
+      end
+    end
+    assert_nil reminders_for(@project.user).fetch('reminders').sole['allocationChange']
   end
 
   def test_observers_and_unallocated_staff_do_not_get_tutor_reminders

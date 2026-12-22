@@ -48,6 +48,7 @@ class StudentTutorialSessionApiTest < ActiveSupport::TestCase
     assert_empty @session.tutorial_session_participants.student
 
     check_in('B2', 400)
+    assert_includes last_response_body.fetch('error'), 'allocated Table A1'
     assert_empty @session.tutorial_session_participants.student
     check_in(' a1 ', 200)
     assert_not last_response_body.fetch('can_check_in')
@@ -64,13 +65,36 @@ class StudentTutorialSessionApiTest < ActiveSupport::TestCase
     other.update!(access: :closed)
     get @path
     assert_not last_response_body.fetch('can_check_in')
+    assert_equal 'There are no tables available. Please speak to your tutor.', last_response_body.fetch('check_in_error')
 
     @session.allocate_table!(project: @project, table: @table, allocated_by: @tutor)
     @table.update!(access: :closed)
     other.update!(access: :open)
     get @path
     assert_not last_response_body.fetch('can_check_in')
+    assert_equal 'This table is currently closed.', last_response_body.fetch('check_in_error')
     assert_empty @session.tutorial_session_participants.student
+  end
+
+  def test_student_must_reconfirm_after_allocation_changes_or_removal
+    start_tutorial
+    @session.allocate_table!(project: @project, table: @table, allocated_by: @tutor)
+    post "#{@path}/check_in", { table_label: 'A1', expected_table_id: nil }.to_json, 'CONTENT_TYPE' => 'application/json'
+    assert_equal 409, last_response.status
+    assert_equal @table.id, last_response_body.dig('session', 'allocated_table', 'id')
+
+    other = @session.table_for_label!('B2')
+    @session.allocate_table!(project: @project, table: other, allocated_by: @tutor)
+    post "#{@path}/check_in", { table_label: 'A1', expected_table_id: @table.id }
+    assert_equal 409, last_response.status
+    assert_equal other.id, last_response_body.dig('session', 'allocated_table', 'id')
+
+    @session.remove_table_allocation!(project: @project, removed_by: @tutor)
+    post "#{@path}/check_in", { table_label: 'B2', expected_table_id: other.id }
+    assert_equal 409, last_response.status
+    assert_nil last_response_body.fetch('session').fetch('allocated_table')
+    assert_empty @session.tutorial_session_participants.student
+    check_in('B2', 200)
   end
 
   def test_open_table_check_in_is_idempotent_and_separate_from_attendance
@@ -104,12 +128,15 @@ class StudentTutorialSessionApiTest < ActiveSupport::TestCase
   def test_unknown_restricted_and_closed_tables_do_not_leave_a_participant
     start_tutorial
     check_in('Unknown', 404)
+    assert_equal "We couldn't find that table. Check the label and try again.", last_response_body.fetch('error')
     check_in(' ', 400)
     @table.update!(access: :assigned_only)
     check_in('A1', 400)
+    assert_equal 'This table is reserved for allocated students.', last_response_body.fetch('error')
     @session.allocate_table!(project: @project, table: @table, allocated_by: @tutor)
     @table.update!(access: :closed)
     check_in('A1', 400)
+    assert_equal 'This table is currently closed.', last_response_body.fetch('error')
     assert_empty @session.tutorial_session_participants.student
     assert_empty @table.tutorial_session_table_visits
   end
@@ -131,6 +158,7 @@ class StudentTutorialSessionApiTest < ActiveSupport::TestCase
     assert_not last_response_body.fetch('checked_in')
     assert_nil last_response_body.fetch('current_table')
     check_in('A1', 409)
+    assert_equal 'ended', last_response_body.dig('session', 'status')
     assert_not @session.tutorial_session_participants.student.sole.present_in_session?
   end
 

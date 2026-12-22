@@ -88,15 +88,20 @@ class ProjectsApi < Grape::API
   params do
     requires :id, :tutorial_id, type: Integer
     requires :table_label, type: String, allow_blank: false
+    optional :expected_table_id, type: Integer
   end
   post '/projects/:id/tutorials/:tutorial_id/session/check_in' do
     session = student_tutorial_session(:change)
     status 200
-    session.check_in!(params[:table_label])
+    session.check_in!(params[:table_label], expected_table_id: params.fetch(:expected_table_id, :unspecified))
+  rescue StudentTutorialSession::UnknownTable => e
+    error!({ error: e.message }, 404)
+  rescue StudentTutorialSession::InvalidTable => e
+    error!({ error: e.message, session: session.state }, 400)
   rescue StudentTutorialSession::CheckInConflict => e
-    error!({ error: e.message }, 409)
+    error!({ error: e.message, session: session.state }, 409)
   rescue TutorialSession::OutsideScheduledWindow
-    error!({ error: 'Check-in is only available during the scheduled tutorial.' }, 409)
+    error!({ error: 'Check-in is only available during the scheduled tutorial.', session: session.state }, 409)
   end
 
   desc 'Adjust special consideration days'

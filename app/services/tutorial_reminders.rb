@@ -19,6 +19,25 @@ class TutorialReminders
     }
   end
 
+  def self.allocation_changed(session, project)
+    ActiveRecord.after_all_transactions_commit do
+      ends_at = session.schedule.ends_at
+      next unless ends_at&.future?
+
+      # Cache only a change token. The current allocation always comes from the database.
+      key = allocation_key(session.id, project.id)
+      next unless Rails.cache.write(key, SecureRandom.uuid, expires_at: ends_at)
+
+      NotificationChannel.broadcast_tutorial_reminders_changed(project.user_id)
+    rescue StandardError => e
+      Rails.logger.warn("Could not publish tutorial allocation change: #{e.class}")
+    end
+  end
+
+  def self.allocation_key(session_id, project_id)
+    "tutorial_allocation_change:#{session_id}:#{project_id}"
+  end
+
   private
 
   def staff_reminders
@@ -59,7 +78,7 @@ class TutorialReminders
     return unless schedule.tutor_accessible?
 
     key = "#{tutorial.id}:#{schedule.starts_at.iso8601}"
-    {
+    item = {
       key: project_id ? "project:#{project_id}:#{key}" : key,
       message: schedule.queue_open? ? 'Your tutorial is in progress' : 'Your tutorial is starting soon',
       destination: destination(project_id),
@@ -74,6 +93,27 @@ class TutorialReminders
         endAt: schedule.ends_at.iso8601
       }.compact
     }
+    add_allocation_change(item, tutorial, schedule, project_id) if project_id && !@project
+    item
+  end
+
+  def add_allocation_change(item, tutorial, schedule, project_id)
+    session = TutorialSession.current_for(tutorial, schedule: schedule)
+    return unless session
+
+    token = allocation_token(session.id, project_id)
+    return unless token
+
+    allocation = session.tutorial_session_table_allocations.find_by(project_id: project_id)
+    item[:key] = "#{item[:key]}:allocation:#{token}"
+    item[:allocationChange] = { id: token, tableLabel: allocation&.tutorial_session_table&.label }
+  end
+
+  def allocation_token(session_id, project_id)
+    Rails.cache.read(self.class.allocation_key(session_id, project_id))
+  rescue StandardError => e
+    Rails.logger.warn("Could not read tutorial allocation change: #{e.class}")
+    nil
   end
 
   def destination(project_id)

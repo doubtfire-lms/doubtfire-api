@@ -1,5 +1,7 @@
 class StudentTutorialSession
   class CheckInConflict < StandardError; end
+  class InvalidTable < StandardError; end
+  class UnknownTable < StandardError; end
 
   def initialize(project:, tutorial:)
     @project = project
@@ -17,7 +19,7 @@ class StudentTutorialSession
     snapshot(table ? 'checked_in' : 'ready', table, tutor: participant&.tutor?)
   end
 
-  def check_in!(label)
+  def check_in!(label, expected_table_id: :unspecified)
     raise TutorialSession::OutsideScheduledWindow unless schedule.in_progress?
     raise CheckInConflict, 'Wait for your tutor to start the tutorial.' unless session
 
@@ -26,12 +28,13 @@ class StudentTutorialSession
       raise CheckInConflict, 'Wait for your tutor to start the tutorial.' unless session.started_at
 
       session.enrolled_projects.lock.find_by!(id: project.id, user_id: project.user_id)
-      table = session.table_for_label!(label)
+      table = table_for_label!(label)
       participant = student_participant!
       current = participant.current_table_visit
       if current && current.tutorial_session_table_id != table.id
         raise CheckInConflict, 'You are already checked in at another table.'
       end
+      confirm_access!(table, expected_table_id) unless current
 
       # Only a table visit is recorded here. Attendance requires separate tutor confirmation.
       participant.check_in_at_table!(table)
@@ -43,6 +46,28 @@ class StudentTutorialSession
 
   attr_reader :project, :tutorial, :session, :schedule
 
+  def table_for_label!(label)
+    session.table_for_label!(label)
+  rescue ActiveRecord::RecordNotFound
+    raise UnknownTable, "We couldn't find that table. Check the label and try again."
+  end
+
+  def allocated_table
+    session.tutorial_session_table_allocations.find_by(project: project)&.tutorial_session_table
+  end
+
+  def confirm_access!(table, expected_table_id)
+    assigned = allocated_table
+    if expected_table_id != :unspecified && expected_table_id != assigned&.id
+      raise CheckInConflict, 'Your table allocation has been removed. Please confirm your table.' unless assigned
+
+      raise CheckInConflict, 'Your table allocation has changed. Please confirm your new table.'
+    end
+
+    error = table.student_access_error(assigned)
+    raise InvalidTable, error if error
+  end
+
   def student_participant!
     participant = session.tutorial_session_participants.find_or_create_by!(user_id: project.user_id) do |record|
       record.role = :student
@@ -52,24 +77,25 @@ class StudentTutorialSession
     participant
   end
 
-  def table_available?(allocated_table)
-    return !allocated_table.access_closed? if allocated_table
+  def check_in_error(allocated_table, tutor)
+    return 'You are participating as a tutor.' if tutor
+    return allocated_table.student_access_error(allocated_table) if allocated_table
 
-    session.tutorial_session_tables.access_open.exists?
+    'There are no tables available. Please speak to your tutor.' unless session.tutorial_session_tables.access_open.exists?
   end
 
   def snapshot(status, table = nil, tutor: false)
-    if session && %w[ready checked_in].include?(status)
-      allocation = session.tutorial_session_table_allocations.find_by(project: project)
-      allocated_table = allocation&.tutorial_session_table
-    end
-    {
+    assigned = allocated_table if %w[ready checked_in].include?(status)
+    error = check_in_error(assigned, tutor) if status == 'ready'
+    result = {
       tutorial_id: tutorial.id, session_id: session&.id, status: status,
       starts_at: schedule.starts_at&.iso8601, ends_at: schedule.ends_at&.iso8601,
-      can_check_in: status == 'ready' && !tutor && table_available?(allocated_table),
-      allocated_table: allocated_table&.slice(:id, :label),
+      can_check_in: status == 'ready' && error.nil?,
+      allocated_table: assigned&.slice(:id, :label),
       current_table: table&.slice(:id, :label),
       checked_in: status == 'checked_in'
     }
+    result[:check_in_error] = error if error
+    result
   end
 end

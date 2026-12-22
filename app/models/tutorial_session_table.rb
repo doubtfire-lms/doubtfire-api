@@ -18,6 +18,16 @@ class TutorialSessionTable < ApplicationRecord
     return false unless project
 
     allocation = tutorial_session.tutorial_session_table_allocations.lock.find_by(project: project)
-    allocation ? allocation.tutorial_session_table_id == id : access_open?
+    student_access_error(allocation&.tutorial_session_table).nil?
+  end
+
+  def student_access_error(allocated_table)
+    if allocated_table && allocated_table != self
+      return "You've been allocated Table #{allocated_table.label}. Please confirm your allocated table."
+    end
+    return 'This table is currently closed.' if access_closed?
+    return 'This table is reserved for allocated students.' if access_assigned_only? && !allocated_table
+
+    nil
   end
 end

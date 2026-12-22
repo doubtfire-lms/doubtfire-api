@@ -66,7 +66,9 @@ class TutorialSession < ApplicationRecord
   def allocate_table!(project:, table:, allocated_by:)
     with_lock do
       allocation = tutorial_session_table_allocations.find_or_initialize_by(project: project)
+      notify = allocation.new_record? ? queue_open? : allocation.tutorial_session_table_id != table.id
       allocation.update!(tutorial_session_table: table, allocated_by: allocated_by)
+      TutorialReminders.allocation_changed(self, project) if notify
       allocation
     end
   end
@@ -75,7 +77,12 @@ class TutorialSession < ApplicationRecord
     raise UnauthorizedTutor, 'Only unit tutors and convenors can remove allocations' unless tutorial.unit.staff.exists?(user: removed_by)
 
     with_lock do
-      tutorial_session_table_allocations.find_by(project: project)&.destroy!
+      allocation = tutorial_session_table_allocations.find_by(project: project)
+      next unless allocation
+
+      allocation.destroy!
+      TutorialReminders.allocation_changed(self, project)
+      allocation
     end
   end
 
