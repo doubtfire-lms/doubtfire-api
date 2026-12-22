@@ -55,10 +55,11 @@ class TutorialTimetable
             .where('teaching_periods.start_date <= :now AND teaching_periods.end_date >= :now', now: now)
   end
 
-  def entries
+  def entries(include_breaks: false)
     tutorials = @project ? project_tutorials : self.class.current_tutorials(@now)
     tutorials = tutorials.where(unit_id: @unit.id) if @unit && !@project
     tutorials = tutorials.preload(:campus, unit: :teaching_period, unit_role: :user)
+    tutorials = tutorials.preload(unit: { teaching_period: :breaks }) if include_breaks
 
     if @viewer
       tutorials = tutorials.preload(:tutorial_stream, room: { building_floor: :building })
@@ -67,7 +68,7 @@ class TutorialTimetable
                                         .group(:tutorial_id).count
     end
 
-    tutorials.map { |tutorial| entry(tutorial, student_counts) }
+    tutorials.map { |tutorial| entry(tutorial, student_counts, include_breaks: include_breaks) }
   end
 
   private
@@ -81,7 +82,7 @@ class TutorialTimetable
              .or(tutorials.where(id: @enrolled_ids))
   end
 
-  def entry(tutorial, student_counts)
+  def entry(tutorial, student_counts, include_breaks:)
     schedule = Schedule.new(tutorial, week_start: @week_start, now: @now)
     teaching_period = tutorial.unit.teaching_period
     data = {
@@ -102,6 +103,7 @@ class TutorialTimetable
       startAt: schedule.starts_at&.iso8601,
       endAt: schedule.ends_at&.iso8601
     }
+    data[:breakLabel] = break_label(teaching_period, tutorial.campus, schedule.starts_at) if include_breaks
     data[:isEnrolled] = @enrolled_ids.include?(tutorial.id) if @project
     return data unless @viewer
 
@@ -114,5 +116,15 @@ class TutorialTimetable
       tutorAccessibleFrom: schedule.tutor_accessible_from&.iso8601,
       isActiveNow: schedule.queue_open?
     )
+  end
+
+  def break_label(teaching_period, campus, starts_at)
+    return unless teaching_period && starts_at
+
+    meeting_date = starts_at.to_date
+    teaching_break = teaching_period.breaks_for(campus).find do |candidate|
+      (candidate.start_date.to_date...candidate.end_date.to_date).cover?(meeting_date)
+    end
+    teaching_break && (teaching_break.label.presence || 'Teaching period break')
   end
 end

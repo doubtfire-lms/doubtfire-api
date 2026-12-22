@@ -127,14 +127,26 @@ No Tutor % Supervisor's Name
       end
     end
 
-    if file[:type] == 'document' %>
-% add document paths to document_list to generate lua calls to newpax later
-    <% document_list.append(file[:latex_path]) if @include_pax %>
-    <%
-    for page_idx in 1..FileHelper.pages_in_pdf(latex_host_path(file[:latex_path])) do %>
+    if file[:type] == 'document'
+      page_limit = 100
+      pages = FileHelper.pages_in_pdf(latex_host_path(file[:latex_path]))
+      truncated = pages > page_limit
+      # newpax scans the entire source PDF, including pages omitted from the preview.
+      document_list.append(file[:latex_path]) if @include_pax && !truncated
+      # Reserve space below the last preview page for the notice without covering student work.
+      full_pages = truncated ? page_limit - 1 : pages
+      for page_idx in 1..full_pages do %>
 \includepdf[pages={<%= page_idx %>-<%= page_idx %>},fitpaper]{<%= file[:latex_path] %>}
-    <% end # end for  %>
-  <% end # end if  %>
+    <% end %>
+    <% if truncated %>
+\noindent\makebox[\linewidth][c]{\includegraphics[page=<%= page_limit %>,width=\linewidth,height=0.8\textheight,keepaspectratio]{<%= file[:latex_path] %>}}
+\par\vfill
+\begin{tcolorbox}[colback=blue!5!white,colframe=blue!75!black]
+\textbf{Preview truncated.} This PDF shows the first <%= page_limit %> of <%= pages %> pages.
+To view the full document, open the file viewer in <%= lesc @doubtfire_product_name %>.
+\end{tcolorbox}
+    <% end %>
+  <% end %>
   <% if %w[zip archive].include?(file[:type]) %>
 <% archive_tree = FileHelper.zip_file_tree(file[:path], File.basename(file[:path])) %>
 \begin{tcolorbox}[enhanced,breakable,colback=orange!8!white,colframe=orange!80!black,boxrule=0.9pt,left=4mm,right=4mm,top=3mm,bottom=3mm]

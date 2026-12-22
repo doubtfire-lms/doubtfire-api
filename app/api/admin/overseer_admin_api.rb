@@ -232,7 +232,7 @@ module Admin
       end
 
       timetable = TutorialTimetable.new(week_start: params[:week_start])
-      present timetable.entries, with: Grape::Presenters::Presenter
+      present timetable.entries(include_breaks: true), with: Grape::Presenters::Presenter
     end
   end
 end
