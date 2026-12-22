@@ -145,6 +145,10 @@ class GroupSetsApi < Grape::API
                'groups.locked as locked',
                'COUNT(group_memberships.id) as student_count'
              )
+    if unit.program_id? || unit.program_definition_id?
+      counts = ProgramMembership.counts(unit)
+      result = result.map { |group| group.attributes.merge('student_count' => counts.fetch(group.id, group[:student_count])) }
+    end
     present result, with: Grape::Presenters::Presenter
   end
 

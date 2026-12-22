@@ -1,4 +1,6 @@
 class TutorialStream < ApplicationRecord
+  include ProgramRecord
+
   enum :category, {
     unclassified: 0,
     timetable: 1,

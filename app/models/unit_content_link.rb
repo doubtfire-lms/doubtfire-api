@@ -1,4 +1,6 @@
 class UnitContentLink < ApplicationRecord
+  include ProgramRecord
+
   CONTEXT_TYPES = %w[grade grade_overview task_definition task_definition_resource].freeze
 
   belongs_to :unit

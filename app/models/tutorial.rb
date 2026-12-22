@@ -1,4 +1,6 @@
 class Tutorial < ApplicationRecord
+  include ProgramRecord
+
   # Model associations
   belongs_to :unit, optional: false # Foreign key
   belongs_to :unit_role, optional: true # Foreign key

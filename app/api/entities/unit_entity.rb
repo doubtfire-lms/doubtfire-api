@@ -30,6 +30,14 @@ module Entities
 
     expose :description
     expose :learning_module
+    expose :program_definition_id
+    expose :program_id
+    expose :inherited_records, unless: :summary_only do |unit|
+      unit.program_id? ? ProgramSyncLink.inherited_ids(unit) : {}
+    end
+    expose :program_staff_roles, unless: :summary_only, if: ->(_unit, options) { can_read_unit_config?(options[:my_role]) } do |unit|
+      unit.program_id? ? ProgramSyncLink.active_staff_roles(unit) : {}
+    end
     expose :teaching_period_id, expose_nil: false
 
     with_options(format_with: :date_only) do

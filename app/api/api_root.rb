@@ -62,6 +62,7 @@ class ApiRoot < Grape::API
   mount SubmissionCommentsApi
   mount LmsIntegrationApi
   mount LearningModulesApi
+  mount ProgramsApi
   mount ScormExtensionCommentsApi
   mount GroupSetsApi
   mount LearningOutcomesApi

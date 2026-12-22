@@ -1,4 +1,6 @@
 class UnitRole < ApplicationRecord
+  include ProgramRecord
+
   # Model associations
   belongs_to :unit, optional: false    # Foreign key
   belongs_to :user, optional: false    # Foreign key
@@ -202,13 +204,13 @@ class UnitRole < ApplicationRecord
   end
 
   def main_convenor_cant_be_observer
-    if unit.main_convenor_id == id && observer_only
+    if is_main_convenor? && observer_only
       errors.add(:observer_only, 'cannot be set for the main convenor')
     end
   end
 
   def is_main_convenor?
-    unit.main_convenor_id == id
+    id.present? && unit.main_convenor_id == id
   end
 
   def ensure_convenor

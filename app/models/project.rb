@@ -50,8 +50,13 @@ class Project < ApplicationRecord
   after_update :clear_notifications_on_withdrawal, if: :saved_change_to_enrolled?
   after_update :update_task_stats, if: :saved_change_to_target_grade? # TODO: consider making this an async task!
   after_update :revert_overdue_tasks, if: :saved_change_to_spec_con_days?
+  after_save :restore_program_memberships, if: -> { enrolled? && (previously_new_record? || saved_change_to_enrolled?) }
   after_create_commit :initialize_module_tasks, if: :enrolled?
   after_update_commit -> { initialize_module_tasks }, if: -> { saved_change_to_enrolled? && enrolled? }
+
+  def restore_program_memberships
+    ProgramMembership.restore!(self) if unit.program_id?
+  end
 
   scope :active_for_modules, -> { where(enrolled: true, unit_id: Unit.active_for_modules.select(:id)) }
 
