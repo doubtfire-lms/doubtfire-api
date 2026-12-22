@@ -15,11 +15,11 @@ class StudentTutorialSession
     return snapshot('waiting') unless schedule.in_progress? && session&.started_at
 
     participant = session.tutorial_session_participants.find_by(user_id: project.user_id)
-    table = participant.tutorial_session_table if participant&.student?
-    snapshot(table ? 'checked_in' : 'ready', table, tutor: participant&.tutor?)
+    visit = participant.current_table_visit if participant&.student?
+    snapshot(visit ? 'checked_in' : 'ready', visit, tutor: participant&.tutor?)
   end
 
-  def check_in!(label, expected_table_id: :unspecified)
+  def check_in!(label, expected_table_id: :unspecified, expected_visit_id: nil)
     raise TutorialSession::OutsideScheduledWindow unless schedule.in_progress?
     raise CheckInConflict, 'Wait for your tutor to start the tutorial.' unless session
 
@@ -31,14 +31,17 @@ class StudentTutorialSession
       table = table_for_label!(label)
       participant = student_participant!
       current = participant.current_table_visit
-      if current && current.tutorial_session_table_id != table.id
+      if expected_visit_id && current&.id != expected_visit_id
+        raise CheckInConflict, 'Your check-in has changed. Please check your current table.'
+      end
+      if current && !expected_visit_id && current.tutorial_session_table_id != table.id
         raise CheckInConflict, 'You are already checked in at another table.'
       end
-      confirm_access!(table, expected_table_id) unless current
+      confirm_access!(table, expected_table_id) unless current&.tutorial_session_table_id == table.id
 
       # Only a table visit is recorded here. Attendance requires separate tutor confirmation.
-      participant.check_in_at_table!(table)
-      snapshot('checked_in', table)
+      visit = participant.check_in_at_table!(table)
+      snapshot('checked_in', visit)
     end
   end
 
@@ -84,15 +87,18 @@ class StudentTutorialSession
     'There are no tables available. Please speak to your tutor.' unless session.tutorial_session_tables.access_open.exists?
   end
 
-  def snapshot(status, table = nil, tutor: false)
+  def snapshot(status, visit = nil, tutor: false)
     assigned = allocated_table if %w[ready checked_in].include?(status)
     error = check_in_error(assigned, tutor) if status == 'ready'
     result = {
       tutorial_id: tutorial.id, session_id: session&.id, status: status,
       starts_at: schedule.starts_at&.iso8601, ends_at: schedule.ends_at&.iso8601,
       can_check_in: status == 'ready' && error.nil?,
+      can_change_table: visit.present? && assigned&.id != visit.tutorial_session_table_id,
       allocated_table: assigned&.slice(:id, :label),
-      current_table: table&.slice(:id, :label),
+      current_table: visit&.tutorial_session_table&.slice(:id, :label),
+      current_visit_id: visit&.id,
+      checked_in_at: visit&.started_at&.iso8601,
       checked_in: status == 'checked_in'
     }
     result[:check_in_error] = error if error

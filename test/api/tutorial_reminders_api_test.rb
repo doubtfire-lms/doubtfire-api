@@ -66,6 +66,17 @@ class TutorialRemindersApiTest < ActiveSupport::TestCase
     assert_empty reminders_for(@project.user).fetch('reminders')
   end
 
+  def test_student_reminder_reflects_the_current_table_visit
+    session = TutorialSession.start!(tutorial: @tutorial, user: @tutor)
+    session.update!(started_at: @start)
+    table = session.tutorial_session_tables.create!(label: 'A1', x: 0.2, y: 0.5)
+    student = session.tutorial_session_participants.create!(role: :student, user: @project.user)
+    student.check_in_at_table!(table)
+    assert reminders_for(@project.user).fetch('reminders').sole.fetch('checkedIn')
+    student.leave_table!
+    assert_not reminders_for(@project.user).fetch('reminders').sole['checkedIn']
+  end
+
   def test_other_students_cannot_preview_a_project
     other = FactoryBot.create(:project, unit: @unit)
     add_auth_header_for(user: other.user)

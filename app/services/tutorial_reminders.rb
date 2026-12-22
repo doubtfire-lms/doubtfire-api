@@ -93,14 +93,15 @@ class TutorialReminders
         endAt: schedule.ends_at.iso8601
       }.compact
     }
-    add_allocation_change(item, tutorial, schedule, project_id) if project_id && !@project
+    add_student_state(item, tutorial, schedule, project_id) if project_id && !@project
     item
   end
 
-  def add_allocation_change(item, tutorial, schedule, project_id)
+  def add_student_state(item, tutorial, schedule, project_id)
     session = TutorialSession.current_for(tutorial, schedule: schedule)
     return unless session
 
+    item[:checkedIn] = true if session.tutorial_session_participants.checked_in_students.exists?(user_id: @user.id)
     token = allocation_token(session.id, project_id)
     return unless token
 

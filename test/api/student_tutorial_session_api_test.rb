@@ -52,7 +52,19 @@ class StudentTutorialSessionApiTest < ActiveSupport::TestCase
     assert_empty @session.tutorial_session_participants.student
     check_in(' a1 ', 200)
     assert_not last_response_body.fetch('can_check_in')
+    assert_not last_response_body.fetch('can_change_table')
     assert_equal last_response_body.fetch('allocated_table'), last_response_body.fetch('current_table')
+
+    other = @session.table_for_label!('B2')
+    @session.allocate_table!(project: @project, table: other, allocated_by: @tutor)
+    get @path
+    assert last_response_body.fetch('can_change_table')
+    assert_equal @table.id, last_response_body.dig('current_table', 'id')
+    visit_id = last_response_body.fetch('current_visit_id')
+    post "#{@path}/check_in", { table_label: 'B2', expected_table_id: other.id, expected_visit_id: visit_id }
+    assert_equal 200, last_response.status
+    assert_equal other.id, last_response_body.dig('current_table', 'id')
+    assert_not last_response_body.fetch('can_change_table')
   end
 
   def test_check_in_requires_an_accessible_table
@@ -105,15 +117,17 @@ class StudentTutorialSessionApiTest < ActiveSupport::TestCase
       check_in('B2', 409)
     end
     get @path
+    participant = @session.tutorial_session_participants.student.sole
     assert_equal(
       {
         'tutorial_id' => @tutorial.id, 'session_id' => @session.id, 'status' => 'checked_in',
+        'current_visit_id' => participant.current_table_visit.id, 'checked_in_at' => @start.iso8601,
+        'can_change_table' => true,
         'starts_at' => @start.iso8601, 'ends_at' => (@start + 2.hours).iso8601, 'can_check_in' => false,
         'allocated_table' => nil, 'current_table' => { 'id' => @table.id, 'label' => 'A1' }, 'checked_in' => true
       },
       last_response_body
     )
-    participant = @session.tutorial_session_participants.student.sole
     assert_equal @table, participant.tutorial_session_table_visits.sole.tutorial_session_table
     assert_empty participant.tutorial_session_participant_visits
     assert_equal 0, participant.total_attendance_duration
@@ -123,6 +137,33 @@ class StudentTutorialSessionApiTest < ActiveSupport::TestCase
     assert_includes last_response_body.fetch('participants').pluck('user_id'), @project.user_id
     get "/api/tutorial_sessions/#{@session.id}/allocations"
     assert_equal @table.id, last_response_body.sole.fetch('current_table_id')
+  end
+
+  def test_table_changes_require_the_current_visit_and_preserve_attendance
+    start_tutorial
+    check_in('A1', 200)
+    participant = @session.tutorial_session_participants.student.sole
+    first = participant.current_table_visit
+    second = @session.table_for_label!('B2')
+    move = { table_label: second.label, expected_visit_id: first.id }
+    travel_to @start + 5.minutes
+    second.update!(access: :closed)
+    post "#{@path}/check_in", move
+    assert_equal 400, last_response.status
+    assert_nil first.reload.ended_at
+
+    second.update!(access: :open)
+    assert_no_difference('@project.engagements.count') do
+      post "#{@path}/check_in", move
+      assert_equal 200, last_response.status
+      assert_equal second.id, last_response_body.dig('current_table', 'id')
+      assert_equal Time.current.iso8601, last_response_body.fetch('checked_in_at')
+      assert_equal Time.current, first.reload.ended_at
+      post "#{@path}/check_in", move.merge(table_label: 'A1')
+      assert_equal 409, last_response.status
+      assert_equal second, participant.tutorial_session_table
+    end
+    assert_empty participant.tutorial_session_participant_visits
   end
 
   def test_unknown_restricted_and_closed_tables_do_not_leave_a_participant

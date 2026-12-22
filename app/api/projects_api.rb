@@ -89,11 +89,13 @@ class ProjectsApi < Grape::API
     requires :id, :tutorial_id, type: Integer
     requires :table_label, type: String, allow_blank: false
     optional :expected_table_id, type: Integer
+    optional :expected_visit_id, type: Integer
   end
   post '/projects/:id/tutorials/:tutorial_id/session/check_in' do
     session = student_tutorial_session(:change)
     status 200
-    session.check_in!(params[:table_label], expected_table_id: params.fetch(:expected_table_id, :unspecified))
+    session.check_in!(params[:table_label], expected_table_id: params.fetch(:expected_table_id, :unspecified),
+                                            expected_visit_id: params[:expected_visit_id])
   rescue StudentTutorialSession::UnknownTable => e
     error!({ error: e.message }, 404)
   rescue StudentTutorialSession::InvalidTable => e
