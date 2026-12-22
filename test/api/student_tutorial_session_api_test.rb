@@ -166,6 +166,42 @@ class StudentTutorialSessionApiTest < ActiveSupport::TestCase
     assert_empty participant.tutorial_session_participant_visits
   end
 
+  def test_qr_attendance_survives_table_change_removal_and_reentry
+    start_tutorial
+    check_in('A1', 200)
+    visit_id = last_response_body.fetch('current_visit_id')
+    scan = "/api/projects/#{@project.id}?record_attendance=true"
+    add_auth_header_for(user: @tutor)
+    get scan
+    assert_equal 200, last_response.status
+    attendance = @project.engagements.sole
+    assert_equal 'Attendance', attendance.engagement_type
+
+    travel_to @start + 20.minutes
+    add_auth_header_for(user: @project.user)
+    post "#{@path}/check_in", { table_label: 'B2', expected_visit_id: visit_id }
+    assert_equal 200, last_response.status
+    table_id = last_response_body.fetch('current_table').fetch('id')
+    new_visit_id = last_response_body.fetch('current_visit_id')
+    add_auth_header_for(user: @tutor)
+    get scan
+    assert_equal 200, last_response.status
+    assert_equal attendance.attributes, @project.engagements.reload.sole.attributes
+
+    delete "/api/tutorial_sessions/#{@session.id}/tables/#{table_id}/students/#{@project.id}",
+           { allocated: false, visit_id: new_visit_id }
+    assert_equal 204, last_response.status
+    assert_equal attendance.attributes, @project.engagements.reload.sole.attributes
+
+    travel_to @start + 40.minutes
+    add_auth_header_for(user: @project.user)
+    check_in('A1', 200)
+    add_auth_header_for(user: @tutor)
+    get scan
+    assert_equal 200, last_response.status
+    assert_equal attendance.attributes, @project.engagements.reload.sole.attributes
+  end
+
   def test_unknown_restricted_and_closed_tables_do_not_leave_a_participant
     start_tutorial
     check_in('Unknown', 404)

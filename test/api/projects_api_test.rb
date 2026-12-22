@@ -155,6 +155,11 @@ class ProjectsApiTest < ActiveSupport::TestCase
     tutorial.update!(meeting_day: 'Monday', meeting_time: '10:00')
     add_auth_header_for(user: tutor)
 
+    travel_to(attended_at) do
+      assert_no_difference('project.engagements.count') { get "/api/projects/#{project.id}" }
+      assert_equal 200, last_response.status
+    end
+
     assert_difference 'Engagement.count', 1 do
       travel_to(attended_at) { get "/api/projects/#{project.id}?record_attendance=true" }
     end
@@ -169,16 +174,32 @@ class ProjectsApiTest < ActiveSupport::TestCase
 
   def test_get_project_does_not_record_attendance_outside_enrolled_tutorial
     project, tutor, tutorial = attendance_test_data
-    tutorial.update!(meeting_day: 'Monday', meeting_time: '10:00')
-    add_auth_header_for(user: tutor)
+    tutorial.update!(meeting_day: 'Monday', meeting_time: '10:00', duration_minutes: 120)
+    starts_at = Time.zone.parse('2026-07-20 10:00:00 UTC')
 
-    assert_no_difference 'Engagement.count' do
-      travel_to(Time.zone.parse('2026-07-20 12:00:00 UTC')) do
-        get "/api/projects/#{project.id}?record_attendance=true"
+    [starts_at - 1.second, starts_at + 2.hours].each do |outside|
+      travel_to(outside) do
+        add_auth_header_for(user: tutor)
+        assert_no_difference('project.engagements.count') do
+          get "/api/projects/#{project.id}?record_attendance=true"
+        end
+        assert_equal 200, last_response.status
       end
     end
+  end
 
-    assert_equal 200, last_response.status
+  def test_get_project_does_not_record_attendance_for_an_unenrolled_tutorial
+    project, tutor, tutorial = attendance_test_data
+    tutorial.update!(meeting_day: 'Monday', meeting_time: '10:00')
+    project.tutorial_enrolments.destroy_all
+
+    travel_to(Time.zone.parse('2026-07-20 10:30:00 UTC')) do
+      add_auth_header_for(user: tutor)
+      assert_no_difference('project.engagements.count') do
+        get "/api/projects/#{project.id}?record_attendance=true"
+      end
+      assert_equal 200, last_response.status
+    end
   end
 
   def test_get_project_records_attendance_once_per_tutorial_occurrence_without_table_check_in
