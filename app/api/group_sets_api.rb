@@ -26,6 +26,15 @@ class GroupSetsApi < Grape::API
       optional :allow_students_to_manage_groups,  type: Boolean,  desc: 'Are students allowed to manage their group memberships'
       optional :keep_groups_in_same_class,        type: Boolean,  desc: 'Must groups be kept in the one class'
       optional :capacity,                         type: Integer,  desc: 'Capacity for each group'
+      optional :description,                      type: String,   desc: 'What this group set is for'
+      optional :allocation_type,                  type: String,   desc: 'How students get into groups', values: %w[direct preferential]
+      optional :max_preferences,                  type: Integer,  desc: 'How many groups a student can prefer (empty for no limit)'
+      optional :max_avoids,                       type: Integer,  desc: 'How many groups a student can avoid'
+      optional :preferences_open_at,              type: DateTime, desc: 'When students can start entering preferences'
+      optional :preferences_due_at,               type: DateTime, desc: 'When preferences close and groups are allocated'
+      optional :late_preference_days,             type: Integer,  desc: 'Days a late enrolment has to enter preferences'
+      optional :allow_preferences_outside_tutorial, type: Boolean, desc: 'Students may choose groups in other tutorials and be moved'
+      optional :meeting_tutorial_stream_id,         type: Integer, desc: 'Tutorial stream whose tutorials are the meeting places and times'
     end
   end
   post '/units/:unit_id/group_sets' do
@@ -43,6 +52,15 @@ class GroupSetsApi < Grape::API
                                                  :allow_students_to_create_groups,
                                                  :allow_students_to_manage_groups,
                                                  :keep_groups_in_same_class,
+                                                 :description,
+                                                 :allocation_type,
+                                                 :max_preferences,
+                                                 :max_avoids,
+                                                 :preferences_open_at,
+                                                 :preferences_due_at,
+                                                 :late_preference_days,
+                                                 :allow_preferences_outside_tutorial,
+                                                 :meeting_tutorial_stream_id,
                                                  :capacity
                                                )
 
@@ -62,6 +80,15 @@ class GroupSetsApi < Grape::API
       optional :keep_groups_in_same_class,        type: Boolean,  desc: 'Must groups be kept in the one class'
       optional :capacity,                         type: Integer,  desc: 'Capacity for each group'
       optional :locked,                           type: Boolean,  desc: 'Is this group set locked'
+      optional :description,                      type: String,   desc: 'What this group set is for'
+      optional :allocation_type,                  type: String,   desc: 'How students get into groups', values: %w[direct preferential]
+      optional :max_preferences,                  type: Integer,  desc: 'How many groups a student can prefer (empty for no limit)'
+      optional :max_avoids,                       type: Integer,  desc: 'How many groups a student can avoid'
+      optional :preferences_open_at,              type: DateTime, desc: 'When students can start entering preferences'
+      optional :preferences_due_at,               type: DateTime, desc: 'When preferences close and groups are allocated'
+      optional :late_preference_days,             type: Integer,  desc: 'Days a late enrolment has to enter preferences'
+      optional :allow_preferences_outside_tutorial, type: Boolean, desc: 'Students may choose groups in other tutorials and be moved'
+      optional :meeting_tutorial_stream_id,         type: Integer, desc: 'Tutorial stream whose tutorials are the meeting places and times'
     end
   end
   put '/units/:unit_id/group_sets/:id' do
@@ -87,6 +114,15 @@ class GroupSetsApi < Grape::API
                                                  :keep_groups_in_same_class,
                                                  :capacity,
                                                  :locked,
+                                                 :description,
+                                                 :allocation_type,
+                                                 :max_preferences,
+                                                 :max_avoids,
+                                                 :preferences_open_at,
+                                                 :preferences_due_at,
+                                                 :late_preference_days,
+                                                 :allow_preferences_outside_tutorial,
+                                                 :meeting_tutorial_stream_id,
                                                )
 
     group_set.update!(group_params)
@@ -188,6 +224,8 @@ class GroupSetsApi < Grape::API
       optional :name,                             type: String,   desc: 'The name of this group'
       requires :tutorial_id,                      type: Integer,  desc: 'The id of the tutorial for the group'
       optional :capacity_adjustment,              type: Integer,  desc: 'How capacity for group is adjusted', default: 0
+      optional :description,                      type: String,   desc: 'What this group will work on'
+      optional :max_meeting_slots,                type: Integer,  desc: 'The most meeting times this group can be given'
     end
   end
   post '/units/:unit_id/group_sets/:group_set_id/groups' do
@@ -203,7 +241,9 @@ class GroupSetsApi < Grape::API
                                                .require(:group)
                                                .permit(
                                                  :name,
-                                                 :capacity_adjustment
+                                                 :capacity_adjustment,
+                                                 :description,
+                                                 :max_meeting_slots
                                                )
 
     # Group with the same name
@@ -224,7 +264,13 @@ class GroupSetsApi < Grape::API
       group_params[:name] = "Group #{num}"
       num += 1
     end
-    grp = Group.create(name: group_params[:name], group_set: group_set, tutorial: tutorial)
+    grp = Group.create(
+      name: group_params[:name],
+      group_set: group_set,
+      tutorial: tutorial,
+      description: group_params[:description],
+      max_meeting_slots: group_params[:max_meeting_slots] || 1
+    )
     grp.save!
 
     # If they are a student, then add them to the group they created
@@ -285,6 +331,8 @@ class GroupSetsApi < Grape::API
       optional :tutorial_id,                      type: Integer,  desc: 'Tutorial of the group'
       optional :capacity_adjustment,              type: Integer,  desc: 'How capacity for group is adjusted'
       optional :locked,                           type: Boolean,  desc: 'Is the group locked'
+      optional :description,                      type: String,   desc: 'What this group will work on'
+      optional :max_meeting_slots,                type: Integer,  desc: 'The most meeting times this group can be given'
     end
   end
   put '/units/:unit_id/group_sets/:group_set_id/groups/:group_id' do
@@ -303,6 +351,8 @@ class GroupSetsApi < Grape::API
                                                  :tutorial_id,
                                                  :capacity_adjustment,
                                                  :locked,
+                                                 :description,
+                                                 :max_meeting_slots,
                                                )
 
     # Allow locking only if the current user has permission to do so

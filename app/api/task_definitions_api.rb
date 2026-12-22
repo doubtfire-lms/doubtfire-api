@@ -23,6 +23,7 @@ class TaskDefinitionsApi < Grape::API
       optional :weighting,                type: Integer,  desc: 'The weighting of this task'
       optional :target_grade,             type: Integer,  desc: 'Minimum grade for task'
       optional :group_set_id,             type: Integer,  desc: 'Related group set'
+      optional :preference_group_set_id,  type: Integer,  desc: 'Group set whose preferences complete this task'
       optional :start_date,               type: Date,     desc: 'The date when the task should be started'
       optional :target_date,              type: Date,     desc: 'The date when the task is due'
       optional :due_date,                 type: Date,     desc: 'The deadline date'
@@ -87,7 +88,8 @@ class TaskDefinitionsApi < Grape::API
                                                 :unit_id,
                                                 :use_resources_for_jplag_base_code,
                                                 :lock_assessments_to_tutorial_stream,
-                                                :submission_opens_on
+                                                :submission_opens_on,
+                                                :preference_group_set_id
                                               )
 
     task_params[:unit_id] = unit.id
@@ -129,6 +131,7 @@ class TaskDefinitionsApi < Grape::API
       optional :weighting,                type: Integer,  desc: 'The weighting of this task'
       optional :target_grade,             type: Integer,  desc: 'Target grade for task'
       optional :group_set_id,             type: Integer,  desc: 'Related group set'
+      optional :preference_group_set_id,  type: Integer,  desc: 'Group set whose preferences complete this task'
       optional :start_date,               type: Date,     desc: 'The date when the task should be started'
       optional :target_date,              type: Date,     desc: 'The date when the task is due'
       optional :due_date,                 type: Date,     desc: 'The deadline date'
@@ -201,7 +204,8 @@ class TaskDefinitionsApi < Grape::API
                                                 :upload_requirements,
                                                 :use_resources_for_jplag_base_code,
                                                 :lock_assessments_to_tutorial_stream,
-                                                :submission_opens_on
+                                                :submission_opens_on,
+                                                :preference_group_set_id
                                               )
 
     if params[:task_def][:upload_requirements].present?

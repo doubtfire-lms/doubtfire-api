@@ -282,4 +282,24 @@ class GroupSetsApiTest < ActiveSupport::TestCase
     unit.destroy!
   end
 
+  def test_students_cannot_create_or_join_groups_in_preferential_sets
+    unit = FactoryBot.create(:unit, with_students: false)
+    tutorial = unit.tutorials.first
+    group_set = FactoryBot.create(:group_set, unit: unit, allocation_type: :preferential)
+    group = FactoryBot.create(:group, group_set: group_set, tutorial: tutorial)
+    project = unit.enrol_student(FactoryBot.create(:user, :student), tutorial.campus)
+    project.enrol_in(tutorial)
+    members_path = "/api/units/#{unit.id}/group_sets/#{group_set.id}/groups/#{group.id}/members/#{project.id}"
+
+    add_auth_header_for user: project.student
+    post_json "/api/units/#{unit.id}/group_sets/#{group_set.id}/groups", { group: { name: 'Ours', tutorial_id: tutorial.id } }
+    assert_equal 403, last_response.status
+    post_json members_path, {}
+    assert_equal 403, last_response.status
+
+    # Staff can still add students directly
+    add_auth_header_for user: unit.main_convenor_user
+    post_json members_path, {}
+    assert_equal 201, last_response.status, last_response_body
+  end
 end

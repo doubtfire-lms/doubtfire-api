@@ -24,6 +24,8 @@ class Project < ApplicationRecord
   # has_one :user, through: :student
   has_many :tasks, dependent: :destroy # Destroying a project will also nuke all of its tasks
   has_many :group_memberships, dependent: :destroy
+  has_many :group_preferences, dependent: :delete_all
+  has_many :meeting_time_preferences, dependent: :delete_all
   has_many :tutorial_enrolments, dependent: :destroy
 
   has_many :groups, -> { where('group_memberships.active = :value', value: true) }, through: :group_memberships

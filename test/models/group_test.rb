@@ -443,4 +443,12 @@ class GroupModelTest < ActiveSupport::TestCase
     assert_equal 0, m1.group_memberships.count
     unit.destroy
   end
+
+  def test_students_only_manage_groups_in_direct_sets
+    group = FactoryBot.create(:group)
+    assert_includes group.specific_permission_hash(:student, Group.permissions, nil), :manage_group
+
+    group.group_set.update!(allocation_type: :preferential)
+    assert_not_includes group.specific_permission_hash(:student, Group.permissions, nil), :manage_group
+  end
 end

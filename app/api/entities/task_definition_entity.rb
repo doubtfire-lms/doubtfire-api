@@ -48,6 +48,7 @@ module Entities
     expose :restrict_status_updates, if: :include_task_config
     expose :staff_managed_task
     expose :group_set_id, expose_nil: false
+    expose :preference_group_set_id, expose_nil: false
     expose :has_task_sheet?, as: :has_task_sheet
     expose :has_task_resources?, as: :has_task_resources
     expose :has_task_assessment_resources?, as: :has_task_assessment_resources, if: :include_task_config

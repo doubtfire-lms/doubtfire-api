@@ -4,6 +4,7 @@ class NotificationGroupBuilder
   EVENT_DETAILS = {
     'discuss_expired' => 'discussion deadline missed',
     'discuss_warning' => 'discussion deadline approaching',
+    'group_added' => 'new group you can add to your preferences',
     'pdf_generation_failed' => 'submission PDF generation failed',
     'overseer_failed' => 'overseer assessment failed',
     'portfolio_failed' => 'portfolio compilation failed',
@@ -141,6 +142,7 @@ class NotificationGroupBuilder
   def subject_for(task, recipient, counts, latest)
     return latest.message_subject.presence || 'Email message' if counts['communication_email'].positive?
     return latest.message_subject.presence || 'Weekly summary' if counts['weekly_summary'].positive?
+    return latest.message_subject.presence || 'New group' if counts['group_added'].positive?
     return 'Portfolio' if Notification::PORTFOLIO_KINDS.any? { |kind| counts[kind].positive? }
     return 'Feedback required' if counts['feedback_warning'].positive?
     return 'Unit notification' if task.nil?

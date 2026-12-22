@@ -64,6 +64,7 @@ class ApiRoot < Grape::API
   mount LearningModulesApi
   mount ScormExtensionCommentsApi
   mount GroupSetsApi
+  mount GroupAllocationApi
   mount LearningOutcomesApi
   mount ProjectsApi
   mount SettingsApi
@@ -129,6 +130,7 @@ class ApiRoot < Grape::API
   AuthenticationHelpers.add_auth_to LmsIntegrationApi
   AuthenticationHelpers.add_auth_to ScormExtensionCommentsApi
   AuthenticationHelpers.add_auth_to GroupSetsApi
+  AuthenticationHelpers.add_auth_to GroupAllocationApi
   AuthenticationHelpers.add_auth_to LearningOutcomesApi
   AuthenticationHelpers.add_auth_to ProjectsApi
   AuthenticationHelpers.add_auth_to StaffGrantExtensionApi

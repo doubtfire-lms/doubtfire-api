@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_18_110000) do
   create_table "activity_types", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "abbreviation", null: false
@@ -329,6 +329,18 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
     t.index ["parent_chip_id"], name: "index_feedback_chips_on_parent_chip_id"
   end
 
+  create_table "group_meeting_slots", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "group_set_id", null: false
+    t.bigint "group_id", null: false
+    t.bigint "tutorial_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["group_id"], name: "index_group_meeting_slots_on_group_id"
+    t.index ["group_set_id", "tutorial_id"], name: "index_group_meeting_slots_on_set_and_tutorial", unique: true
+    t.index ["group_set_id"], name: "index_group_meeting_slots_on_group_set_id"
+    t.index ["tutorial_id"], name: "index_group_meeting_slots_on_tutorial_id"
+  end
+
   create_table "group_memberships", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.bigint "group_id"
     t.bigint "project_id"
@@ -337,6 +349,35 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
     t.datetime "updated_at"
     t.index ["group_id"], name: "index_group_memberships_on_group_id"
     t.index ["project_id"], name: "index_group_memberships_on_project_id"
+  end
+
+  create_table "group_preferences", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "group_set_id", null: false
+    t.bigint "project_id", null: false
+    t.bigint "group_id", null: false
+    t.integer "kind", default: 0, null: false
+    t.integer "rank"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["group_id"], name: "index_group_preferences_on_group_id"
+    t.index ["group_set_id", "project_id", "group_id"], name: "index_group_prefs_on_set_project_group", unique: true
+    t.index ["group_set_id", "project_id", "rank"], name: "index_group_prefs_on_set_project_rank", unique: true
+    t.index ["group_set_id"], name: "index_group_preferences_on_group_set_id"
+    t.index ["project_id"], name: "index_group_preferences_on_project_id"
+  end
+
+  create_table "group_priority_rules", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "group_id", null: false
+    t.integer "kind", null: false
+    t.integer "strength", default: 1, null: false
+    t.bigint "project_id"
+    t.bigint "required_unit_id"
+    t.integer "minimum_grade"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["group_id"], name: "index_group_priority_rules_on_group_id"
+    t.index ["project_id"], name: "index_group_priority_rules_on_project_id"
+    t.index ["required_unit_id"], name: "index_group_priority_rules_on_required_unit_id"
   end
 
   create_table "group_sets", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -349,6 +390,18 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
     t.datetime "updated_at"
     t.integer "capacity"
     t.boolean "locked", default: false, null: false
+    t.integer "allocation_type", default: 0, null: false
+    t.text "description"
+    t.integer "max_preferences", default: 5
+    t.integer "max_avoids", default: 2, null: false
+    t.datetime "preferences_open_at"
+    t.datetime "preferences_due_at"
+    t.integer "late_preference_days", default: 7, null: false
+    t.boolean "allow_preferences_outside_tutorial", default: false, null: false
+    t.datetime "allocated_at"
+    t.integer "allocation_seed"
+    t.bigint "meeting_tutorial_stream_id"
+    t.index ["meeting_tutorial_stream_id"], name: "index_group_sets_on_meeting_tutorial_stream_id"
     t.index ["name", "unit_id"], name: "index_group_sets_on_name_and_unit_id", unique: true
     t.index ["unit_id"], name: "index_group_sets_on_unit_id"
   end
@@ -365,6 +418,16 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
     t.index ["task_definition_id"], name: "index_group_submissions_on_task_definition_id"
   end
 
+  create_table "group_unavailable_slots", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "group_id", null: false
+    t.bigint "tutorial_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["group_id", "tutorial_id"], name: "index_group_unavailable_slots_on_group_and_tutorial", unique: true
+    t.index ["group_id"], name: "index_group_unavailable_slots_on_group_id"
+    t.index ["tutorial_id"], name: "index_group_unavailable_slots_on_tutorial_id"
+  end
+
   create_table "groups", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.bigint "group_set_id"
     t.bigint "tutorial_id"
@@ -373,6 +436,8 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
     t.datetime "updated_at"
     t.integer "capacity_adjustment", default: 0, null: false
     t.boolean "locked", default: false, null: false
+    t.text "description"
+    t.integer "max_meeting_slots", default: 1, null: false
     t.index ["group_set_id"], name: "index_groups_on_group_set_id"
     t.index ["name", "group_set_id"], name: "index_groups_on_name_and_group_set_id", unique: true
     t.index ["tutorial_id"], name: "index_groups_on_tutorial_id"
@@ -464,6 +529,21 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
     t.index ["unit_id"], name: "index_marking_sessions_on_unit_id"
     t.index ["user_id", "unit_id", "ip_address", "updated_at"], name: "index_marking_sessions_on_user_unit_ip_and_time"
     t.index ["user_id"], name: "index_marking_sessions_on_user_id"
+  end
+
+  create_table "meeting_time_preferences", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "group_set_id", null: false
+    t.bigint "project_id", null: false
+    t.string "meeting_day", null: false
+    t.string "meeting_time", null: false
+    t.integer "kind", default: 0, null: false
+    t.integer "rank"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["group_set_id", "project_id", "meeting_day", "meeting_time"], name: "index_meeting_time_prefs_on_set_project_time", unique: true
+    t.index ["group_set_id", "project_id", "rank"], name: "index_meeting_time_prefs_on_set_project_rank", unique: true
+    t.index ["group_set_id"], name: "index_meeting_time_preferences_on_group_set_id"
+    t.index ["project_id"], name: "index_meeting_time_preferences_on_project_id"
   end
 
   create_table "moderated_tasks", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
@@ -901,11 +981,13 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
     t.date "submission_opens_on"
     t.boolean "allow_student_skill_selection", default: false, null: false
     t.bigint "module_task_definition_id"
+    t.bigint "preference_group_set_id"
     t.index ["abbreviation", "unit_id"], name: "index_task_definitions_on_abbreviation_and_unit_id", unique: true
     t.index ["group_set_id"], name: "index_task_definitions_on_group_set_id"
     t.index ["module_task_definition_id"], name: "index_task_definitions_on_module_task_definition_id"
     t.index ["name", "unit_id"], name: "index_task_definitions_on_name_and_unit_id", unique: true
     t.index ["overseer_image_id"], name: "index_task_definitions_on_overseer_image_id"
+    t.index ["preference_group_set_id"], name: "index_task_definitions_on_preference_group_set_id"
     t.index ["tutorial_stream_id"], name: "index_task_definitions_on_tutorial_stream_id"
     t.index ["unit_id", "module_task_definition_id"], name: "idx_task_definitions_on_unit_and_module_definition", unique: true
     t.index ["unit_id"], name: "index_task_definitions_on_unit_id"
