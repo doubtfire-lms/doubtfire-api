@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [11.2.0-11](///compare/v11.2.0-10...v11.2.0-11) (2026-12-22)
+
+
+### Features
+
+* include campus teaching break labels in the timetable ce9a9b2
+
+
+### Bug Fixes
+
+* limit document previews to 100 pages when generating task PDFs c2ae8c5
+
 ## [11.2.0-10](///compare/v11.2.0-9...v11.2.0-10) (2026-12-21)
 
 
