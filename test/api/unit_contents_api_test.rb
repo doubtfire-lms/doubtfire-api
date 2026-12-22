@@ -116,7 +116,7 @@ class UnitContentsApiTest < ActiveSupport::TestCase
     attributes = {
       abbreviation: 'MAP', name: 'Chart a trail', description: 'Read a map',
       start_date: @unit.start_date, target_date: @unit.start_date + 1.week, target_grade: 0, weighting: 1,
-      restrict_status_updates: false, plagiarism_warn_pct: 80, max_quality_pts: 0, content_links: [sheet]
+      restrict_status_updates: false, plagiarism_warn_pct: 80, is_graded: false, max_quality_pts: 0, content_links: [sheet]
     }
 
     post_json url, { task_def: attributes }
