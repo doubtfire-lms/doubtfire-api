@@ -57,7 +57,9 @@ class NotificationSetting < ApplicationRecord
     return [] if override&.muted
     return ['in_app'] if Notification::COMMUNICATION_KINDS.include?(kind.to_s)
 
-    Array((override&.customised? ? override.channels : channels)[kind.to_s])
+    source = override&.customised? ? override.channels : channels
+    # Kinds added after a user saved their settings fall back to the defaults
+    Array(source.fetch(kind.to_s) { self.class.default_channels[kind.to_s] })
   end
 
   def delivers?(unit, kind, channel)

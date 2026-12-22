@@ -40,6 +40,11 @@ poll_communication_set_schedules:
   class: "PollCommunicationSetSchedulesJob"
   queue: parallel
 
+allocate_due_group_sets:
+  cron: "every day at 2am"
+  class: "AllocateDueGroupSetsJob"
+  queue: parallel
+
 notify_discuss_timeout:
   cron: "every day at 8am"
   class: "NotifyDiscussTimeoutJob"

@@ -21,6 +21,7 @@ class Notification < ApplicationRecord
     portfolio_ready
     portfolio_failed
     communication_email
+    group_added
   ].freeze
 
   CHANNELS = %w[in_app email push].freeze

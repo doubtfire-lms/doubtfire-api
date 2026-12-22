@@ -10,6 +10,8 @@ class Tutorial < ApplicationRecord
   has_many   :groups, dependent: :restrict_with_exception
   has_many   :tutorial_enrolments, dependent: :destroy
   has_many   :projects, through: :tutorial_enrolments
+  has_many   :group_meeting_slots, dependent: :delete_all
+  has_many   :group_unavailable_slots, dependent: :delete_all
 
   scope :timetabled, -> { joins(:tutorial_stream).merge(TutorialStream.timetable) }
 

@@ -13,6 +13,7 @@ class TutorialStream < ApplicationRecord
   before_destroy :can_destroy?, prepend: true
 
   has_many :tutorials, dependent: :destroy
+  has_many :meeting_group_sets, class_name: 'GroupSet', foreign_key: :meeting_tutorial_stream_id, inverse_of: :meeting_tutorial_stream, dependent: :nullify
   has_many :task_definitions, dependent: :restrict_with_exception, inverse_of: :tutorial_stream
 
   # Validations - methods called are private

@@ -83,6 +83,7 @@ class TaskDefinition < ApplicationRecord
   # Model associations
   belongs_to :unit, optional: false # Foreign key
   belongs_to :group_set, optional: true
+  belongs_to :preference_group_set, class_name: 'GroupSet', optional: true, inverse_of: :preference_task_definitions
   belongs_to :tutorial_stream, optional: true
   belongs_to :overseer_image, optional: true
   belongs_to :module_task_definition, class_name: 'TaskDefinition', optional: true, inverse_of: :module_placements
@@ -148,6 +149,10 @@ class TaskDefinition < ApplicationRecord
 
   validate :cant_disable_aip_only_if_aip_tasks_exist
   validate :cant_enable_aip_only_if_required_complete
+  validate :preference_group_set_must_suit
+
+  # Students complete a Group Preference task by saving preferences, not by changing its status
+  before_validation { self.staff_managed_task = true if preference_group_set_id.present? }
 
   include TaskDefinitionTiiModule
   include TaskDefinitionSimilarityModule
@@ -1295,6 +1300,13 @@ class TaskDefinition < ApplicationRecord
   end
 
   private
+
+  def preference_group_set_must_suit
+    return if preference_group_set.nil?
+
+    errors.add(:preference_group_set, 'must be in the same unit') unless preference_group_set.unit_id == unit_id
+    errors.add(:preference_group_set, 'must use preferences') unless preference_group_set.preferential?
+  end
 
   def target_grade_enabled_for_unit
     return if unit.nil? || target_grade.nil? || unit.grade_value?(target_grade)

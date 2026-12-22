@@ -4,6 +4,11 @@ class Group < ApplicationRecord
 
   has_many :group_memberships, dependent: :destroy
   has_many :group_submissions, dependent: :destroy
+  has_many :group_preferences, dependent: :delete_all
+  has_many :group_priority_rules, dependent: :delete_all
+  has_many :group_meeting_slots, dependent: :delete_all
+  has_many :meeting_slot_tutorials, through: :group_meeting_slots, source: :tutorial
+  has_many :group_unavailable_slots, dependent: :delete_all
 
   has_many :projects, -> { where('group_memberships.active = :value and projects.enrolled = true', value: true) }, through: :group_memberships
   has_many :past_projects, -> { where('group_memberships.active = :value', value: false) }, through: :group_memberships, source: 'project'
@@ -18,8 +23,10 @@ class Group < ApplicationRecord
   validates :name, uniqueness: { scope: :group_set,
                                  message: 'must be unique within the set of groups' }
   validate :must_be_in_same_tutorial, if: :limit_members_to_tutorial?
+  validates :max_meeting_slots, numericality: { only_integer: true, greater_than_or_equal_to: 1 }
 
   before_destroy :ensure_no_submissions
+  after_create_commit :notify_students_of_new_group, if: -> { group_set.preferential? }
 
   def active_group_members
     group_memberships.where(active: true)
@@ -87,8 +94,9 @@ class Group < ApplicationRecord
 
   def specific_permission_hash(role, perm_hash, _other)
     result = perm_hash[role] unless perm_hash.nil?
+    # Students only manage their own groups in direct group sets
     if result && role == :student
-      result << :manage_group if !locked && !group_set.locked && group_set.allow_students_to_manage_groups
+      result << :manage_group if !locked && !group_set.locked && group_set.allow_students_to_manage_groups && group_set.direct?
     end
     result
   end
@@ -282,5 +290,26 @@ class Group < ApplicationRecord
       return false if member.project.enrolled && member.active && !member.in_group_tutorial?(tutorial)
     end
     true
+  end
+
+  private
+
+  # Students who already entered preferences hear about groups added afterwards
+  def notify_students_of_new_group
+    return unless group_set.preferences_open?
+
+    project_ids = group_set.group_preferences.distinct.pluck(:project_id)
+    Project.where(id: project_ids, enrolled: true).includes(:user).find_each do |project|
+      Notification.create_event(
+        recipient: project.student,
+        unit: group_set.unit,
+        project: project,
+        kind: 'group_added',
+        deduplication_key: "group_added:#{id}",
+        message_subject: "#{group_set.unit.code}: New group in #{group_set.name}",
+        message_body: "#{name} was added to #{group_set.name} after you entered your preferences. " \
+                      'You can update your preferences until they close.'
+      )
+    end
   end
 end
