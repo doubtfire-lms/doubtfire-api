@@ -176,6 +176,29 @@ class EngagementsApiTest < ActiveSupport::TestCase
     assert_includes note, "#{task_definitions.second.abbreviation}: Discuss → Rediscuss."
   end
 
+  def test_discussion_debounce_is_independent_of_qr_attendance
+    tutorial = @unit.tutorials.first
+    tutorial.update!(campus: nil, meeting_day: 'Monday', meeting_time: '10:00', duration_minutes: 120)
+    @project.enrol_in(tutorial)
+    start = Time.zone.local(2026, 7, 20, 10)
+    path = "/api/projects/#{@project.id}"
+
+    [[start, true], [start + 15.minutes, false], [start + 16.minutes, true]].each do |time, recorded|
+      travel_to(time) do
+        add_auth_header_for(user: @tutor)
+        get "#{path}?record_attendance=true"
+        assert_equal 200, last_response.status
+        post_json "#{path}/engagements/class_discussion", { task_status_updates: [] }
+        assert_equal 201, last_response.status
+        assert_equal recorded, last_response_body.fetch('recorded')
+      end
+    end
+
+    assert_equal [start], @project.engagements.where(engagement_type: 'Attendance').pluck(:occurred_at)
+    discussions = @project.engagements.where(engagement_type: 'Discussion').order(:occurred_at)
+    assert_equal [start, start + 16.minutes], discussions.pluck(:occurred_at)
+  end
+
   def test_student_cannot_record_automatic_class_discussion
     add_auth_header_for(user: @student)
 

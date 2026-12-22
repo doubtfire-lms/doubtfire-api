@@ -154,6 +154,37 @@ class TutorialCsvTest < ActiveSupport::TestCase
     csv_file&.unlink
   end
 
+  def test_tutorials_csv_import_rematches_rooms_after_location_or_campus_changes
+    campus = FactoryBot.create(:campus)
+    other_campus = FactoryBot.create(:campus)
+    floor, other_floor = [campus, other_campus].map do |location|
+      building = location.buildings.create!(code: 'Building 94', full_name: 'Alan Finkel Building')
+      building.building_floors.create!(code: 'LG', display_name: 'Lower Ground', level: -1)
+    end
+    original_room = floor.rooms.create!(room_code: 'LG02')
+    updated_room = floor.rooms.create!(room_code: 'LG03')
+    other_room = other_floor.rooms.create!(room_code: 'LG03')
+    other_floor.rooms.create!(room_code: 'LG02', active: false)
+    tutorial = FactoryBot.create(:tutorial, campus: campus, room: original_room, meeting_location: 'LG02')
+    label = 'Building 94 · Alan Finkel Building · Floor LG · LG03'
+
+    [[label, nil, updated_room.id], [nil, other_campus.abbreviation, other_room.id], ['LG02', nil, nil]].each do |location, campus_code, expected_room_id|
+      Tempfile.create(['tutorials-rematch-room', '.csv']) do |file|
+        file.write(CSV.generate do |csv|
+          csv << Tutorial.csv_columns
+          csv << [tutorial.abbreviation, nil, nil, nil, location, nil, nil, nil, campus_code]
+        end)
+        file.flush
+
+        result = tutorial.unit.import_tutorials_from_csv(file.path)
+        assert_empty result[:errors]
+        assert_equal 1, result[:success].size
+        tutorial.reload
+        assert_equal [location || label, expected_room_id], [tutorial.meeting_location, tutorial.room_id]
+      end
+    end
+  end
+
   def test_tutorials_csv_import_blank_cells_keep_values
     unit = FactoryBot.create(:unit, with_students: false, task_count: 0)
     unit.tutorials.destroy_all

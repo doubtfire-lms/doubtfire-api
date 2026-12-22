@@ -9,6 +9,22 @@ class ProjectsApi < Grape::API
     authenticated?
   end
 
+  helpers do
+    def student_tutorial_session(permission)
+      project = Project.find(params[:id])
+      unless project.user_id == current_user.id && project.enrolled? && authorise?(current_user, project, permission)
+        error!({ error: 'You cannot access this student tutorial session.' }, 403)
+      end
+
+      tutorial = project.unit.tutorials.find(params[:tutorial_id])
+      unless project.tutorial_enrolments.exists?(tutorial: tutorial)
+        error!({ error: 'You are not enrolled in this tutorial.' }, 403)
+      end
+
+      StudentTutorialSession.new(project: project, tutorial: tutorial)
+    end
+  end
+
   desc "Fetches all of the current user's projects"
   params do
     optional :include_inactive, type: Boolean, desc: 'Include projects for units that are no longer active?'
@@ -43,6 +59,51 @@ class ProjectsApi < Grape::API
     else
       error!({ error: "Couldn't find Project with id=#{params[:id]}" }, 403)
     end
+  end
+
+  desc 'Get the weekly tutorial timetable for a student project'
+  params do
+    requires :id, type: Integer, desc: 'The project ID'
+    optional :week_start, type: Date, desc: 'Any date in the week to place the tutorials in'
+  end
+  get '/projects/:id/tutorials/timetable' do
+    project = Project.find(params[:id])
+    unless authorise? current_user, project, :get
+      error!({ error: 'Not authorised to view the tutorial timetable for this project' }, 403)
+    end
+
+    timetable = TutorialTimetable.new(week_start: params[:week_start], project: project, viewer: current_user)
+    present timetable.entries, with: Grape::Presenters::Presenter
+  end
+
+  desc 'Get the current weekly tutorial session for the enrolled student'
+  params do
+    requires :id, :tutorial_id, type: Integer
+  end
+  get '/projects/:id/tutorials/:tutorial_id/session' do
+    student_tutorial_session(:get).state
+  end
+
+  desc 'Check in at a tutorial table without confirming attendance'
+  params do
+    requires :id, :tutorial_id, type: Integer
+    requires :table_label, type: String, allow_blank: false
+    optional :expected_table_id, type: Integer
+    optional :expected_visit_id, type: Integer
+  end
+  post '/projects/:id/tutorials/:tutorial_id/session/check_in' do
+    session = student_tutorial_session(:change)
+    status 200
+    session.check_in!(params[:table_label], expected_table_id: params.fetch(:expected_table_id, :unspecified),
+                                            expected_visit_id: params[:expected_visit_id])
+  rescue StudentTutorialSession::UnknownTable => e
+    error!({ error: e.message }, 404)
+  rescue StudentTutorialSession::InvalidTable => e
+    error!({ error: e.message, session: session.state }, 400)
+  rescue StudentTutorialSession::CheckInConflict => e
+    error!({ error: e.message, session: session.state }, 409)
+  rescue TutorialSession::OutsideScheduledWindow
+    error!({ error: 'Check-in is only available during the scheduled tutorial.', session: session.state }, 409)
   end
 
   desc 'Adjust special consideration days'

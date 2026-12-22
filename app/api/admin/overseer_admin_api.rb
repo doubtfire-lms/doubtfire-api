@@ -231,55 +231,8 @@ module Admin
         error!({ error: 'Not authorised to view the tutorial timetable' }, 403)
       end
 
-      now = Time.current
-      week_start = (params[:week_start] || Date.current).beginning_of_week
-
-      tutorials = Tutorial.joins(unit: :teaching_period)
-                          .where(units: { active: true })
-                          .where('teaching_periods.start_date <= :now AND teaching_periods.end_date >= :now', now: now)
-                          .includes(:campus, unit: { teaching_period: :breaks }, unit_role: :user)
-
-      timetable = tutorials.map do |tutorial|
-        teaching_period = tutorial.unit.teaching_period
-        timezone = tutorial.campus&.timezone.present? ? ActiveSupport::TimeZone[tutorial.campus.timezone] : Time.zone
-        wday = Date::DAYNAMES.index { |day| day[0, 3].casecmp?(tutorial.meeting_day.to_s.strip[0, 3]) }
-
-        # Meeting times are free text in the campus's zone, so some may not parse
-        start_at = begin
-          timezone.parse("#{week_start + ((wday - 1) % 7)} #{tutorial.meeting_time}") if wday && tutorial.meeting_time.present?
-        rescue ArgumentError
-          nil
-        end
-
-        # Breaks cover calendar days in the tutorial's campus timezone.
-        if start_at
-          teaching_break = teaching_period.breaks_for(tutorial.campus).find do |candidate|
-            (candidate.start_date.to_date...candidate.end_date.to_date).cover?(start_at.to_date)
-          end
-        end
-
-        {
-          id: tutorial.id,
-          unitId: tutorial.unit_id,
-          unitCode: tutorial.unit.code,
-          unitName: tutorial.unit.name,
-          teachingPeriod: "#{teaching_period.period} #{teaching_period.year}",
-          breakLabel: teaching_break && (teaching_break.label.presence || 'Teaching period break'),
-          abbreviation: tutorial.abbreviation,
-          meetingDay: tutorial.meeting_day,
-          meetingTime: tutorial.meeting_time,
-          meetingLocation: tutorial.meeting_location,
-          durationMinutes: tutorial.duration_minutes,
-          campus: tutorial.campus&.abbreviation,
-          campusName: tutorial.campus&.name,
-          timezone: timezone.tzinfo.name,
-          tutorName: tutorial.unit_role&.user&.name,
-          startAt: start_at&.iso8601,
-          endAt: start_at && (start_at + tutorial.duration_minutes.minutes).iso8601
-        }
-      end
-
-      present timetable, with: Grape::Presenters::Presenter
+      timetable = TutorialTimetable.new(week_start: params[:week_start])
+      present timetable.entries(include_breaks: true), with: Grape::Presenters::Presenter
     end
   end
 end

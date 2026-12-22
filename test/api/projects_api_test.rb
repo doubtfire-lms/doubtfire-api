@@ -155,6 +155,11 @@ class ProjectsApiTest < ActiveSupport::TestCase
     tutorial.update!(meeting_day: 'Monday', meeting_time: '10:00')
     add_auth_header_for(user: tutor)
 
+    travel_to(attended_at) do
+      assert_no_difference('project.engagements.count') { get "/api/projects/#{project.id}" }
+      assert_equal 200, last_response.status
+    end
+
     assert_difference 'Engagement.count', 1 do
       travel_to(attended_at) { get "/api/projects/#{project.id}?record_attendance=true" }
     end
@@ -169,39 +174,65 @@ class ProjectsApiTest < ActiveSupport::TestCase
 
   def test_get_project_does_not_record_attendance_outside_enrolled_tutorial
     project, tutor, tutorial = attendance_test_data
-    tutorial.update!(meeting_day: 'Monday', meeting_time: '10:00')
-    add_auth_header_for(user: tutor)
+    tutorial.update!(meeting_day: 'Monday', meeting_time: '10:00', duration_minutes: 120)
+    starts_at = Time.zone.parse('2026-07-20 10:00:00 UTC')
 
-    assert_no_difference 'Engagement.count' do
-      travel_to(Time.zone.parse('2026-07-20 12:00:00 UTC')) do
-        get "/api/projects/#{project.id}?record_attendance=true"
+    [starts_at - 1.second, starts_at + 2.hours].each do |outside|
+      travel_to(outside) do
+        add_auth_header_for(user: tutor)
+        assert_no_difference('project.engagements.count') do
+          get "/api/projects/#{project.id}?record_attendance=true"
+        end
+        assert_equal 200, last_response.status
       end
     end
-
-    assert_equal 200, last_response.status
   end
 
-  def test_get_project_debounces_attendance_for_fifteen_minutes
+  def test_get_project_does_not_record_attendance_for_an_unenrolled_tutorial
     project, tutor, tutorial = attendance_test_data
     tutorial.update!(meeting_day: 'Monday', meeting_time: '10:00')
-    add_auth_header_for(user: tutor)
+    project.tutorial_enrolments.destroy_all
 
-    assert_difference 'Engagement.count', 1 do
-      travel_to(Time.zone.parse('2026-07-20 10:30:00 UTC')) do
+    travel_to(Time.zone.parse('2026-07-20 10:30:00 UTC')) do
+      add_auth_header_for(user: tutor)
+      assert_no_difference('project.engagements.count') do
         get "/api/projects/#{project.id}?record_attendance=true"
+      end
+      assert_equal 200, last_response.status
+    end
+  end
+
+  def test_get_project_records_attendance_once_per_tutorial_occurrence_without_table_check_in
+    project, tutor, tutorial = attendance_test_data
+    tutorial.update!(meeting_day: 'Monday', meeting_time: '10:00', duration_minutes: 120)
+    other_tutor = FactoryBot.create(:user, :tutor)
+    project.unit.employ_staff(other_tutor, Role.tutor)
+    first_scan = Time.zone.parse('2026-07-20 10:00:00 UTC')
+    path = "/api/projects/#{project.id}?record_attendance=true"
+
+    travel_to(first_scan) do
+      add_auth_header_for(user: tutor)
+      assert_difference('project.engagements.count', 1) { get path }
+      assert_equal 200, last_response.status
+    end
+
+    [10.minutes, 90.minutes].each do |elapsed|
+      travel_to(first_scan + elapsed) do
+        add_auth_header_for(user: other_tutor)
+        assert_no_difference('project.engagements.count') { get path }
+        assert_equal 200, last_response.status
       end
     end
 
-    assert_no_difference 'Engagement.count' do
-      travel_to(Time.zone.parse('2026-07-20 10:44:00 UTC')) do
-        get "/api/projects/#{project.id}?record_attendance=true"
-      end
-    end
+    attendance = project.engagements.sole
+    assert_equal tutor, attendance.user
+    assert_equal first_scan, attendance.occurred_at
+    assert_empty tutorial.tutorial_sessions
 
-    assert_difference 'Engagement.count', 1 do
-      travel_to(Time.zone.parse('2026-07-20 10:46:00 UTC')) do
-        get "/api/projects/#{project.id}?record_attendance=true"
-      end
+    travel_to(first_scan + 1.week) do
+      add_auth_header_for(user: other_tutor)
+      assert_difference('project.engagements.count', 1) { get path }
+      assert_equal 200, last_response.status
     end
   end
 
