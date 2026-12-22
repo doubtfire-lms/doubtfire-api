@@ -29,9 +29,9 @@ class TutorialSessionTableAllocationTest < ActiveSupport::TestCase
 
     @other.update!(access: :closed)
     assert_raises(TutorialSession::UnauthorizedTutor) do
-      @session.remove_table_allocation!(project: @project, removed_by: @project.user)
+      @session.remove_from_table!(project: @project, table: @other, removed_by: @project.user, allocated: true)
     end
-    @session.remove_table_allocation!(project: @project, removed_by: @tutor)
+    @session.remove_from_table!(project: @project, table: @other, removed_by: @tutor, allocated: true)
     assert_empty @session.tutorial_session_table_allocations
   end
 

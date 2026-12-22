@@ -89,7 +89,7 @@ class StudentTutorialSessionApiTest < ActiveSupport::TestCase
     assert_equal 409, last_response.status
     assert_equal other.id, last_response_body.dig('session', 'allocated_table', 'id')
 
-    @session.remove_table_allocation!(project: @project, removed_by: @tutor)
+    @session.remove_from_table!(project: @project, table: other, removed_by: @tutor, allocated: true)
     post "#{@path}/check_in", { table_label: 'B2', expected_table_id: other.id }
     assert_equal 409, last_response.status
     assert_nil last_response_body.fetch('session').fetch('allocated_table')

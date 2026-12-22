@@ -143,14 +143,38 @@ class TutorialSessionsApi < Grape::API
     with_present_tutor(session) do
       allocations = session.tutorial_session_table_allocations.pluck(:project_id, :tutorial_session_table_id).to_h
       visits = session.tutorial_session_participants.checked_in_students
-                      .pluck(:user_id, :tutorial_session_table_id).to_h
+                      .pluck(:user_id, :tutorial_session_table_id, 'tutorial_session_table_visits.id')
+                      .index_by(&:first)
       session.enrolled_projects.preload(:user).order(:id).map do |project|
+        _, table_id, visit_id = visits[project.user_id]
         {
           project_id: project.id, name: project.user.name, student_id: project.user.student_id,
-          table_id: allocations[project.id], current_table_id: visits[project.user_id]
+          table_id: allocations[project.id], current_table_id: table_id, current_visit_id: visit_id
         }
       end
     end
+  end
+
+  desc 'Remove a student from the selected table without changing attendance'
+  params do
+    requires :id, :table_id, :project_id, type: Integer
+    requires :allocated, type: Boolean
+    optional :visit_id, type: Integer
+  end
+  delete '/tutorial_sessions/:id/tables/:table_id/students/:project_id' do
+    session = session_for(:manage_tutorial_session)
+    with_present_tutor(session) do
+      table = session.tutorial_session_tables.find(params[:table_id])
+      project = session.enrolled_projects.find(params[:project_id])
+      session.remove_from_table!(project: project, table: table, removed_by: current_user,
+                                 allocated: params[:allocated], visit_id: params[:visit_id])
+    end
+    status 204
+    body false
+  rescue TutorialSession::UnauthorizedTutor => e
+    error!({ error: e.message }, 403)
+  rescue TutorialSession::SeatChanged, ActiveRecord::StaleObjectError
+    error!({ error: 'This seat has changed. Check the updated table and try again.' }, 409)
   end
 
   desc 'Change table access for new check-ins'
@@ -183,20 +207,6 @@ class TutorialSessionsApi < Grape::API
       project = allocation_project!(session, params[:previous_table_id])
       table = session.tutorial_session_tables.find(params[:table_id])
       session.allocate_table!(project: project, table: table, allocated_by: current_user)
-    end
-    status 204
-    body false
-  end
-
-  desc 'Remove a student allocation from the specified table'
-  params do
-    requires :id, :project_id, :table_id, type: Integer
-  end
-  delete '/tutorial_sessions/:id/allocations/:project_id' do
-    session = session_for(:manage_tutorial_session)
-    with_present_tutor(session) do
-      project = allocation_project!(session, params[:table_id])
-      session.remove_table_allocation!(project: project, removed_by: current_user)
     end
     status 204
     body false

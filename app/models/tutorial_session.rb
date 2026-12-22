@@ -1,6 +1,7 @@
 class TutorialSession < ApplicationRecord
   class OutsideScheduledWindow < StandardError; end
   class UnauthorizedTutor < StandardError; end
+  class SeatChanged < StandardError; end
 
   belongs_to :tutorial
   belongs_to :room, optional: true
@@ -73,16 +74,22 @@ class TutorialSession < ApplicationRecord
     end
   end
 
-  def remove_table_allocation!(project:, removed_by:)
-    raise UnauthorizedTutor, 'Only unit tutors and convenors can remove allocations' unless tutorial.unit.staff.exists?(user: removed_by)
+  def remove_from_table!(project:, table:, removed_by:, allocated:, visit_id: nil)
+    unless tutorial.unit.staff.exists?(user: removed_by)
+      raise UnauthorizedTutor, 'Only unit tutors and convenors can remove students from tables'
+    end
 
     with_lock do
-      allocation = tutorial_session_table_allocations.find_by(project: project)
+      allocation = tutorial_session_table_allocations.find_by(project: project, tutorial_session_table: table)
+      student = tutorial_session_participants.student.find_by(user_id: project.user_id)
+      visit = table.tutorial_session_table_visits.current.find_by(tutorial_session_participant: student) if student
+      raise SeatChanged unless (allocation || visit) && allocation.present? == allocated && visit&.id == visit_id
+
+      visit&.finish!(ended_at: Time.current)
       next unless allocation
 
       allocation.destroy!
       TutorialReminders.allocation_changed(self, project)
-      allocation
     end
   end
 

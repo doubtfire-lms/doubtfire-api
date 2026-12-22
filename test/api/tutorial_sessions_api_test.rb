@@ -142,7 +142,7 @@ class TutorialSessionsApiTest < ActiveSupport::TestCase
     assert_equal 403, last_response.status
     put "#{path}/allocations/1", { table_id: 1 }
     assert_equal 403, last_response.status
-    delete "#{path}/allocations/1", { table_id: 1 }
+    delete "#{path}/tables/1/students/1", { allocated: true }
     assert_equal 403, last_response.status
     assert_plan_access(path, 403)
   end
@@ -180,11 +180,58 @@ class TutorialSessionsApiTest < ActiveSupport::TestCase
     assert_equal 409, last_response.status
     put allocation, { table_id: second.id, previous_table_id: first.id }
     assert_equal 204, last_response.status
-    delete allocation, { table_id: first.id }
+    delete "#{path}/tables/#{first.id}/students/#{project.id}", { allocated: true }
     assert_equal 409, last_response.status
-    delete allocation, { table_id: second.id }
+    delete "#{path}/tables/#{second.id}/students/#{project.id}", { allocated: true }
     assert_equal 204, last_response.status
     assert_empty session.tutorial_session_table_allocations
+  end
+
+  def test_removal_only_affects_the_selected_tables_visit_and_allocation
+    path = join_session
+    session = @tutorial.tutorial_sessions.sole
+    session.update!(started_at: @start)
+    first = session.tutorial_session_tables.create!(label: 'A', x: 0.2, y: 0.5)
+    second = session.tutorial_session_tables.create!(label: 'B', x: 0.8, y: 0.5)
+    project = FactoryBot.create(:project, unit: @tutorial.unit)
+    @tutorial.tutorial_enrolments.create!(project: project)
+    student = session.tutorial_session_participants.create!(role: :student, user: project.user)
+    visit = student.check_in_at_table!(first)
+    session.allocate_table!(project: project, table: second, allocated_by: @tutor)
+
+    get "#{path}/allocations"
+    assert_equal visit.id, last_response_body.sole.fetch('current_visit_id')
+
+    removal = "#{path}/tables/#{first.id}/students/#{project.id}"
+    delete removal, { allocated: false, visit_id: visit.id + 1 }
+    assert_equal 409, last_response.status
+    assert_nil visit.reload.ended_at
+    delete removal, { allocated: false, visit_id: visit.id }
+    assert_equal 204, last_response.status
+    assert_equal @start, visit.reload.ended_at
+    get "#{path}/allocations"
+    row = last_response_body.sole
+    assert_equal second.id, row.fetch('table_id')
+    assert_nil row.fetch('current_table_id')
+
+    student.check_in_at_table!(second)
+    session.allocate_table!(project: project, table: first, allocated_by: @tutor)
+    delete removal, { allocated: true }
+    assert_equal 204, last_response.status
+    assert_equal second, student.tutorial_session_table
+    assert_empty session.tutorial_session_table_allocations.reload
+
+    session.allocate_table!(project: project, table: second, allocated_by: @tutor)
+    next_visit = student.current_table_visit
+    removal = "#{path}/tables/#{second.id}/students/#{project.id}"
+    delete removal, { allocated: false, visit_id: next_visit.id }
+    assert_equal 409, last_response.status
+    assert_nil next_visit.reload.ended_at
+    assert_equal second, session.tutorial_session_table_allocations.reload.sole.tutorial_session_table
+    delete removal, { allocated: true, visit_id: next_visit.id }
+    assert_equal 204, last_response.status
+    assert_empty session.tutorial_session_table_allocations.reload
+    assert_nil student.current_table_visit
   end
 
   def test_allocations_require_a_current_tutor_visit_and_session_window

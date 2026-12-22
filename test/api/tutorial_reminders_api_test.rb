@@ -101,7 +101,7 @@ class TutorialRemindersApiTest < ActiveSupport::TestCase
       end
       assert_equal 0, reminders_for(student, read_keys: [changed.fetch('key')]).fetch('unreadCount')
 
-      session.remove_table_allocation!(project: @project, removed_by: @tutor)
+      session.remove_from_table!(project: @project, table: second, removed_by: @tutor, allocated: true)
       removed = reminders_for(student, read_keys: [changed.fetch('key')])
       assert_equal 1, removed.fetch('unreadCount')
       assert_nil removed.fetch('reminders').sole.fetch('allocationChange').fetch('tableLabel')
