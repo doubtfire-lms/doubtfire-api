@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_22_030703) do
   create_table "activity_types", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.string "name", null: false
     t.string "abbreviation", null: false
@@ -651,6 +651,60 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
     t.index ["task_definition_id"], name: "index_overseer_steps_on_task_definition_id"
   end
 
+  create_table "program_definitions", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.string "name", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+  end
+
+  create_table "program_group_assignments", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "program_definition_id", null: false
+    t.bigint "program_id", null: false
+    t.bigint "user_id", null: false
+    t.string "set_key", limit: 36, null: false
+    t.string "group_key", limit: 36
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["program_definition_id", "user_id", "set_key"], name: "idx_program_group_history"
+    t.index ["program_definition_id"], name: "index_program_group_assignments_on_program_definition_id"
+    t.index ["program_id", "user_id", "set_key"], name: "idx_program_group_choice", unique: true
+    t.index ["program_id"], name: "index_program_group_assignments_on_program_id"
+    t.index ["user_id"], name: "index_program_group_assignments_on_user_id"
+  end
+
+  create_table "program_group_rules", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "group_set_id", null: false
+    t.string "set_key", limit: 36, null: false
+    t.text "group_keys", size: :long, null: false, collation: "utf8mb4_bin"
+    t.bigint "initial_group_id"
+    t.bigint "advance_from_id"
+    t.bigint "advance_to_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["advance_from_id"], name: "index_program_group_rules_on_advance_from_id"
+    t.index ["advance_to_id"], name: "index_program_group_rules_on_advance_to_id"
+    t.index ["group_set_id"], name: "index_program_group_rules_on_group_set_id", unique: true
+    t.index ["initial_group_id"], name: "index_program_group_rules_on_initial_group_id"
+    t.check_constraint "json_valid(`group_keys`)", name: "group_keys"
+  end
+
+  create_table "program_sync_links", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
+    t.bigint "program_id", null: false
+    t.bigint "unit_id", null: false
+    t.string "record_type", null: false
+    t.bigint "source_id", null: false
+    t.bigint "copy_id", null: false
+    t.bigint "local_role_id"
+    t.boolean "local_observer"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["program_id"], name: "index_program_sync_links_on_program_id"
+    t.index ["record_type", "copy_id"], name: "index_program_sync_links_on_record_type_and_copy_id", unique: true
+    t.index ["record_type", "source_id"], name: "index_program_sync_links_on_record_type_and_source_id"
+    t.index ["unit_id", "record_type", "source_id"], name: "idx_program_source_per_unit", unique: true
+    t.index ["unit_id"], name: "index_program_sync_links_on_unit_id"
+  end
+
   create_table "projects", charset: "utf8mb4", collation: "utf8mb4_general_ci", force: :cascade do |t|
     t.bigint "unit_id"
     t.string "project_role"
@@ -1269,9 +1323,13 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_18_013938) do
     t.boolean "generate_weekly_summaries", default: true, null: false
     t.bigint "unit_definition_id"
     t.boolean "learning_module", default: false, null: false
+    t.bigint "program_definition_id"
+    t.bigint "program_id"
     t.index ["draft_task_definition_id"], name: "index_units_on_draft_task_definition_id"
     t.index ["main_convenor_id"], name: "index_units_on_main_convenor_id"
     t.index ["overseer_image_id"], name: "index_units_on_overseer_image_id"
+    t.index ["program_definition_id"], name: "index_units_on_program_definition_id"
+    t.index ["program_id"], name: "index_units_on_program_id"
     t.index ["teaching_period_id"], name: "index_units_on_teaching_period_id"
     t.index ["unit_definition_id"], name: "index_units_on_unit_definition_id"
     t.check_constraint "json_valid(`grade_values`)", name: "grade_values"

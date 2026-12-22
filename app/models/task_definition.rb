@@ -1,6 +1,8 @@
 require 'json'
 
 class TaskDefinition < ApplicationRecord
+  include ProgramRecord
+
   JPLAG_LANGUAGES = %w[
     java c cpp csharp python3 javascript typescript golang kotlin rlang rust swift
     scala llvmir scheme emf emf-model scxml text multi ipynb
@@ -1133,20 +1135,25 @@ class TaskDefinition < ApplicationRecord
   end
 
   def add_task_sheet(file)
+    reject_program_change! if inherited_from_program?
     destination = task_sheet
     FileUtils.mv file, destination
     # Uploaded tempfiles can be 0600; the file server reads this from a separate host.
     FileUtils.chmod(0o644, destination)
+    ProgramTaskFiles.publish!(self)
   end
 
   def remove_task_sheet()
+    reject_program_change! if inherited_from_program?
     if has_task_sheet?
       FileUtils.rm task_sheet
     end
+    ProgramTaskFiles.publish!(self)
   end
 
   # Move task resources into place
   def add_task_resources(file, copy: false)
+    reject_program_change! if inherited_from_program?
     destination = task_resources
     if copy
       FileUtils.cp file, destination
@@ -1159,29 +1166,37 @@ class TaskDefinition < ApplicationRecord
     if tii_checks?
       send_group_attachments_to_tii
     end
+    ProgramTaskFiles.publish!(self)
   end
 
   def remove_task_resources()
+    reject_program_change! if inherited_from_program?
     if has_uploaded_task_resources?
       FileUtils.rm task_resources
 
       tii_group_attachments.destroy_all if tii_checks? && !has_task_resource_link?
     end
+    ProgramTaskFiles.publish!(self)
   end
 
   def add_task_assessment_resources(file)
+    reject_program_change! if inherited_from_program?
     FileUtils.mv file, task_assessment_resources
     # TODO: Use FACL instead in future.
     `chmod 755 #{task_assessment_resources}`
+    ProgramTaskFiles.publish!(self)
   end
 
   def remove_task_assessment_resources()
+    reject_program_change! if inherited_from_program?
     if has_task_assessment_resources?
       FileUtils.rm task_assessment_resources
     end
+    ProgramTaskFiles.publish!(self)
   end
 
   def add_scorm_data(file, copy: false)
+    reject_program_change! if inherited_from_program?
     destination = task_scorm_data
     if copy
       FileUtils.cp file, destination
@@ -1189,14 +1204,17 @@ class TaskDefinition < ApplicationRecord
       FileUtils.mv file, destination
     end
     FileUtils.chmod(0o644, destination)
+    ProgramTaskFiles.publish!(self)
   end
 
   def remove_scorm_data()
+    reject_program_change! if inherited_from_program?
     if has_scorm_data?
       FileUtils.rm task_scorm_data
     end
 
     reset_scorm_config()
+    ProgramTaskFiles.publish!(self)
   end
 
   # Get the path to the task sheet - using the current abbreviation

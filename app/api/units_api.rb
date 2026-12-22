@@ -77,6 +77,7 @@ class UnitsApi < Grape::API
     end
     tutorial_student_counts = TutorialEnrolment.joins(:project).where(tutorial_id: unit.tutorials.map(&:id), projects: { enrolled: true }).group(:tutorial_id).count
     group_student_counts = GroupMembership.joins(:project).where(group_id: unit.groups.map(&:id), active: true, projects: { enrolled: true }).group(:group_id).count
+    group_student_counts.merge!(ProgramMembership.counts(unit)) if unit.program_id? || unit.program_definition_id?
     present unit, with: Entities::UnitEntity, user: current_user, my_role: my_role, in_unit: true,
                   include_task_config: include_task_config,
                   preloaded_unit: true, my_unit_role_id: my_unit_role&.id,
@@ -344,14 +345,18 @@ class UnitsApi < Grape::API
     error!({ error: 'Learning modules do not roll over' }, 422) if unit.learning_module?
 
     teaching_period_id = params[:teaching_period_id]
+    if unit.program_id?
+      next_program = ProgramRollover.destination!(unit, teaching_period_id, params[:start_date])
+      unless authorise?(current_user, next_program, :employ_staff)
+        error!({ error: 'A convenor of the new Program must roll over this child Unit.' }, 403)
+      end
+    end
 
     # A failed rollover should not leave a partially copied unit behind
     result = Unit.transaction do
-      new_unit = if teaching_period_id.present?
-                   unit.rollover(TeachingPeriod.find(teaching_period_id), nil, nil, params[:new_unit_code])
-                 else
-                   unit.rollover(nil, params[:start_date], params[:end_date], params[:new_unit_code], params[:last_teaching_date])
-                 end
+      period = TeachingPeriod.find(teaching_period_id) if teaching_period_id
+      new_unit = unit.rollover(period, params[:start_date], params[:end_date], params[:new_unit_code],
+                               params[:last_teaching_date], next_program: next_program)
       new_unit.employ_staff(current_user, Role.convenor)
       new_unit
     end

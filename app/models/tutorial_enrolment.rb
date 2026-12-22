@@ -33,6 +33,7 @@ class TutorialEnrolment < ApplicationRecord
 
   # Ensure we check if we can leave the tutorial... and remove groups if needed
   before_destroy :remove_from_groups_on_destroy
+  after_save -> { project.restore_program_memberships }, if: :saved_change_to_tutorial_id?
 
   def unit_must_be_same
     if project.unit.present? and tutorial.unit.present? and not project.unit.eql? tutorial.unit

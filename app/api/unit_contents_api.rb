@@ -87,6 +87,7 @@ class UnitContentsApi < Grape::API
     authorise_unit_content_management!(unit)
 
     site = unit.unit_content_sites.find(params[:site_id])
+    site.reject_program_change! if site.inherited_from_program?
     update_params = declared(params, include_missing: false).slice(:name, :root_dir, :is_main)
     file = params[:file]
     root_dir = update_params[:root_dir]

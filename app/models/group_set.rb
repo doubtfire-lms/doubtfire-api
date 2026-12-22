@@ -1,7 +1,10 @@
 class GroupSet < ApplicationRecord
+  include ProgramRecord
+
   belongs_to :unit, optional: false
   has_many :task_definitions, dependent: :nullify
   has_many :groups, dependent: :destroy
+  has_one :program_group_rule, dependent: :destroy
 
   validates :name, uniqueness: {
     scope: :unit,

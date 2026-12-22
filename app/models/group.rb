@@ -1,4 +1,6 @@
 class Group < ApplicationRecord
+  include ProgramRecord
+
   belongs_to :group_set, optional: false
   belongs_to :tutorial, optional: false
 
@@ -115,7 +117,13 @@ class Group < ApplicationRecord
   end
 
   def student_count
+    return ProgramMembership.count(self) if program_group?
+
     group_memberships.joins(:project).where(active: true, 'projects.enrolled' => true).count
+  end
+
+  def program_group?
+    group_set.unit.program_definition_id? || inherited_from_program?
   end
 
   def at_capacity?

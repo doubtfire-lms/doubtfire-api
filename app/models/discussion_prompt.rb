@@ -1,4 +1,5 @@
 class DiscussionPrompt < ApplicationRecord
+  include ProgramRecord
 
   belongs_to :task_definition, optional: true
   belongs_to :project, optional: true

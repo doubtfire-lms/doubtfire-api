@@ -1,4 +1,6 @@
 class TaskDefinitionSkillMapping < ApplicationRecord
+  include ProgramRecord
+
   belongs_to :task_definition
   belongs_to :skill
   belongs_to :skill_level

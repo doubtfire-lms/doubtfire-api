@@ -1,4 +1,6 @@
 class OverseerStep < ApplicationRecord
+  include ProgramRecord
+
   belongs_to :task_definition
 
   validates :name, :display_name, :step_type, presence: true

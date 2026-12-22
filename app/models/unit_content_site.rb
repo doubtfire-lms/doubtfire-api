@@ -9,6 +9,8 @@ require 'uri'
 require 'zip'
 
 class UnitContentSite < ApplicationRecord
+  include ProgramRecord
+
   include FileHelper
 
   MAX_ARCHIVE_ENTRIES = 20_000
@@ -101,12 +103,13 @@ class UnitContentSite < ApplicationRecord
     raise
   end
 
-  def copy_to(other_unit)
+  def copy_to(other_unit, program_copy: false)
     archive_dir = self.class.archive_dir_for(other_unit)
     FileUtils.mkdir_p archive_dir
 
     new_site = dup
     new_site.unit = other_unit
+    new_site.is_main = false if program_copy
     new_site.archive_path = File.join(
       archive_dir,
       "#{SecureRandom.hex(8)}-#{FileHelper.sanitized_filename(original_filename)}"

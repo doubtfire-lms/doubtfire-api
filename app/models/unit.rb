@@ -24,6 +24,20 @@ class Unit < ApplicationRecord
   include MimeCheckHelpers
   include CsvHelper
 
+  belongs_to :program_definition, optional: true, inverse_of: :programs
+  belongs_to :program, class_name: 'Unit', optional: true, inverse_of: :child_units
+  has_many :child_units, class_name: 'Unit', foreign_key: :program_id, inverse_of: :program, dependent: :restrict_with_error
+  has_many :program_sync_links, dependent: :destroy
+
+  before_destroy :require_program_unlink, prepend: true
+
+  def require_program_unlink
+    return unless program_id? || child_units.exists?
+
+    errors.add(:base, 'Unlink child Units before deleting the Unit.')
+    throw :abort
+  end
+
   has_one :lms_integration, dependent: :destroy
 
   #
@@ -721,10 +735,11 @@ class Unit < ApplicationRecord
     end
   end
 
-  def rollover(teaching_period, start_date, end_date, new_code, last_teaching_date = nil)
+  def rollover(teaching_period, start_date, end_date, new_code, last_teaching_date = nil, next_program: nil)
     raise ArgumentError, 'Learning modules do not roll over' if learning_module?
 
     new_unit = self.dup
+    new_unit.program_id = nil
 
     if new_code.present? && new_code != code
       new_unit.code = new_code
@@ -756,14 +771,20 @@ class Unit < ApplicationRecord
     # Only employ the main convenor... they can add additional staff
     new_unit.employ_staff main_convenor_user, Role.convenor
 
+    rollover = ProgramRollover.new(self, new_unit)
+    if program_id?
+      next_program ||= ProgramRollover.destination!(self, teaching_period&.id, start_date)
+      ProgramLink.new(next_program, new_unit).link!
+    end
+
     # Duplicate tutorial streams
     tutorial_streams.each do |tutorial_stream|
-      new_unit.tutorial_streams << tutorial_stream.dup
+      new_unit.tutorial_streams << tutorial_stream.dup unless tutorial_stream.inherited_from_program?
     end
 
     # Duplicate group sets - before tasks as some tasks are group tasks
     group_sets.each do |group_set|
-      new_unit.group_sets << group_set.dup
+      new_unit.group_sets << group_set.dup unless group_set.inherited_from_program?
     end
 
     # Old outcome to new outcome mapping
@@ -781,7 +802,7 @@ class Unit < ApplicationRecord
     # Remap prerequisites to the new teaching definitions, including module placements.
     task_mapping = {}
     task_definitions.each do |td|
-      new_td = td.copy_to(new_unit)
+      new_td = td.inherited_from_program? ? rollover.inherited_task!(td) : td.copy_to(new_unit)
       task_mapping[td.id] = new_td
 
       td.learning_outcomes.each do |learning_outcome| # for each old task definition, duplicate the learning outcomes associated with it aswell
@@ -811,8 +832,8 @@ class Unit < ApplicationRecord
         )
       end
 
-      # Module placements read the current prompts from the same source in both units.
-      next if td.module_task_definition_id?
+      # Program prompts have already synced. Module placements read from their source.
+      next if td.module_task_definition_id? || td.inherited_from_program?
 
       td.discussion_prompts.each do |prompt|
         DiscussionPrompt.create!({
@@ -838,17 +859,7 @@ class Unit < ApplicationRecord
       communication_set.copy_to(new_unit)
     end
 
-    # Duplicate content sites and their links (grade, task sheet and task resource pages)
-    # Skip sites whose archive is missing on disk, as task sheets and resources do
-    site_mapping = unit_content_sites.select { |site| File.exist?(site.archive_path.to_s) }.to_h { |site| [site.id, site.copy_to(new_unit)] }
-    unit_content_links.each do |link|
-      next unless site_mapping.key?(link.unit_content_site_id)
-
-      new_link = link.dup
-      new_link.unit = new_unit
-      new_link.unit_content_site = site_mapping.fetch(link.unit_content_site_id)
-      new_link.save!
-    end
+    copy_content_to(new_unit)
 
     # Now duplicate all feedback chips
     chip_mapping = {}
@@ -869,8 +880,31 @@ class Unit < ApplicationRecord
       end
     end
 
+    rollover.copy_groups! if program_definition_id?
     new_unit
   end
+
+  # Shared sites already exist in the new child. Reuse them for local links.
+  def copy_content_to(new_unit)
+    site_mapping = {}
+    unit_content_sites.each do |site|
+      if site.inherited_from_program?
+        site_mapping[site.id] = new_unit.unit_content_sites.find_by(name: site.name)
+      elsif File.exist?(site.archive_path.to_s)
+        site_mapping[site.id] = site.copy_to(new_unit)
+      end
+    end
+    unit_content_links.each do |link|
+      next if link.inherited_from_program?
+      next unless site_mapping[link.unit_content_site_id]
+
+      new_link = link.dup
+      new_link.unit = new_unit
+      new_link.unit_content_site = site_mapping.fetch(link.unit_content_site_id)
+      new_link.save!
+    end
+  end
+  private :copy_content_to
 
   def student_tasks
     tasks.joins(:task_definition).where('projects.enrolled = TRUE')
@@ -2992,8 +3026,10 @@ class Unit < ApplicationRecord
             next unless /^#{td.abbreviation}/ =~ file_name
 
             dest = "#{task_path}#{FileHelper.sanitized_filename(td.abbreviation)}#{extension}"
+            td.reject_program_change! if td.inherited_from_program?
             file.extract(File.basename(dest), destination_directory: File.dirname(dest)) { true }
             FileUtils.chmod(0o644, dest)
+            ProgramTaskFiles.publish!(td)
             result[:success] << { row: file.name, message: "Added as task #{td.abbreviation}" }
             found = true
 
@@ -4768,7 +4804,7 @@ class Unit < ApplicationRecord
     date_diff = saved_change_to_start_date[1] - saved_change_to_start_date[0]
 
     task_definitions.each do |td|
-      td.propogate_date_changes date_diff
+      td.propogate_date_changes(date_diff) unless td.inherited_from_program?
     end
   end
 
