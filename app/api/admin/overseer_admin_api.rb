@@ -237,9 +237,10 @@ module Admin
       tutorials = Tutorial.joins(unit: :teaching_period)
                           .where(units: { active: true })
                           .where('teaching_periods.start_date <= :now AND teaching_periods.end_date >= :now', now: now)
-                          .includes(:campus, unit: :teaching_period, unit_role: :user)
+                          .includes(:campus, unit: { teaching_period: :breaks }, unit_role: :user)
 
       timetable = tutorials.map do |tutorial|
+        teaching_period = tutorial.unit.teaching_period
         timezone = tutorial.campus&.timezone.present? ? ActiveSupport::TimeZone[tutorial.campus.timezone] : Time.zone
         wday = Date::DAYNAMES.index { |day| day[0, 3].casecmp?(tutorial.meeting_day.to_s.strip[0, 3]) }
 
@@ -250,12 +251,20 @@ module Admin
           nil
         end
 
+        # Breaks cover calendar days in the tutorial's campus timezone.
+        if start_at
+          teaching_break = teaching_period.breaks_for(tutorial.campus).find do |candidate|
+            (candidate.start_date.to_date...candidate.end_date.to_date).cover?(start_at.to_date)
+          end
+        end
+
         {
           id: tutorial.id,
           unitId: tutorial.unit_id,
           unitCode: tutorial.unit.code,
           unitName: tutorial.unit.name,
-          teachingPeriod: "#{tutorial.unit.teaching_period.period} #{tutorial.unit.teaching_period.year}",
+          teachingPeriod: "#{teaching_period.period} #{teaching_period.year}",
+          breakLabel: teaching_break && (teaching_break.label.presence || 'Teaching period break'),
           abbreviation: tutorial.abbreviation,
           meetingDay: tutorial.meeting_day,
           meetingTime: tutorial.meeting_time,
