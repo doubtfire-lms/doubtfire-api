@@ -51,13 +51,14 @@ module Entities
     expose :preference_group_set_id, expose_nil: false
     expose :has_task_sheet?, as: :has_task_sheet
     expose :has_task_resources?, as: :has_task_resources
+    expose :has_uploaded_task_resources?, as: :has_uploaded_task_resources, if: :include_task_config
     expose :has_task_assessment_resources?, as: :has_task_assessment_resources, if: :include_task_config
     expose :has_task_assessment_script?, as: :has_task_assessment_script, if: :include_task_config
     expose :has_scorm_data?, as: :has_scorm_data
     expose :has_content_link?, as: :has_content_link
-    expose :content_link, using: UnitContentLinkEntity, expose_nil: false
+    expose :content_link, using: UnitContentLinkEntity
     expose :has_task_resource_link?, as: :has_task_resource_link
-    expose :task_resource_link, using: UnitContentLinkEntity, expose_nil: false
+    expose :task_resource_link, using: UnitContentLinkEntity
     expose :scorm_enabled
     expose :scorm_allow_review
     expose :scorm_bypass_test

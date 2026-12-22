@@ -14,6 +14,31 @@ class TaskDefinitionsApi < Grape::API
     authenticated?
   end
 
+  helpers do
+    def save_task_definition!(task_def)
+      changes = params[:task_def][:content_links]
+      return task_def.save! if changes.blank?
+
+      unit = task_def.unit
+      error!({ error: 'Task content is managed in the learning module' }, 403) if task_def.module_task_definition_id?
+      error!({ error: 'Not authorised to manage unit content' }, 403) unless authorise?(current_user, unit, :manage_unit_content)
+
+      TaskDefinition.transaction do
+        # Saving first moves existing links if the task abbreviation changed.
+        task_def.save!
+        changes.each do |change|
+          links = unit.unit_content_links.where(context_type: change[:context_type], context_key: task_def.abbreviation)
+          if change[:unit_content_site_id].nil?
+            links.destroy_all
+          else
+            site = unit.unit_content_sites.find(change[:unit_content_site_id])
+            links.first_or_initialize.update!(unit_content_site: site, route: change[:route].presence || '/')
+          end
+        end
+      end
+    end
+  end
+
   desc 'Add a new task definition to the given unit'
   params do
     requires :task_def, type: Hash do
@@ -48,6 +73,11 @@ class TaskDefinitionsApi < Grape::API
       optional :use_resources_for_jplag_base_code, type: Boolean, desc: 'Include the common base code from task resources for JPlag comparisons'
       optional :lock_assessments_to_tutorial_stream, type: Boolean, desc: 'Only allow tutors in this tutorial stream to assess this task'
       optional :submission_opens_on, type: Date, desc: 'The date when the task can accept submissions'
+      optional :content_links, type: Array do
+        requires :context_type, type: String, values: %w[task_definition task_definition_resource], allow_blank: false
+        requires :unit_content_site_id, type: Integer, desc: 'Set to null to use the uploaded file'
+        optional :route, type: String
+      end
     end
   end
   post '/units/:unit_id/task_definitions/' do
@@ -116,7 +146,7 @@ class TaskDefinitionsApi < Grape::API
       task_def.group_set = gs if gs.unit == unit
     end
 
-    task_def.save!
+    save_task_definition!(task_def)
 
     present task_def, with: Entities::TaskDefinitionEntity, include_task_config: true
   end
@@ -161,6 +191,11 @@ class TaskDefinitionsApi < Grape::API
         optional :start_date, type: Date
       end
       optional :submission_opens_on, type: Date, desc: 'The date when the task can accept submissions'
+      optional :content_links, type: Array do
+        requires :context_type, type: String, values: %w[task_definition task_definition_resource], allow_blank: false
+        requires :unit_content_site_id, type: Integer, desc: 'Set to null to use the uploaded file'
+        optional :route, type: String
+      end
     end
   end
   put '/units/:unit_id/task_definitions/:id' do
@@ -171,11 +206,12 @@ class TaskDefinitionsApi < Grape::API
       error!({ error: 'Not authorised to create a task definition of this unit' }, 403)
     end
 
-    # strip these out so TaskDefinition#update! never sees them
-    grade_due_date_rows = params[:task_def].delete('grade_due_dates')
+    # A grade override can be the only field in the request.
+    grade_due_date_rows = params[:task_def][:grade_due_dates]
 
     task_params = ActionController::Parameters.new(params)
                                               .require(:task_def)
+                                              .except(:grade_due_dates)
                                               .permit(
                                                 :name,
                                                 :description,
@@ -234,8 +270,8 @@ class TaskDefinitionsApi < Grape::API
       )
     end
 
-    # Bulk update task definition with permitted parameters
-    task_def.update!(task_params)
+    task_def.assign_attributes(task_params)
+    save_task_definition!(task_def)
 
     # Set the tutorial stream
     tutorial_stream_abbr = params[:task_def][:tutorial_stream_abbr]

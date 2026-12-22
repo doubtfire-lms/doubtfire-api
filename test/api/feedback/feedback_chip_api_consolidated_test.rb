@@ -4,9 +4,82 @@ class FeedbackChipApiTestCondolidated < ActiveSupport::TestCase
   include Rack::Test::Methods
   include TestHelpers::AuthHelper
   include TestHelpers::JsonHelper
+  include TestHelpers::TestFileHelper
 
   def app
     Rails.application
+  end
+
+  def test_feedback_chip_reads_and_csv_transfers_require_authentication
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, outcome_count: 1)
+    unit_path = "/api/units/#{unit.id}"
+    outcome_path = "#{unit_path}/outcomes/#{unit.learning_outcomes.first.id}"
+
+    [unit_path, '/api/global'].each do |path|
+      get "#{path}/feedback_chips"
+      assert_equal 419, last_response.status, path
+    end
+
+    [unit_path, outcome_path, '/api/global'].each do |path|
+      url = "#{path}/feedback_chips/csv"
+      get url
+      assert_equal 419, last_response.status, url
+
+      post url, file: upload_file_csv('test_files/feedback/unit_feedback_chip.csv')
+      assert_equal 419, last_response.status, url
+    end
+  end
+
+  def test_feedback_chip_writes_and_usage_tracking_require_authentication
+    unit = FactoryBot.create(:unit, with_students: false, task_count: 0, outcome_count: 1)
+    outcome = unit.learning_outcomes.first
+    chip = FactoryBot.create(:feedback_template_chip, learning_outcome_id: outcome.id)
+    original_description = chip.description
+
+    assert_no_difference ['Feedback::FeedbackChip.count', 'Feedback::ChipUsage.count'] do
+      post_json '/api/feedback_chips', learning_outcome_id: outcome.id, type: 'group', chip_text: 'Style', description: 'Code style'
+      assert_equal 419, last_response.status
+
+      put_json "/api/feedback_chips/#{chip.id}", description: 'Changed'
+      assert_equal 419, last_response.status
+      assert_equal original_description, chip.reload.description
+
+      delete "/api/feedback_chips/#{chip.id}"
+      assert_equal 419, last_response.status
+      assert Feedback::FeedbackChip.exists?(chip.id)
+
+      post_json "/api/feedback_template_chip/#{chip.id}/track_usage", tutor_id: unit.main_convenor_user.id
+      assert_equal 419, last_response.status
+    end
+  end
+
+  def test_convenor_cannot_move_a_chip_to_another_unit
+    unit, other_unit = FactoryBot.create_list(:unit, 2, with_students: false, task_count: 0, outcome_count: 1)
+    outcome = unit.learning_outcomes.first
+    chip = FactoryBot.create(:feedback_template_chip, learning_outcome_id: outcome.id)
+    add_auth_header_for user: unit.main_convenor_user
+
+    put_json "/api/feedback_chips/#{chip.id}", learning_outcome_id: other_unit.learning_outcomes.first.id, description: 'Revised'
+    assert_equal 200, last_response.status
+    assert_equal 'Revised', chip.reload.description
+    assert_equal outcome.id, chip.learning_outcome_id
+  end
+
+  def test_only_admin_can_delete_global_chips
+    outcome = FactoryBot.create(:learning_outcome, context_type: nil, context_id: nil)
+    chip = FactoryBot.create(:feedback_group_chip, learning_outcome_id: outcome.id)
+
+    %i[student tutor convenor auditor].each do |role|
+      add_auth_header_for user: FactoryBot.create(:user, role)
+      delete "/api/feedback_chips/#{chip.id}"
+      assert_equal 403, last_response.status, role.to_s
+      assert Feedback::FeedbackChip.exists?(chip.id)
+    end
+
+    add_auth_header_for user: FactoryBot.create(:user, :admin)
+    delete "/api/feedback_chips/#{chip.id}"
+    assert_equal 204, last_response.status
+    assert_not Feedback::FeedbackChip.exists?(chip.id)
   end
 
   def test_auth_for_create_edit_unit_feedback_chips

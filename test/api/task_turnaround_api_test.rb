@@ -10,7 +10,7 @@ class TaskTurnaroundApiTest < ActiveSupport::TestCase
   end
 
   def setup
-    @unit = FactoryBot.create(:unit)
+    @unit = FactoryBot.create(:unit, with_students: false)
     @task = FactoryBot.create(:task, project: FactoryBot.create(:project, unit: @unit))
     @convenor = FactoryBot.create(:user, :convenor)
     @unit.employ_staff(@convenor, Role.convenor)
@@ -87,7 +87,7 @@ class TaskTurnaroundApiTest < ActiveSupport::TestCase
     group_set = FactoryBot.create(:group_set, unit: @unit)
     group = FactoryBot.create(:group, group_set: group_set)
     definition = FactoryBot.create(:task_definition, unit: @unit, group_set: group_set)
-    members = @unit.active_projects.limit(5).to_a
+    members = FactoryBot.create_list(:project, 5, unit: @unit)
     assert_equal 5, members.size
     members.each { |project| group.add_member(project) }
     submitter_task = members.first.task_for_task_definition(definition)
@@ -218,7 +218,7 @@ class TaskTurnaroundApiTest < ActiveSupport::TestCase
   end
 
   def test_convenor_access_is_scoped_to_the_requested_unit
-    other_unit = FactoryBot.create(:unit)
+    other_unit = FactoryBot.create(:unit, with_students: false)
     other_task = FactoryBot.create(:task, project: FactoryBot.create(:project, unit: other_unit))
     other_task.task_submissions.create!(submission_time: @start, assessment_time: @start + 1.hour)
     rows = report_by_definition

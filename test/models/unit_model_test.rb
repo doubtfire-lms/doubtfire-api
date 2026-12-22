@@ -1118,7 +1118,7 @@ class UnitModelTest < ActiveSupport::TestCase
     paths = []
 
     unit.active_projects.each do |p|
-      DatabasePopulator.generate_portfolio(p)
+      create_fixture_portfolio(p)
       assert p.portfolio_exists?
       assert File.exist?(p.portfolio_path)
       paths << p.portfolio_path
@@ -1279,7 +1279,7 @@ class UnitModelTest < ActiveSupport::TestCase
     task_pdf = task.final_pdf_path
     FileUtils.touch(task_pdf)
 
-    DatabasePopulator.generate_portfolio(p)
+    create_fixture_portfolio(p)
     old_portfolio_path = p.portfolio_path
 
     old_submission_history_path = FileHelper.task_submission_identifier_path_with_timestamp(:done, task, '123/45')
